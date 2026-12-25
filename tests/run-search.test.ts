@@ -130,6 +130,9 @@ describe("full-store run search", () => {
     const [range] = snippet.highlights;
     expect(snippet.text.slice(range.start, range.end)).toBe("Needle-Term");
     expect(Buffer.byteLength(JSON.stringify(row.match))).toBeLessThanOrEqual(1536);
+    const keyLine = "QkFTRTY0", keyEnd = ["-----END", "PRIVATE KEY-----"].join(" ");
+    run("key"); span("key", { output: `${["-----BEGIN", "PRIVATE KEY-----"].join(" ")}\n${`${keyLine}\n`.repeat(900)}${keyEnd}\nthen the after-key-term` });
+    expect((await searchRuns({ q: "after-key-term" })).runs[0].match!.snippet.text).not.toContain(keyLine);
     run("json"); span("json", { input: JSON.stringify({ messages: [{ role: "user", content: "x".repeat(3000) + " find the json-needle here " + "y".repeat(3000) }] }) });
     expect((await searchRuns({ q: "json-needle" })).runs[0].match).toMatchObject({ field: "input", snippet: { state: "available", truncated: true } });
   });

@@ -126,7 +126,7 @@ function redactUrl(raw, isSensitive = isSensitiveKey) {
   const queryOut = queryStart === -1 ? "" : `?${newQuery}`;
   return `${segments.join("/")}${queryOut}${newHash}`;
 }
-var PREFIXED_SECRET = /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
+var PREFIXED_SECRET = /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|\bsk-(?:or-v1-)?[A-Za-z0-9]{32,}|\bgsk_[A-Za-z0-9]{32,}|\bxai-[A-Za-z0-9]{40,}|\bglpat-[A-Za-z0-9_-]{20,}|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|\bSK[0-9a-f]{32}\b|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
 var PRIVATE_KEY_BLOCK = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
 var JWT_PREFIX = "eyJ";
 var JWT_SEGMENT_MIN_LENGTH = 4;
@@ -186,6 +186,8 @@ function scrubKnownSecrets(text) {
   }
   return out + source.slice(position);
 }
+var quotedValue = (quote) => new RegExp(`(?:(?!${quote.replace("\\", "\\\\")})(?:\\\\["'\\\\]|[^\\r\\n]))*`, "y");
+var QUOTED_VALUES = Object.fromEntries(['"', "'", "\\\"", "\\'"].map((quote) => [quote, quotedValue(quote)]));
 
 // src/verification/serialization.ts
 var TRANSPORT_LIMITS = {

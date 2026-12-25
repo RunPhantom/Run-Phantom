@@ -315,9 +315,10 @@ export function wireRedactionKeys(config?: RedactionConfig): string[] {
 //  - `AIza` is the Google API key handed out for Maps/Firebase/YouTube, the one credential most
 //    likely to sit in a front-end request this SDK is watching.
 //  - `sk-<product>-` covers the LLM-provider keys (OpenAI `sk-proj-`, Anthropic `sk-ant-`). The
-//    product segment is required: bare `sk-` is two characters and would catch prose.
+//    product segment is required, or 32 letters and digits without a break as in the older OpenAI
+//    keys: bare `sk-` is two characters and would catch prose.
 const PREFIXED_SECRET =
-  /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
+  /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|\bsk-(?:or-v1-)?[A-Za-z0-9]{32,}|\bgsk_[A-Za-z0-9]{32,}|\bxai-[A-Za-z0-9]{40,}|\bglpat-[A-Za-z0-9_-]{20,}|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|\bSK[0-9a-f]{32}\b|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
 // A missing terminator is still credential content. Withhold the remainder
 // instead of letting a transport cap publish the beginning of a private key.
 const PRIVATE_KEY_BLOCK = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
@@ -388,6 +389,35 @@ export function scrubKnownSecrets(text: string): string {
   return out + source.slice(position);
 }
 
+/** A JSON field with a text value, also with its quotes escaped once, and `NAME=value` as in a shell. Each stops where its value starts. */
+const FIELD = /(\\?["'])([A-Za-z][A-Za-z0-9_.-]{0,63})\1\s{0,8}:\s{0,8}\1|(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,63})=(\\?["']|)/g;
+const BARE_VALUE = /[^\s,;&"'<>\\]*/y;
+const quotedValue = (quote: string): RegExp => new RegExp(`(?:(?!${quote.replace('\\', '\\\\')})(?:\\\\["'\\\\]|[^\\r\\n]))*`, 'y');
+const QUOTED_VALUES: Readonly<Record<string, RegExp>> = Object.fromEntries(['"', "'", '\\"', "\\'"].map((quote) => [quote, quotedValue(quote)]));
+
+/** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
+function scrubNamedFields(text: string): string {
+  let out = '';
+  let position = 0;
+  FIELD.lastIndex = 0;
+  for (let field = FIELD.exec(text); field !== null; field = FIELD.exec(text)) {
+    const [whole, quote, quotedKey, assignedKey, assignedQuote] = field;
+    const key = quotedKey ?? assignedKey;
+    if (!defaultIsSensitiveKey(key)) continue;
+    const value = QUOTED_VALUES[quote ?? assignedQuote] ?? BARE_VALUE;
+    const start = field.index + whole.length;
+    value.lastIndex = start;
+    const length = value.exec(text)?.[0].length ?? 0;
+    if (length === 0 || (/tokens$/i.test(key) && /^\d+$/.test(text.slice(start, start + length)))) continue;
+    out += text.slice(position, start) + REDACTED_VALUE;
+    position = start + length;
+    FIELD.lastIndex = position;
+  }
+  return out + text.slice(position);
+}
+/** The name and password in an address of any kind, such as that of a database. */
+const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:[^\s/@"'<>]{1,256}@/gi;
+
 /**
  * Free-text credential scrub shared by team ingest and the provider summary
  * excerpt: known secret shapes, sensitive URL parts, auth schemes and
@@ -396,8 +426,10 @@ export function scrubKnownSecrets(text: string): string {
 export function scrubSecretText(text: string): string {
   // The JWT recognizer backtracks on long base64 runs without dots.
   // Bound ambiguous tokens before invoking it, keeping their loss explicit.
-  let safe = text.replace(/[A-Za-z0-9_.-]+/g, token => token.length > 256 && token.includes("eyJ") ? "[UNAVAILABLE]" : scrubKnownSecrets(token));
+  // They also read one word at a time, and a private key spans many.
+  let safe = text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE).replace(/[A-Za-z0-9_.-]+/g, token => token.length > 256 && token.includes("eyJ") ? "[UNAVAILABLE]" : scrubKnownSecrets(token));
   safe = safe.replace(/\b(?:https?|wss?):\/\/[^\s<>"']+/gi, url => redactUrl(url, defaultIsSensitiveKey));
   safe = safe.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]{8,}/gi, "[REDACTED]");
+  safe = scrubNamedFields(safe).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
   return safe.replace(/\b(?:authorization|proxy-authorization|x-api-key|api[_-]?key|password|cookie|set-cookie)\s*[:=]\s*[^\r\n,;]+/gi, "[REDACTED]");
 }
