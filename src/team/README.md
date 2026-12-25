@@ -101,6 +101,11 @@ results remain immutable when source traces change. The downloadable
 `runphantom-team-check/v1` report excludes raw snapshots and expected/actual
 payload values. It is a distinct format from the local evaluation CLI report.
 
+A trace is **failed** when the step that stands for the whole run ended in an error.
+A trace whose agent finished although a tool failed is **completed**, with its number of
+errors beside it, as in the local app. Traces that an older version stored keep the status
+that it gave them.
+
 Overview durations use completed traces with known timing. The UI reports the
 population and unavailable counts. It does not invent token or cost aggregates
 from incomplete or overlapping spans.

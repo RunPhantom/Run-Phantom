@@ -27,6 +27,7 @@ import type { EvidenceOwner, EvidenceInventoryAnchor, EvidenceAnchorIdentity } f
 import { evidenceInteger, parseEvidenceAttachment, parseEvidenceScope } from "../evaluations/evidence-validation";
 import { assertTeamIngestBatch, redactTeamText, type TeamIngestBatch } from "./ingest";
 import { TeamError } from "./errors";
+import { runErrorEvidenceFromSpans } from "../run-status";
 import { bytes, digest, requiredEmail, requiredHash, requiredId, requiredName, requiredRole, lifetime, pageInput, pageResult, type Paging } from "./store-utils";
 import { searchTeamRuns } from "./search";
 import { ANALYTICS_LIMITS, CostAnalyticsError, parseCostAnalyticsRequest, type AnalyticsSpan } from "../pricing/analytics";
@@ -520,10 +521,12 @@ export class TeamStore {
         const start = starts.length ? Math.min(...starts) : null;
         const end = complete && ends.length === spans.length ? Math.max(...ends) : null;
         const errorCount = spans.filter(span => span.status === "ERROR").length;
+        // The rule of the local app: a tool that failed below an agent that finished is an error in a completed run.
+        const failed = runErrorEvidenceFromSpans(spans.map(span => ({ parent_span_id: span.parentSpanId, span_type: span.kind, status: span.status }))).root_failed;
         const first = roots[0] ?? spans[0];
         const modelSpan = spans.find(span => span.model !== null);
         const run: RunSummary = { ...previous, name: first?.name ?? previous.name, displayName: capture.eventName ?? previous.displayName,
-          updatedAt: this.#now(), startedAt: start, endedAt: end, status: complete ? errorCount ? "failed" : "completed" : "running",
+          updatedAt: this.#now(), startedAt: start, endedAt: end, status: complete ? failed ? "failed" : "completed" : "running",
           spanCount: spans.length, errorCount, model: modelSpan?.model ?? null, provider: modelSpan?.provider ?? spans.find(span => span.provider !== null)?.provider ?? null,
           durationMs: complete && starts.length === spans.length && start !== null && end !== null && end >= start ? end - start : null };
         const oldMetadata = JSON.parse(old.metadata) as string[];
