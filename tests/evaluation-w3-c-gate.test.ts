@@ -89,6 +89,12 @@ describe("false passes", () => {
     const unanswered = judge({ ...lettered("next", "p", { gate: gate(1, "safety") }), partial: { missing: [missing("c2", "noRun")] } });
     expect(unanswered.summary).toBe('1 case could not be checked. No case that ran has the must-pass tag "safety".');
   });
+  test("a case without a run may be a must-pass case, so nobody is told that all of those passed", () => {
+    const partial = (policy: GatePolicy, reason: "noRun" | "notSelected") => judge({ ...lettered("next", "p", { gate: policy }, { 1: { tags: ["safety"] } }), partial: { missing: [missing("c2", reason)] } }).requirements.find(item => item.id === "mustPass");
+    expect(partial(gate(1, "safety"), "noRun")).toMatchObject({ state: "unknown", caseIds: ["c2"] });
+    expect(partial(gate(1, "safety"), "notSelected")).toMatchObject({ state: "unknown", caseIds: [] });
+    expect(partial(gate(1), "noRun")).toBeUndefined();
+  });
   test("a lower pass rate hides no regression", () => {
     const candidate = lettered("next", "ppppppppppf", { gate: gate(0.9) });
     expect(judge(candidate)).toMatchObject({ decision: "blocked", exitCode: 1, summary: "1 case failed. Without a baseline, every case must pass." });

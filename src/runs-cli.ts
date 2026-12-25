@@ -251,7 +251,9 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
   const outline = await daemon.read<Outline>(`/api/runs/${encodeURIComponent(run.id)}/outline?payload_preview_chars=200`);
   const wanted = flags.values.get("step");
   if (wanted !== undefined) return showStep(daemon, run, outline, wanted, flags.json);
-  const failures = innermostFailures(outline.spans), shown = failures.slice(0, LIMIT.failures), reasons: string[] = [];
+  const failures = innermostFailures(outline.spans), reasons: string[] = [];
+  // The last failure stays in view: retries fail early and recover, and a run that broke off did so at its end.
+  const shown = failures.length > LIMIT.failures ? [...failures.slice(0, LIMIT.failures - 1), failures[failures.length - 1]] : failures;
   for (const step of flags.json ? failures : shown) reasons.push(await reason(daemon, run, step.id));
   if (flags.json) return json({ run, steps: outline.spans, failed_steps: failures.map((step, at) => ({ id: step.id, name: step.name, reason: reasons[at] })) });
   const out = [`${line(run.agent ?? run.name ?? run.id, 80)}: ${statusText(run)}`,
@@ -261,8 +263,10 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
   const ids = shortIds(outline.spans.map(step => step.id)), short = new Map(outline.spans.map((step, at) => [step.id, ids[at]]));
   if (shown.length) {
     out.push("", failures.length === 1 ? "Failed step" : `Failed steps: ${count(failures.length)}`);
-    shown.forEach((step, at) => out.push(clip(`  ${idText(short.get(step.id)!)}  ${line(step.name, 40)}: ${reasons[at]}`, Math.max(width, 200))));
-    if (failures.length > shown.length) out.push(`  and ${count(failures.length - shown.length)} more`);
+    shown.forEach((step, at) => {
+      if (at === shown.length - 1 && failures.length > shown.length) out.push(`  ... ${count(failures.length - shown.length)} more, and last`);
+      out.push(clip(`  ${idText(short.get(step.id)!)}  ${line(step.name, 40)}: ${reasons[at]}`, Math.max(width, 200)));
+    });
   }
   if (outline.spans.length) {
     const tree = stepTree(outline.spans);

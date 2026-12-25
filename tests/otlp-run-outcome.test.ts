@@ -59,6 +59,17 @@ describe("only a failure gives a step an error message", () => {
   });
 });
 
+describe("a step that was sent without its end is open", () => {
+  const sent = (end: Record<string, unknown>, shape: Shape = {}) => {
+    const { endTimeUnixNano: _, ...open } = span(shape);
+    return parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: [{ ...open, ...end }] }] }] })[0];
+  };
+  for (const [label, end] of [["left out", {}], ["0", { endTimeUnixNano: "0" }], ["empty", { endTimeUnixNano: "" }]] as const) {
+    test(`end ${label}`, () => expect(sent(end)).toMatchObject({ status: "UNSET", durationMs: 0, startTimeMs: Number(START / 1_000_000n), endTimeMs: Number(START / 1_000_000n) }));
+  }
+  test("a stated error is still an error", () => expect(sent({}, { status: { code: 2 } }).status).toBe("ERROR"));
+});
+
 describe("the daemon reports the outcome of such a run", () => {
   const saved = { db: process.env.RUNPHANTOM_DB_PATH, secrets: process.env.RUNPHANTOM_SECRET_STORE_PATH };
   let directory: string, url: string, close: () => Promise<void>;
@@ -79,6 +90,18 @@ describe("the daemon reports the outcome of such a run", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  test("a run whose agent has no recorded end is not complete until the end arrives", async () => {
+    const root = { parentSpanId: "", name: "invoke_agent", attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support" } };
+    const { endTimeUnixNano: _, ...open } = span(root);
+    const send = async (spans: unknown[]) => {
+      expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }) })).status).toBe(200);
+      return (await (await fetch(`${url}/api/runs`)).json() as Record<string, unknown>[])[0];
+    };
+    const early = await send([open, span({ spanId: CHILD, parentSpanId: ROOT, name: "chat", attributes: { "gen_ai.operation.name": "chat" } })]);
+    expect(early).toMatchObject({ finished: 0 });
+    expect(["live", "quiet", "interrupted"]).toContain(early.run_status as string);
+    expect(await send([span(root)])).toMatchObject({ finished: 1, run_status: "complete", duration_ms: 2000 });
+  });
   test("it finishes, names its agent and states an error type as the reason", async () => {
     const body = batch({ parentSpanId: "", name: "invoke_agent", attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support" }, status: { code: 2 } },
       { spanId: CHILD, parentSpanId: ROOT, name: "chat", attributes: { "gen_ai.operation.name": "chat", "error.type": "RateLimitError" }, status: { code: 2 } });

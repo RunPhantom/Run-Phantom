@@ -309,7 +309,9 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         // Yield NaN instead and let the ingest validator reject that span with a
         // 400 that actually says which field was wrong.
         const startMs = otlpNanosToMs(s.startTimeUnixNano);
-        const endMs = otlpNanosToMs(s.endTimeUnixNano);
+        const sentEndMs = otlpNanosToMs(s.endTimeUnixNano);
+        // Some exporters send a step when it starts, without an end or with 0. It is open, not a success.
+        const open = sentEndMs === 0 && startMs > 0, endMs = open ? startMs : sentEndMs;
         // Resource and scope attributes were discarded, so `service.name`,
         // `deployment.environment` and the instrumentation scope never reached
         // the span — the fields you need to tell two services apart in one trace.
@@ -410,7 +412,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
             ? "UNSET"
             : typeof allAttrs.captureContract === "string" && allAttrs.captureContract.startsWith("runphantom.cursor-hook.observation/")
               ? status(s.status?.code) === "ERROR" ? "ERROR" : "UNSET"
-              : endedOutcome(s.status?.code, getAttr(attrs, "error.type")) === "ERROR" ? "ERROR" : "OK",
+              : endedOutcome(s.status?.code, getAttr(attrs, "error.type")) === "ERROR" ? "ERROR" : open ? "UNSET" : "OK",
           inputPayload: stripNul(inputPayload), outputPayload: stripNul(outputPayload),
           startTimeMs: startMs, endTimeMs: endMs,
           durationMs: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? 0 : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? (endMs - startMs),

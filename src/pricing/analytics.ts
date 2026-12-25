@@ -7,7 +7,11 @@ import { estimateCallListPrice, requestModel, resolveModelIdentity } from "./lis
 import { normalizeUsage } from "./usage";
 
 export const COST_ANALYTICS_VERSION = "runphantom-cost-analytics/1" as const;
-export const ANALYTICS_LIMITS = Object.freeze({ requestBytes: 256 * 1024, rates: 128, spans: 10_000, attributeBytes: 16 * 1024 * 1024, projectionBytes: 16 * 1024 * 1024, groups: 1_000, ancestryDepth: 256, windowMs: 31 * 86_400_000 });
+/**
+ * Adding up 10,000 steps holds up the process that reads them for about half a second. One person can wait a few seconds
+ * for a busy month, but a team service has other people waiting, so its limit is lower.
+ */
+export const ANALYTICS_LIMITS = Object.freeze({ requestBytes: 256 * 1024, rates: 128, spans: 50_000, teamSpans: 10_000, attributeBytes: 16 * 1024 * 1024, projectionBytes: 16 * 1024 * 1024, groups: 1_000, ancestryDepth: 256, windowMs: 31 * 86_400_000 });
 const REPORTED_COST_KEYS = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
 const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
