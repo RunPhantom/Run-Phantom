@@ -2,17 +2,19 @@ import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { libraryConversation } from "../spans/adapters/library-messages";
-import { genAiTextContent, lastGenAiReply } from "../spans/adapters/traceloop";
+import { genAiTextContent, lastGenAiReply, replyAfterTools } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
 import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
+import { recordedBy, repeatedModelCalls, responseIdOf } from "../pricing/repeated-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
+import { askedCalls, asksFor, framedInput, handoffTool } from "./framework-tools";
 import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
@@ -25,6 +27,7 @@ import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 import { isPromptRun, markPromptRun } from "./prompt-run-evidence";
 
@@ -54,7 +57,7 @@ interface SpanView {
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cost: number | null;
 }
-function toolArguments(view: SpanView, identityAvailable: boolean): ToolArgumentEvidence {
+function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => ReturnType<typeof askedCalls>): ToolArgumentEvidence {
   const unavailable = (status: ToolArgumentEvidence["status"]): ToolArgumentEvidence => ({ status, source: view.inputSource, value: null });
   if (!view.complete) return unavailable("incomplete");
   if (!identityAvailable || view.row.unavailable?.input) return unavailable("withheld");
@@ -65,8 +68,12 @@ function toolArguments(view: SpanView, identityAvailable: boolean): ToolArgument
   if (safe.redacted) return unavailable("redacted");
   if (safe.truncated || safe.value === null) return unavailable("truncated");
   try {
-    const parsed = parseUniqueJsonEvidence(safe.value);
-    const bounded = sanitizeWithReport(parsed);
+    let parsed: { value: unknown } | null = null, fault: unknown;
+    try { parsed = { value: parseUniqueJsonEvidence(safe.value) }; } catch (error) { fault = error; }
+    const framed = framedInput(view.attrs, safe.value, parsed, asked);
+    if (framed === "unreadable") return unavailable("invalid");
+    if (!framed && !parsed) throw fault;
+    const bounded = sanitizeWithReport((framed ?? parsed)!.value);
     if (bounded.redacted) return unavailable("redacted");
     if (bounded.truncation) return unavailable("truncated");
     return { status: "available", source: view.inputSource, value: bounded.value };
@@ -325,6 +332,15 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const written = speaker.output?.trim(), author = written && speaker.outputCompletion === "unconfirmed" ? mainGenerations.find((view) => view.output?.trim() === written) : undefined;
     if (author) speaker.outputCompletion = author.outputCompletion;
   }
+  // An agent can state the words of all its model calls as one message. A provider that runs a tool itself puts the result into one reply, so
+  // only a last model call that wrote exactly the words behind the last result shows that the words before it belong to earlier calls.
+  let lastWords: SpanView | undefined;
+  if (speaker?.output && speaker.attrsAvailable && onlyInMessages(speaker, "output") && speaker.output === lastGenAiReply(speaker.attrs["gen_ai.output.messages"])) {
+    const words = replyAfterTools(speaker.attrs["gen_ai.output.messages"])?.trim(), [last, before] = [...mainGenerations].sort((a, b) => (b.ended ?? Infinity) - (a.ended ?? Infinity));
+    if (words && last?.complete && last.output?.trim() === words && (!before || before.ended !== null && before.ended <= last.started!)) {
+      speaker.output = last.output; speaker.outputCompletion = last.outputCompletion; lastWords = speaker;
+    }
+  }
   const agentsWith = (text: "input" | "output") => {
     // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
     const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
@@ -389,19 +405,37 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     }
   }
   if (input === null) warn("The captured candidate input is unavailable.");
-  const nested = new Set(generations.filter((view) => ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "LLM_GENERATION")).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => ancestor.row.span_type === "LLM_GENERATION")]));
+  // LangChain states the response ID only deep inside the recorded output. A call right below it names the ID to look for.
+  const answerOf = (view: SpanView): string | undefined => responseIdOf(view.attrs) ?? generations.filter((other) => other.row.parent_span_id === view.row.id).flatMap((other) => responseIdOf(other.attrs) ?? [])
+    .find((id) => typeof view.attrs["output.value"] === "string" && ['"id": ', '"id":'].some((key) => (view.attrs["output.value"] as string).includes(`${key}${JSON.stringify(id)}`)));
+  const { repeated: copies, highest } = repeatedModelCalls(generations.map((view) => ({ id: view.row.id, parent: view.row.parent_span_id ?? null, startedAt: view.started, endedAt: view.ended, inputTokens: view.inputTokens, outputTokens: view.outputTokens,
+    ...recordedBy(view.attrs), responseId: answerOf(view) })), (id) => parents.get(id));
+  const counted = new Set(generations.filter((view) => !copies.has(view.row.id)));
+  const nested = new Set([...counted].filter((view) => ancestry.get(view.row.id)?.some((ancestor) => counted.has(ancestor))).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => counted.has(ancestor))]));
   if (nested.size) warn("Nested generation usage may overlap; affected token/cost totals are unavailable to avoid double-counting.");
-  const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : view[key]));
+  const usageOf = (view: SpanView, key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => {
+    const most = highest.get(view.row.id);
+    return !most || key === "cost" ? view[key] : key === "totalTokens" ? sum([most.inputTokens, most.outputTokens]) : most[key];
+  };
+  const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : usageOf(view, key)));
   const toolRows = views.filter((view) => view.row.span_type === "TOOL_CALL");
   let toolsComplete = complete;
-  let argumentBytes = 0;
+  let argumentBytes = 0, askedBefore: ReturnType<typeof askedCalls> | undefined;
+  const asked = () => askedBefore ??= generations.flatMap((view) => askedCalls(view.attrs));
+  // The SDK allows another name for the tool than the one it derives, so only a request that the same agent made before proves it.
+  const agentOf = (view: SpanView) => ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT");
+  const handoffs = new Map(toolRows.flatMap((view) => {
+    const name = view.attrsAvailable ? handoffTool(view.attrs, view.row.name) : null;
+    const isAsked = name !== null && generations.some((call) => call.ended !== null && view.started !== null && call.ended <= view.started && agentOf(call) === agentOf(view) && asksFor(call.attrs, name));
+    return isAsked ? [[view.row.id, name] as const] : [];
+  }));
   const tools = toolRows.slice(0, 200).map((view) => {
-    const rawName = view.normalized.kind === "tool" ? view.normalized.name : view.row.name;
+    const handoff = handoffs.get(view.row.id), rawName = handoff ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name);
     let name = view.attrsAvailable ? text(rawName) : null;
     // Some adapters fall back to the span label when an explicit identity is empty or absent.
     const recorded = [...TOOL_NAME_ALIASES, ...(view.attrs["traceloop.span.kind"] === "tool" ? ["traceloop.entity.name"] : [])]
       .filter((key) => Object.hasOwn(view.attrs, key));
-    const unnamed = !recorded.length && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
+    const unnamed = !recorded.length && handoff === undefined && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
     if (!isToolName(name) || unnamed || recorded.some((key) => view.attrs[key] !== name)) {
       name = null; truncated = true;
       warn("A tool name is missing, invalid or ambiguous. Checks that depend on it may be inconclusive.");
@@ -409,7 +443,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (name === null || !view.complete) toolsComplete = false;
     // The name still counts as written, but behind a mask it can be any tool.
     if (name !== null && isMasked(name)) { toolsComplete = false; warn("A tool name is masked, so it can stand for any tool. Checks that depend on an absent tool are inconclusive."); }
-    const argumentsEvidence = toolArguments(view, name !== null);
+    const argumentsEvidence = toolArguments(view, name !== null, asked);
     if (argumentsEvidence.status === "available") {
       const size = bytes(JSON.stringify(argumentsEvidence.value));
       if (argumentBytes + size > L.MAX_TOOL_ARGUMENT_TOTAL_BYTES) {
@@ -427,7 +461,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row),
       output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error, label: view.row.name, parent: view.row.parent_span_id ?? null, started: view.started,
       events: receiptOf(view.row) === null || !view.row.whole && bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(receiptOf(view.row)),
-      toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
+      toolName: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name),
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
   });
   const gap = toolCoverageGap(requests);
@@ -479,7 +513,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
   if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
   const groups = new Map<string, SpanView[]>();
-  for (const view of generations) {
+  for (const view of counted) {
     const key = JSON.stringify([view.provider, view.model]);
     const group = groups.get(key) ?? []; group.push(view); groups.set(key, group);
   }
@@ -493,7 +527,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   // A long step does not show where its reply came from: its attributes are withheld, or events of it were left out.
   const unknownOrigin = (view: SpanView) => !view.attrsAvailable || /"droppedEvents(?:Count)?":\s?[1-9]/.test(receiptOf(view.row) ?? "") && !OWN_TEXT.output.some((key) => view.attrs[key] !== undefined);
   const stated = source === "agentRoot" && selected && (onlyInMessages(selected, "output") || unknownOrigin(selected)) && selected.attrs.final_result === undefined ? selected : undefined;
-  const onlyInEvent = !!stated && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
+  const onlyInEvent = !!stated && stated !== lastWords && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
   const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
     || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
   // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.
@@ -512,9 +546,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric([...counted], "inputTokens"), outputTokens: metric([...counted], "outputTokens"), totalTokens: metric([...counted], "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
-      costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
+      costUsd: metric([...counted], "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
@@ -545,8 +579,14 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     size = bytes(JSON.stringify(snapshot));
   }
   if (size > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
-  addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
-    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText, evidenceLimit);
+  const nearestAgent = (view: SpanView) => (view.row.span_type === "AGENT_ROOT" ? view : agentOf(view))?.row.id ?? null;
+  const spoken = new Map(views.map((view, index): [string, WordSpan] => [view.row.id, { id: view.row.id, started: view.started, ended: view.ended, agent: nearestAgent(view), cut: () => hasCutEvents(view, requests[index].events),
+    told: () => view.normalized.kind === "llm" && view.normalized.messages.length ? view.normalized.messages.flatMap(({ role, content }) => role === "assistant" && typeof content === "string" ? [content] : []) : null }]));
+  const repliers = [...new Set([selected && nearestAgent(selected), innerAgent?.row.id, ...(agentRoots.length === 1 ? [agentRoots[0].row.id] : [])])].filter((id): id is string => !!id);
+  const earlier = isPromptRun(views.map((view) => view.attrs)) || run.prompt_only ? { complete: true, items: [] }
+    : earlierText(requests, spoken, { value: selected?.output ?? null, spanId: selected?.row.id ?? null, agents: repliers }, toolRows.map((view) => ({ name: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name), startedAt: view.started })), (value) => { const safe = sanitizeSnapshotText(value); return safe.redacted || safe.truncated ? null : safe.value; }, !!gap?.noModel);
+  addSnapshotExtras(snapshot, earlier, views.map(({ row, complete, output, outputSource }, index) =>
+    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {

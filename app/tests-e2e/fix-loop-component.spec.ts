@@ -56,7 +56,7 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   await expect(run).toBeDisabled();
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
   await expect(panel(page).getByText("Up to 6 judge calls")).toBeVisible();
-  await expect(panel(page).getByText("Receives the case input, the response and your requirements.")).toBeVisible();
+  await expect(panel(page).getByText("Receives the case input, the messages, the response and your requirements.")).toBeVisible();
   await panel(page).getByRole("checkbox", { name: "Send this to OpenAI. It uses your saved key, and there is no cost limit." }).check();
   await run.click();
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
@@ -93,7 +93,7 @@ test("a run without checks starts with what went wrong in it", async ({ page }) 
   await expect(check).toContainText("issue_refund is called at most once with the same orderId");
   await expect(check).toContainText("issue_refund was called 2 times.");
   await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
-  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ source: { kind: "rules", runId: "run-1", rules: [ONCE] } });
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ source: { kind: "rules", runId: "run-1", rules: [ONCE, { kind: "tools", operation: "required", names: ["issue_refund"] }] } });
 });
 
 test("a run that shows nothing wrong asks for a check first", async ({ page }) => {
@@ -181,7 +181,7 @@ test("closing the panel to look at the run keeps what was written", async ({ pag
   await panel(page).getByRole("radio", { name: /Other checks/ }).check();
   await panel(page).getByRole("button", { name: "Add check" }).click();
   await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
-  await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
+  for (let suggested = 0; suggested < 2; suggested++) await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Check my fix" }).click();

@@ -1,6 +1,7 @@
 import { EVALUATION_LIMITS as L, type CheckModule, type ValueRule, type ValueTest } from "../protocol";
 import { array, boundedText, expectation, fields, number, object } from "../validation-primitives";
 import { asSeen, matchTextPattern, oneSpelling, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
+import { forbidsText } from "./absent-text";
 import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
@@ -193,8 +194,11 @@ const wholeWords = { const: true, description: '"4" is not found in "14" or "4.5
 const test = (is: Record<string, unknown>, properties: Record<string, unknown> = {}, required = Object.keys(properties)) =>
   ({ type: "object", properties: { is, ...properties }, required: ["is", ...required], additionalProperties: false });
 
+/** The same change as for the plain text check: every message of the agent counts. */
+export const FORBIDDEN_VALUE_VERSION = "value:3";
 export const valueCheck: CheckModule<ValueRule> = {
   kind: "value", version: "value:2", parse,
+  versionOf: rule => forbidsText(rule) ? FORBIDDEN_VALUE_VERSION : "value:2",
   evaluate: (rule, snapshot) => judgeSource(rule.from, snapshot, expectedValue(rule.test), value => judge(rule.test, value, rule.from.in === "response")),
   label: rule => `${sourceLabel(rule.from)} ${testLabel(rule.test)}`,
   schema: { type: "object", required: ["kind", "from", "test"], additionalProperties: false, properties: {

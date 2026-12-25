@@ -1,5 +1,5 @@
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import { parseDatasetExport, parseDatasetUpdate } from "../evaluations/validation";
+import { parseDatasetDraft, parseDatasetExport, parseDatasetUpdate } from "../evaluations/validation";
 import { availableChecks } from "../evaluations/checks";
 import { EVALUATION_LIMITS } from "../evaluations/protocol";
 import { parseTrialSelection } from "../evaluations/trials";
@@ -41,7 +41,7 @@ export const EVALUATION_TOOLS: Tool[] = [
     expectedRevision: { type: "integer", minimum: 0 }, expected: { type: "array", minItems: 1, maxItems: 32 }, inventory: { type: ["object", "null"] },
     retention: { enum: ["raw_and_normalized", "normalized_only"] }, kind: { enum: ["raw", "normalized"] },
   } } },
-  { name: "eval_dataset", description: "List/get/create/update/import/export/delete versioned regression datasets. Create requires name. Update requires datasetId, expectedVersion and complete cases; concurrent or stale revisions return409. Each case requires explicit rules; sourceRunId/sourceSpanId captures reference input/output, and input is an explicit manual override. Import data is the portable format and never restores trusted source identities. Deletion retains frozen experiment history. No executable evaluators.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["list", "get", "create", "update", "import", "export", "delete"] }, datasetId: text, name: text, version, expectedVersion: version, cases, data: portable }, additionalProperties: false } },
+  { name: "eval_dataset", description: "List/get/create/update/import/export/delete versioned regression datasets. Create requires name and may bring its first cases. Update requires datasetId, expectedVersion and complete cases; concurrent or stale revisions return409. Each case requires explicit rules; sourceRunId/sourceSpanId captures reference input/output, and input is an explicit manual override. Import data is the portable format and never restores trusted source identities. Deletion retains frozen experiment history. No executable evaluators.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["list", "get", "create", "update", "import", "export", "delete"] }, datasetId: text, name: text, version, expectedVersion: version, cases, data: portable }, additionalProperties: false } },
   { name: "eval_run", description: "Snapshot a captured run, start an evaluation experiment, list/get jobs or cancel a job. analyze requires 2–20 distinct experimentIds with identical frozen definitions and distinct captured runs per case; returns observed outcomes and unresolved bounds, not a confidence interval, without rerunning anything. snapshot requires runId and optional outputSpanId. report requires experimentId and optional compatible baseline; returns a compact JSON report with a strict gate, without raw payloads or model explanations. start requires datasetId,name and assignments mapping EVERY revision case once to a captured candidate run. Inputs must match exactly except CRLF normalization; mismatch/unavailable yields inconclusive without model calls. Returns frozen pending/running results and a job id immediately; poll get until terminal. Model rubric calls require explicit allowModelJudges:true consent and send selected trace data externally. Omitted consent never authorizes model calls. This does not replay agents.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["snapshot", "start", "get", "list", "cancel", "report", "analyze"] }, experimentIds: { type: "array", minItems: 2, maxItems: 20, uniqueItems: true, items: text }, baseline: text, runId: text, outputSpanId: text, experimentId: text, datasetId: text, version, name: text, assignments: { type: "array", minItems: 1, maxItems: 50, items: object({ caseId: text, runId: text, outputSpanId: text }, ["caseId", "runId"]) }, allowModelJudges: { type: "boolean" }, judgeConsent: { ...object({ maxCalls: { type: "integer", minimum: 1, maximum: EVALUATION_LIMITS.MAX_JUDGE_CALLS }, maxCostUsd: { type: "number", minimum: 0, maximum: EVALUATION_LIMITS.MAX_JUDGE_COST_USD } }, ["maxCalls", "maxCostUsd"]), description: "Allows judge calls inside these limits. Use it instead of allowModelJudges. Rubrics with evidence, requirements, reasoning or a local judge accept only this." } }, additionalProperties: false } },
   { name: "eval_compare", description: "Compare completed baseline and candidate experiments from the SAME dataset id/revision/hash, case membership and evaluator versions. Returns per-case regressions/improvements/inconclusive and candidate-minus-baseline token/duration/reported-cost deltas. Unknown metrics stay null. Incompatible experiments fail instead of weakening the comparison.", inputSchema: { type: "object", required: ["baseline", "candidate"], properties: { baseline: text, candidate: text }, additionalProperties: false } },
   { name: "eval_review", description: "List append-only human reviews or create a human pass/fail review for a case in an experiment. Human reviews are separate from code/model verdicts and never overwrite automatic scores. create requires experimentId,caseId,rating and optional note.", inputSchema: { type: "object", required: ["action", "experimentId"], properties: { action: { enum: ["list", "create"] }, experimentId: text, caseId: text, rating: { enum: ["pass", "fail"] }, note: { type: "string", maxLength: 2000 } }, additionalProperties: false } },
@@ -79,6 +79,12 @@ function datasetRequestBody(value: unknown, portable = false) {
   catch (error) { throw new McpError(ErrorCode.InvalidParams, error instanceof Error ? error.message : "Invalid evaluation dataset"); }
 }
 
+function datasetCreateBody(args: Record<string, unknown>) {
+  const draft = { name: required(args, "name"), ...(args.cases === undefined ? {} : { cases: args.cases }) };
+  try { return parseDatasetDraft(draft); }
+  catch (error) { throw new McpError(ErrorCode.InvalidParams, error instanceof Error ? error.message : "Invalid evaluation dataset"); }
+}
+
 export async function callEvaluationTool(name: string, args: Record<string, unknown>, backendUrl: string) {
   const tool = EVALUATION_TOOLS.find(item => item.name === name);
   if (!tool) return undefined;
@@ -89,7 +95,7 @@ export async function callEvaluationTool(name: string, args: Record<string, unkn
     case "eval_dataset": {
       switch (args.action) {
         case "list": return request(backendUrl, "/datasets");
-        case "create": return request(backendUrl, "/datasets", "POST", { name: required(args, "name") });
+        case "create": return request(backendUrl, "/datasets", "POST", datasetCreateBody(args));
         case "get": case "export": {
           const revision = optionalVersion(args, "version");
           return request(backendUrl, `/datasets/${id("datasetId")}${args.action === "export" ? "/export" : ""}${revision === undefined ? "" : `?version=${revision}`}`);

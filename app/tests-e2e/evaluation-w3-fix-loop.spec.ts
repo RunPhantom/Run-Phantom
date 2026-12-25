@@ -67,6 +67,9 @@ test("a failed run is run again until its fix holds, and becomes a case", async 
     await button.focus();
     await page.keyboard.press("Enter");
     await expect(panel(page)).toContainText("This runs your agent 5 times. It may call paid models and change real data.");
+    // The right fix here is to ask first, so the agent has no reason to call the tool.
+    await expect(panel(page).getByRole("group", { name: "Check 2", exact: true })).toContainText("issue_refund is called");
+    await panel(page).getByRole("button", { name: /^Remove check 2/ }).click();
     await panel(page).getByLabel("How many times").selectOption("2");
     const start = panel(page).getByRole("button", { name: "Run my agent 2 times", exact: true });
     await expect(start).toBeEnabled();

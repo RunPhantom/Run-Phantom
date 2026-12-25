@@ -4,9 +4,11 @@ import { sanitizeWithReport } from "../verification/serialization";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
+import { forbidsText } from "./checks/absent-text";
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
-import { responseIdOf } from "./run-ending";
+import { responseIdOf } from "../pricing/repeated-calls";
+import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
@@ -19,6 +21,8 @@ export interface CapturedSpan {
   row: SnapshotSpan; complete: boolean; output: string | null; outputSource: ToolResultEvidence["source"];
   /** Null when they were withheld or malformed. */
   attributes: Record<string, unknown> | null; ancestors: readonly string[];
+  /** Another span is certain to describe the same model call. */
+  copy?: true;
 }
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
@@ -27,7 +31,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
-export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
+export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snapshot["earlierText"]>, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
   let room = limit - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
@@ -41,6 +45,7 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     // Without room for the mark, the response must not decide anything.
     if (size(snapshot) > limit) { delete snapshot.output.masked; snapshot.output.complete = false; }
   }
+  keepEarlierText(snapshot, earlier, limit);
   markRepeats(snapshot, spans, limit);
   room = limit - size(snapshot);
   const counted = snapshot.complete ? countModelCalls(spans) : null;
@@ -68,6 +73,13 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     tool.result = result; room -= cost(result);
   }
   return snapshot;
+}
+
+function keepEarlierText(snapshot: Snapshot, { complete, items }: NonNullable<Snapshot["earlierText"]>, limit: number): void {
+  const kept = snapshot.earlierText = { complete, items: [...items] };
+  while (kept.items.length && (size(kept.items) > L.MAX_EARLIER_TEXT_BYTES || size(snapshot) > limit)) { kept.items.pop(); kept.complete = false; }
+  // Without room even for the mark, the response must not decide anything.
+  if (size(snapshot) > limit) { delete snapshot.earlierText; snapshot.output.complete = false; }
 }
 
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
@@ -110,7 +122,8 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
 /** The same text for the same value, whatever the order of its keys. */
 const stable = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const PROBLEMS = ["error.type", "error.message", "exception.type", "exception.message"];
-function recordsProblem({ row, attributes }: CapturedSpan): boolean {
+function recordsProblem({ row, attributes, output }: CapturedSpan): boolean {
+  if (attributes && hidesError(attributes, output)) return true;
   if (PROBLEMS.some(key => typeof attributes?.[key] === "string" && attributes[key].trim() !== "")) return true;
   const raw = receiptOf(row);
   return !!raw && raw.includes('"exception"') && (size(raw) > OTLP_EVIDENCE_LIMITS.bytes || (readCaptureReceipt(raw)?.events?.some(event => event.name === "exception") ?? true));
@@ -137,7 +150,7 @@ function countRepeats(calls: readonly CapturedSpan[]): number {
 
 /** SDKs that wrap a model call in a span of their own name the inner one after it: ai.generateText and ai.generateText.doGenerate. */
 function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repeats: number } | null {
-  const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION").map(span => [span.row.id, span]));
+  const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION" && !span.copy).map(span => [span.row.id, span]));
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
   for (const call of calls.values()) for (const outer of enclosing(call)) {
@@ -149,7 +162,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-function readResult({ row, complete, output, outputSource: source }: CapturedSpan, clean: CleanText): ToolResultEvidence {
+function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
   if (row.unavailable?.output || row.unavailable?.attributes) return unavailable("withheld");
@@ -158,13 +171,21 @@ function readResult({ row, complete, output, outputSource: source }: CapturedSpa
   const safe = clean(output);
   if (safe.redacted) return unavailable("redacted");
   if (safe.value === null || safe.truncated || size(safe.value) > L.MAX_TOOL_RESULT_BYTES) return unavailable("truncated");
-  try {
-    const { value, redacted, truncation } = sanitizeWithReport(parseUniqueJsonEvidence(safe.value));
-    return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
-  } catch (error) {
-    if (error instanceof LossyJsonNumberError) return unavailable("truncated");
-    return error instanceof DuplicateJsonKeyError || isCutJson(safe.value) ? unavailable("invalid") : { status: "available", source, format: "text", value: safe.value };
-  }
+  const read = (text: string, inside = false): ToolResultEvidence => {
+    try {
+      const parsed = parseUniqueJsonEvidence(text), framed = !inside && attributes ? framedResult(attributes, parsed) : null;
+      if (typeof framed?.content === "string") {
+        const inner = clean(framed.content);
+        return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
+      }
+      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed);
+      return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
+    } catch (error) {
+      if (error instanceof LossyJsonNumberError) return unavailable("truncated");
+      return error instanceof DuplicateJsonKeyError || isCutJson(text) ? unavailable("invalid") : { status: "available", source, format: "text", value: text };
+    }
+  };
+  return read(safe.value);
 }
 
 const CHECK_EVENT = "runphantom.check", MAX_REASON_CHARACTERS = 240;
@@ -212,6 +233,7 @@ function plain(value: EvidenceValue): unknown {
 }
 
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
+const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
@@ -232,6 +254,10 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
   const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
+  // The mark stays, because nothing may take a missing text for one that nobody wrote.
+  const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };
+  give(cases.filter(item => !item.case.rules.some(readsWords)), shedWords);
   give(cases.filter(item => !item.case.rules.some(rule => rule.kind === "reported")), snapshot => { delete snapshot.reportedChecks; });
   give(cases, dropRest);
+  give(cases, shedWords);
 }

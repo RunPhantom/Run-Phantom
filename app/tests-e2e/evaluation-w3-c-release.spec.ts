@@ -35,7 +35,6 @@ test("from the overview to a saved review of a regression, by keyboard", async (
   await page.keyboard.press("Control+Enter");
   await expect(review.getByRole("status")).toContainText("Human review saved for Refund needs confirmation");
   await expect(cases.first()).toContainText("Reviewed");
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press("n");
   await expect(cases.nth(1)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("3");

@@ -193,6 +193,9 @@ function isSchema(value: unknown): boolean {
   return value === undefined || ["type", "properties", "$ref"].some(key => key in object(value)) || isEmpty(value);
 }
 
+/** The AI SDK keeps the event that opens a stream of Anthropic as a part. The event comes before all content, so it holds none. */
+const isStreamMark = (item: Entry) => item.type === "custom" && item.kind === "anthropic.message_start" && Object.keys(item).length === 2;
+
 /** Read a call from fields that only a call has. In a list of calls, `expected` accepts any object. */
 function readCall(item: Entry, expected = false): { request: ToolRequest; result: boolean } | null {
   const fields = fieldsOf(item), kind = kindOf(fields), type = plain(kind);
@@ -343,6 +346,7 @@ export class ResponseReader {
       if (this.results.length === before) this.results.push(readCall(item, true)!.request);
       return;
     }
+    if (isStreamMark(item)) return;
     // An exporter that leaves out the content keeps the kind of each part.
     if (WORDS.test(type) && [...fields.keys()].every(key => KIND_KEYS.includes(key))) return;
     const known = origin !== "detail" && (slot || isGrammar(item));

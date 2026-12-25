@@ -9,7 +9,10 @@ captured run did not hold enough evidence to decide. It never counts as a pass.
 Open a run and choose **Create regression case**. The input is copied from the
 run, and Run Phantom suggests checks from what happened in it. If a passing run
 with the same input exists, you can compare with it: the suggestions then name
-the calls that differ.
+the calls that differ. Beside a check on a tool that failed or ran too often,
+Run Phantom suggests that the tool is called at all. Otherwise an agent that never
+calls it would pass. Remove that check if the right fix is not to call the tool,
+for example because the agent has to ask first.
 
 Each check shows its result for the open run while you edit. This preview uses
 the same code as an experiment, saves nothing and never asks a model. A case
@@ -63,6 +66,13 @@ Some rules apply to all of them:
 - Record what the model calls were shown and wrote. If a model call failed and another model followed, Run Phantom cannot
   tell a second try from a title without it, and such a run may not pass.
 - If a second agent got the same question and its reply is not recorded, choose the response step yourself.
+- The response is what the agent wrote after its last tool result. Words before a tool call, such as "I will look that up", are not part
+  of it. Exact text, "contains", patterns and JSON read only this response.
+- "Does not contain" reads everything that the agent wrote to its user in the run, also before a tool call. If the text is there, the
+  check fails and names the step. If a part of these messages was not recorded, or is masked or cut, the check cannot decide. So
+  record what every model call answers. A call that failed before anything arrived wrote nothing. What the model only thought, tool results, titles from side calls and the words of a
+  sub-agent do not count. If the text stands in a draft, in another answer to the same question, or in the words of another agent that may have spoken to the user, the
+  check cannot decide either.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.

@@ -56,7 +56,8 @@ export function callLocalJudge(config: LocalJudgeConfig, body: Record<string, un
       if (size > L.MAX_JUDGE_RESPONSE_BYTES) { response.destroy(); throw new EvaluationError("The local judge answer is too large"); }
       chunks.push(chunk);
     }
-    return strictEvidenceJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)), limits);
+    try { return strictEvidenceJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)), limits); }
+    catch { throw new EvaluationError("The local judge did not answer in the OpenAI chat format"); }
   }).catch((cause: unknown) => {
     throw (cause as { code?: unknown } | null)?.code === "ECONNREFUSED" ? new EvaluationError(NOTHING_ANSWERS) : cause;
   });

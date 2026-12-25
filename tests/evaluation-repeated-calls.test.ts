@@ -87,8 +87,8 @@ describe("saving and showing it", () => {
   });
   test("a run that went in circles suggests it, beside the check of the one tool", () => {
     const loop = suggestChecks(runWith(times(5, () => lookup({ orderId: "4471" }))));
-    expect(loop.map(item => [item.selected, item.rule])).toEqual([[true, { kind: "toolCount", name: "lookup_order", groupBy: "orderId", max: 1 }], [false, rule()]]);
-    expect(suggestChecks(runWith(times(2, lookup))).some(item => item.rule.kind === "limit")).toBe(false);
+    expect(loop.map(item => [item.selected, item.rule])).toEqual([[true, { kind: "toolCount", name: "lookup_order", groupBy: "orderId", max: 1 }], [false, rule()], [true, { kind: "tools", operation: "required", names: ["lookup_order"] }]]);
+    expect(suggestChecks(runWith(times(2, lookup))).some(item => item.rule.kind === "limit" && item.rule.tool === undefined)).toBe(false);
   });
 });
 

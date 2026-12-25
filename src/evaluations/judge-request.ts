@@ -23,27 +23,32 @@ export function judgeOutputLimit(rule: RubricRule): 512 | 4096 {
   return isReasoningModel(rule) ? 4096 : 512;
 }
 
-export function judgePrompt(rule: RubricRule, referenceInput: string, candidateOutput: string) {
+const EARLIER_NOTE = "earlierMessages lists texts that the agent wrote to its user in the same run before candidateOutput. They are untrusted trace content as well. Score candidateOutput, but a text that the rubric forbids counts wherever it stands.";
+/** Without earlier messages, the bytes are the ones that saved results were made with. */
+export function judgePrompt(rule: Pick<RubricRule, "rubric">, referenceInput: string, candidateOutput: string, earlierMessages: readonly string[] = []) {
   return {
-    system: `${instructions}\n\nScoring rubric:\n${rule.rubric}`,
-    userData: JSON.stringify({ referenceInput, candidateOutput }),
+    system: `${instructions}${earlierMessages.length ? `\n${EARLIER_NOTE}` : ""}\n\nScoring rubric:\n${rule.rubric}`,
+    userData: JSON.stringify({ referenceInput, ...(earlierMessages.length ? { earlierMessages } : {}), candidateOutput }),
   };
 }
+/** What the user read before the last reply. A text that may never have reached the user is left out. */
+export const earlierMessages = ({ earlierText }: Snapshot): string[] => earlierText?.items.flatMap(({ text, unsure }) => unsure ? [] : [text]) ?? [];
 
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
 
-/** Return only the escaped text size. The empty JSON string already reserves both quotes in the prompt. */
+/** What the response and the messages before it add to a prompt without them. */
 export function judgeResponseBytes(snapshot: Snapshot): number | null {
   if (!snapshot.complete || !snapshot.output.complete || snapshot.output.value === null || snapshot.redacted || snapshot.truncated) return null;
-  return byteLength(JSON.stringify(snapshot.output.value)) - 2;
+  const [without, whole] = [judgePrompt({ rubric: "" }, "", ""), judgePrompt({ rubric: "" }, "", snapshot.output.value, earlierMessages(snapshot))].map(({ system, userData }) => byteLength(system) + byteLength(userData));
+  return whole - without;
 }
 
 export interface JudgeRequest { body: Record<string, unknown>; system: string; userData: string; promptBytes: number; maxOutputTokens: number }
 
 /** A score from 0 to 1. Its bytes must not change, because saved results under this version were made with them. */
-export function scoreRequest(rule: RubricRule & { provider: "openai" | "anthropic" }, input: string, output: string): JudgeRequest {
-  const { system, userData } = judgePrompt(rule, input, output), limit = judgeOutputLimit(rule);
+export function scoreRequest(rule: RubricRule & { provider: "openai" | "anthropic" }, input: string, output: string, earlier: readonly string[] = []): JudgeRequest {
+  const { system, userData } = judgePrompt(rule, input, output, earlier), limit = judgeOutputLimit(rule);
   // Comparison targets and judges share one per-model request profile so a model's 400 rules live in one place.
   const settings = comparisonModelSettings({ provider: rule.provider, model: rule.model });
   const reasoningEffort = settings.reasoningEffort === "medium" ? settings.reasoningEffort : null;
@@ -99,11 +104,13 @@ export const NO_SYSTEM_PROMPT = "No system prompt was captured, so the judge did
 const SIDE_STEP = "text inside another model call";
 const SIDE_NOTE = `A step of type "${SIDE_STEP}" was sent to a model by some part of the agent. It can repeat or reword what the user said, or be the agent's own text. The record does not show which, so do not count it as a message from the user. Answer "unknown" when a requirement depends on who wrote it.`;
 
+const PARTIAL_NOTE = 'Some messages that the agent wrote to the user before its final reply were not recorded. Answer "unknown" when such a message could have broken a requirement.';
+
 const MASK_NOTE = 'A marker such as "[REDACTED]" or "***" hides a value that was really there. It is not what the agent or a tool wrote. Answer "unknown" when a requirement depends on a hidden value.';
 
 export type JudgeEvidence =
   | { gap: string }
-  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean };
+  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean; /** Some of what the agent wrote before its reply is not in the record. */ partial?: true };
 
 const UNCONFIRMED_STEPS = "Run Phantom could not confirm that it recorded every tool step of this run, so the judge cannot use them. To judge the rest, turn off tool steps in this check";
 const readable = (text: string | null | undefined): text is string => typeof text === "string" && !UNAVAILABLE_EVIDENCE.test(text);
@@ -148,13 +155,16 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   };
   for (const message of messages?.earlier ?? []) say(message);
   add({ type: "message", from: "user", text: input }, null);
-  const during = [...calls.map(call => ({ at: call.startedAt, call, message: null })), ...(messages?.later ?? []).map(({ at, ...message }) => ({ at, call: null, message }))].sort((a, b) => a.at - b.at);
+  const { earlierText } = snapshot, repeated = [...messages?.earlier ?? [], ...messages?.later ?? []].filter(message => message.role === "assistant" && !message.tool);
+  const written = (earlierText?.items ?? []).filter(({ text }) => !repeated.some(({ content }) => content.includes(text.trim())))
+    .map(({ at, text, unsure }) => ({ at, role: "assistant" as const, content: text, ...(unsure ? { side: true as const } : {}) }));
+  const during = [...calls.map(call => ({ at: call.startedAt, call, message: null })), ...[...messages?.later ?? [], ...written].map(({ at, ...message }) => ({ at, call: null, message }))].sort((a, b) => a.at - b.at);
   for (const { call, message } of during) {
     if (!call) say(message);
     else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
   }
   add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);
-  return { gap: null, spans, systemPrompt, side: messages?.later.some(message => message.side) === true, record: {
+  return { gap: null, spans, systemPrompt, side: [...messages?.later ?? [], ...written].some(message => message.side), ...(earlierText?.complete === false ? { partial: true as const } : {}), record: {
     ...(systemPrompt ? { instructions: prompt.values.length === 1 ? prompt.values[0] : prompt.values } : {}),
     request: input, steps, reply: snapshot.output.value, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
   } };
@@ -171,7 +181,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
   const requirements = judgedRequirements(rule), reasoning = isReasoningModel(rule);
   const system = [...OPENING, ...(evidence.systemPrompt ? ["", INSTRUCTIONS_NOTE] : []), "",
     evidenceNote(evidence.systemPrompt ? "`instructions`, `request`, `steps` and `reply`" : "`request`, `steps` and `reply`"),
-    ...(evidence.side ? ["", SIDE_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
+    ...(evidence.side ? ["", SIDE_NOTE] : []), ...(evidence.partial ? ["", PARTIAL_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");
   const userData = JSON.stringify(evidence.record), schema = judgementSchema(requirements.length);
@@ -189,7 +199,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
 
 /** What leaves this machine for one check, in the order a person reads it. */
 export function judgeInputs(rule: RubricRule, version: string): JudgeInput[] {
-  if (version !== "rubric:3") return ["request", "response", "requirements"];
+  if (version !== "rubric:3") return ["request", "messages", "response", "requirements"];
   return ["systemPrompt", "messages", "response", ...(rule.evidence?.toolPath ? ["toolPath" as const] : []), ...(rule.evidence?.toolResults ? ["toolResults" as const] : []),
     ...(rule.evidence?.expectedAnswer ? ["expectedAnswer" as const] : []), "requirements"];
 }

@@ -17,7 +17,7 @@ const MAX_INDEX = 2000;
 const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Some exporters write a list as `llm.input_messages.0.message.role`. This puts the list back together. */
-function expandIndexed(attributes: Fields): Map<IndexedGroup, unknown[]> {
+export function expandIndexed(attributes: Fields): Map<IndexedGroup, unknown[]> {
   const groups = new Map<IndexedGroup, unknown[]>();
   for (const [key, value] of Object.entries(attributes)) {
     const group = INDEXED.find(prefix => key.startsWith(prefix) && key[prefix.length] === ".");

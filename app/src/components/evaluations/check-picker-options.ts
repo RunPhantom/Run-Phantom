@@ -11,7 +11,7 @@ const only = (names: readonly string[]) => names.length === 1 ? names[0] : "";
 export const CHECK_GROUPS: CheckGroup[] = [
   { title: "Response", options: [
     { id: "contains", label: "Response contains some text", hint: "An amount, a name or a phrase that must be there.", words: "includes says mentions output", create: () => ({ kind: "output", operation: "contains", value: "" }) },
-    { id: "not-contains", label: "Response does not contain some text", hint: "Words that must never appear.", words: "excludes avoids output", create: () => ({ kind: "output", operation: "notContains", value: "" }) },
+    { id: "not-contains", label: "Response does not contain some text", hint: "Words the agent must never write, also not before a tool call.", words: "excludes avoids output", create: () => ({ kind: "output", operation: "notContains", value: "" }) },
     { id: "equals", label: "Response is exactly some text", hint: "Only for replies that never vary.", words: "same equal output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "equals", value: undefined } }) },
     { id: "pattern", label: "Response matches a pattern", hint: "Text with slots, for example {any}${number}{any}.", words: "regex format slot output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "pattern", pattern: "" } }) },
     { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: jsonSource(facts, facts.responseFields[0]), test: { is: "equals", value: undefined } }) },

@@ -54,6 +54,7 @@ import { useRunPhantomConnectionStatus, useRunPhantomEvent } from "../hooks/use-
 import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useIsPhone } from "../hooks/use-mobile";
+import { countedLlmSpans } from "../utils/counted-calls";
 import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { runDurationMs, stepDurationMs } from "../../../src/step-time";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
@@ -163,16 +164,12 @@ function toLiveEvent(event: LiveEventBroadcast | undefined): LiveEvent | null {
   };
 }
 
-/** Get token totals per model, only counting root LLM spans to avoid double-counting in ToolLoopAgent */
+/** Get token totals per model over the counted model calls, to avoid double-counting in ToolLoopAgent */
 function getTokensByModel(spans: Span[]): Map<string, { inTok: number; outTok: number }> {
   const byModel = new Map<string, { inTok: number; outTok: number }>();
-  // Find root LLM spans — those whose parent is NOT also an LLM span
-  const llmIds = new Set(spans.filter(s => s.span_type?.includes("LLM")).map(s => s.id));
-  for (const s of spans) {
-    if (!s.model || !s.span_type?.includes("LLM")) continue;
+  for (const s of countedLlmSpans(spans)) {
+    if (!s.model) continue;
     if (!(s.input_tokens || s.output_tokens)) continue;
-    // Skip child LLM spans (doGenerate/doStream under a parent LLM)
-    if (s.parent_span_id && llmIds.has(s.parent_span_id)) continue;
     const existing = byModel.get(s.model) ?? { inTok: 0, outTok: 0 };
     existing.inTok += s.input_tokens ?? 0;
     existing.outTok += s.output_tokens ?? 0;

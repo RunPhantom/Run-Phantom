@@ -55,6 +55,16 @@ async function experiment(revision: DatasetRevision, runId: string, name: string
   throw new Error("Experiment did not finish");
 }
 
+test("a dataset that is created with cases keeps them, or is not created at all", async () => {
+  seedRun("baseline");
+  const rules = [{ kind: "output", operation: "equals", value: "paid" }];
+  const created = await call<DatasetRevision>("eval_dataset", { action: "create", name: "With cases", cases: [{ name: "Checkout result", sourceRunId: "baseline", rules }] });
+  expect(created).toMatchObject({ version: 1, cases: [{ name: "Checkout result", input: "Complete checkout", sourceOutput: "paid", rules }] });
+  await expectError("eval_dataset", { action: "create", name: "Wrong check", cases: [{ name: "a", input: "x", rules: [{ kind: "value", from: { in: "response" }, test: { op: "equals" } }] }] }, "not supported");
+  await expectError("eval_dataset", { action: "create", name: "Missing run", cases: [{ name: "a", sourceRunId: "gone", rules }] });
+  expect((await call<Array<{ name: string; caseCount: number }>>("eval_dataset", { action: "list" })).map(({ name, caseCount }) => [name, caseCount])).toEqual([["With cases", 1]]);
+});
+
 test("MCP repeated trials matches HTTP and keeps failed and unavailable captures in its denominator", async () => {
   const revision = await dataset();
   const first = await experiment(revision, "baseline", "First trial");

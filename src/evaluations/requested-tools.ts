@@ -218,6 +218,15 @@ export function agentModelCalls(spans: readonly ToolEvidenceSpan[]): Array<{ id:
   return readModelSpans(spans, new ToolNames()).flatMap(({ asked, span, silent, response, unreadable }) => asked ? [{ id: span.id, answered: !silent && !response.length && !unreadable && !span.failed || wroteWords(span) }] : []);
 }
 
+/** Kept from the search for missing tools, because reading every span twice takes too long. */
+const modelCalls = new WeakMap<readonly ToolEvidenceSpan[], ModelCall[]>();
+interface ModelCall { span: ToolEvidenceSpan; asked: readonly ToolRequest[]; silent: boolean; unreadable: boolean }
+/** The model calls of the agents in a run, without those of a tool or a subagent and without a second record that lacks the response. */
+export function modelCallsOf(spans: readonly ToolEvidenceSpan[]): readonly ModelCall[] {
+  if (!modelCalls.has(spans)) toolCoverageGap(spans);
+  return modelCalls.get(spans) ?? [];
+}
+
 /**
  * What the recorded runs may lack, or null when they cover everything the model asked for. The evidence rule in
  * `tool-evidence.ts` turns this into a state for each tool. Recorded runs stay certain either way.
@@ -230,6 +239,7 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const twins = sameResponse(readings), pieces = fragments(readings), groups = [...twins, ...pieces], repeated = answeredElsewhere(readings, twins, pieces), asked = readings.some(reading => reading.asked),
     // A root that also states a model operation leaves the reply to the other model calls, if there are any.
     silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id) || reading.silentRoot && (!asked || wroteMore(reading.span, readings))).length;
+  modelCalls.set(spans, readings.flatMap(({ asked: isAsked, span, response, silent: isSilent, unreadable }) => isAsked && !repeated.has(span.id) ? [{ span, asked: response, silent: isSilent, unreadable }] : []));
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
   const enclosed = new Map<string, ToolRequest[]>(), shared = new Map<string, ToolRequest[]>();
   for (const group of groups) { const calls: ToolRequest[] = []; for (const { span } of group) shared.set(span.id, calls); }

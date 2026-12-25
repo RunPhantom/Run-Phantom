@@ -199,7 +199,8 @@ Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
 attempt limits use `toolcount:2`, tool-call budgets use `toolbudget:1`, and
 JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
 error checks retain `code:2`. Tool paths, limits, values and answer shapes use
-`calls:2`, `limit:2`, `value:2` and `shape:2`. The tool versions changed when these checks began to
+`calls:2`, `limit:2`, `value:2` and `shape:2`. A text that must not appear uses `forbidden:1`, or
+`value:3` with options, because it is looked for in every message to the user and not only in the last reply. The tool versions changed when these checks began to
 need proof that a tool did not run. Results with the earlier versions still open,
 but they cannot be compared with newer ones, and the comparison says so. A tool path
 whose ignored paths name every entry of a list with `*` uses `calls:3`, because `*` matched

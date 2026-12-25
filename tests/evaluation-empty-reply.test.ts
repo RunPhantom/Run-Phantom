@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { scoreGap } from "../src/evaluations/judge";
 import { judgeEvidence } from "../src/evaluations/judge-request";
 import type { Rule, Snapshot, SnapshotSpan } from "../src/evaluations/protocol";
+import { forbidsText } from "../src/evaluations/checks/absent-text";
 import { evaluateRule } from "../src/evaluations/rules";
 import { statesEmptyReply } from "../src/evaluations/empty-reply";
 import { snapshotRun } from "../src/evaluations/snapshot";
@@ -102,7 +103,8 @@ describe("a last model call that asks for a tool", () => {
     test(`${name}: contradicts an empty reply if it wrote words as well`, () => {
       for (const words of [WORDS, JSON_ANSWER]) {
         const captured = capture(root(""), shapes(words, {})[name], ran);
-        expect([words, captured.output.empty ?? false, statuses(captured)]).toEqual([words, false, Array(6).fill("inconclusive")]);
+        // The words beside the request reached the user, so a text that must not appear is found in them.
+        expect([words, captured.output.empty ?? false, statuses(captured)]).toEqual([words, false, REPLY_CHECKS.map(rule => forbidsText(rule) ? "fail" : "inconclusive")]);
       }
     });
   }

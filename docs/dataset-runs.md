@@ -221,7 +221,9 @@ you add `--apply`.
 - `--format json`, `junit` or `markdown` writes a report, and `--output` puts it
   in a new file. JSON and JUnit contain names, reasons and verdicts. Markdown
   names a case only by its position in the dataset. None contains inputs or
-  responses.
+  responses, but the name of a case can: an imported case without a name is
+  called after its input, and a check that looks for a text puts it in the name.
+  Give such cases names of your own before you share a report.
 
 `runphantom eval --help` lists every option.
 

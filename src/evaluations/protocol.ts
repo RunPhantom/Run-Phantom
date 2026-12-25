@@ -11,7 +11,7 @@ export const EVALUATION_LIMITS = {
   MAX_TOOL_ARGUMENT_BYTES: 8 * 1024, MAX_TOOL_ARGUMENT_TOTAL_BYTES: 16 * 1024,
   MAX_EXPERIMENT: 4 * 1024 * 1024, MAX_EXPERIMENTS: 200, MAX_REVIEWS: 1000,
   MAX_ACTIVE_JOBS: 2, MAX_REASON: 512, MAX_JUDGE_RESPONSE_BYTES: 64 * 1024, JUDGE_TIMEOUT_MS: 30_000,
-  MAX_EXPECTED_CALLS: 20, MAX_TOOL_RESULT_BYTES: 4 * 1024, MAX_TOOL_RESULT_TOTAL_BYTES: 16 * 1024, MAX_REPORTED_CHECKS: 32,
+  MAX_EXPECTED_CALLS: 20, MAX_TOOL_RESULT_BYTES: 4 * 1024, MAX_TOOL_RESULT_TOTAL_BYTES: 16 * 1024, MAX_EARLIER_TEXT_BYTES: 16 * 1024, MAX_REPORTED_CHECKS: 32,
   MAX_REQUIREMENTS: 6, MAX_REQUIREMENT: 240, MAX_JUDGE_CALLS: 400, MAX_JUDGE_COST_USD: 5, MAX_BASELINE_NOTE: 2000,
 } as const;
 export type Status = "pass" | "fail" | "inconclusive";
@@ -184,6 +184,15 @@ export interface Snapshot {
     empty?: boolean;
     /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
     doubt?: "cut" | "hashed" | "empty" };
+  /** What the agent wrote to its user before that reply, in order. Absent means that nobody looked. */
+  earlierText?: {
+    /** False when a part was not recorded, or was cut, masked or too long to keep. */
+    complete: boolean;
+    items: Array<{ spanId: string; at: number; text: string;
+      /** The tool that the same message asked for. */
+      before?: string;
+      /** The capture does not show whether the user got this text. It can be a draft, or the words of another agent. */
+      unsure?: true }> };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string;

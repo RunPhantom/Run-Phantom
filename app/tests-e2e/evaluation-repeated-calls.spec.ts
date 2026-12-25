@@ -38,7 +38,7 @@ for (const [theme, width] of themes) test(`a repeated call is found without nami
   await most.fill("1");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
-  await row(page, 1).getByRole("button", { name: /^Remove check 1/ }).click();
+  for (let suggested = 0; suggested < 2; suggested++) await row(page, 1).getByRole("button", { name: /^Remove check 1/ }).click();
   await saveCase(page, "Refund cases", 3);
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json(), revision = await latest(request, url, id);
   expect(revision.cases[1].rules).toEqual([{ kind: "limit", measure: "sameCalls", max: 1 }]);

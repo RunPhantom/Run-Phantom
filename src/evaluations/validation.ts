@@ -145,6 +145,10 @@ export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
 export function parseDatasetCreate(value: unknown): { name: string } {
   const obj = object(value); fields(obj, ["name"]); return { name: boundedText(obj.name, "dataset name") };
 }
+export function parseDatasetDraft(value: unknown): { name: string; cases: DatasetCaseDraft[] } {
+  const obj = object(value); fields(obj, ["name", "cases"]);
+  return { name: boundedText(obj.name, "dataset name"), cases: obj.cases === undefined ? [] : parseCaseDrafts(obj.cases) };
+}
 export function parseDatasetUpdate(value: unknown): { expectedVersion: number; cases: DatasetCaseDraft[] } {
   const obj = object(value); fields(obj, ["expectedVersion", "cases"]);
   return { expectedVersion: parseVersion(obj.expectedVersion), cases: parseCaseDrafts(obj.cases) };

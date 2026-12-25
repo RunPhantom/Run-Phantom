@@ -171,7 +171,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const offered = suggestions.filter(item => !reads.some(read => read.ok && JSON.stringify(read.rule) === JSON.stringify(item.rule)));
   const graded = reads.map(read => read.ok ? preview.resultOf(read.rule)?.status ?? null : null);
   // The path of a run that went wrong would ask for the same mistake.
-  const wentWrong = suggestions.some(item => item.selected), pathOffered = (!!compared || !wentWrong) && !!(compared ?? snapshot)?.tools.length && !checks.some(check => check.rule.kind === "calls");
+  const wentWrong = suggestions.some(item => item.selected), pathOffered = (!!compared || !wentWrong) && !!(compared ?? snapshot)?.tools.length && !checks.some(check => check.rule.kind === "calls" && check.rule.extra === "forbid");
   const sameInput = !ownInput || !snapshot || snapshot.input === null || normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input);
   const checkCount = `${checks.length} of ${L.MAX_RULES}`;
 

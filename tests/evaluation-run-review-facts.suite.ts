@@ -33,7 +33,7 @@ describe("a run without a fault", () => {
   test("may read the same thing twice, and the check it offers is about that", () => {
     const find = { tool: "find_item", args: { name: "agarose" }, result: item }, result = review({ steps: [find, find] });
     expect(problems(result)).toEqual([]);
-    expect(result.findings[0]).toMatchObject({ level: "note", title: "find_item ran 2 times with the same input", check: { rules: [{ kind: "toolCount", name: "find_item", groupBy: "name", max: 1 }] } });
+    expect(result.findings[0]).toMatchObject({ level: "note", title: "find_item ran 2 times with the same input", check: { rules: [{ kind: "toolCount", name: "find_item", groupBy: "name", max: 1 }, { kind: "tools", operation: "required", names: ["find_item"] }] } });
   });
   test("may poll a tool whose answer changes", () => {
     const poll = (status: string) => ({ tool: "get_order", args: { order_id: "PO-10023" }, result: { status } });
@@ -106,7 +106,7 @@ describe("repeats", () => {
   test("a change that was made twice", () => {
     const step = (order_id: string) => ({ ...order, result: { order_id } }), result = review({ steps: [step("PO-10023"), step("PO-10024")], reply: "I have placed the order. The number is PO-10024." });
     expect(problems(result)).toEqual(["create_order ran 2 times with the same input"]);
-    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order, call 2" }, { spanId: "tool-0", name: "create_order, call 1" }], check: { sentence: "create_order is called at most once with the same item_id" } });
+    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order, call 2" }, { spanId: "tool-0", name: "create_order, call 1" }], check: { sentence: "create_order is called at most once with the same item_id, and is called at all", rules: [{ kind: "toolCount", name: "create_order" }, { kind: "tools", operation: "required", names: ["create_order"] }] } });
   });
   test("the order of keys does not hide it, and another quantity is another order", () => {
     expect(problems(review({ id: "keys", steps: [{ tool: "create_order", args: { a: 1, b: "x" } }, { tool: "create_order", args: { b: "x", a: 1 } }], reply: "Done." }))).toHaveLength(1);
@@ -191,7 +191,13 @@ test("every offered check fails on the run it came from", () => {
   let offered = 0;
   for (const [index, scene] of scenes.entries()) {
     const id = `offer-${index}`;
-    for (const { check } of review({ ...scene, id }).findings) for (const rule of check?.rules ?? []) if (!check!.usesJudge) { offered++; expect(evaluateRule(rule, loadSnapshot(id)).status).toBe("fail"); }
+    for (const { check } of review({ ...scene, id }).findings) if (check && !check.usesJudge) {
+      const [first, ...beside] = check.rules;
+      offered++;
+      expect(evaluateRule(first, loadSnapshot(id)).status).toBe("fail");
+      // What stands beside it asks for the work itself, which this run did.
+      for (const rule of beside) expect([rule.kind, evaluateRule(rule, loadSnapshot(id)).status]).toEqual(["tools", "pass"]);
+    }
   }
   expect(offered).toBe(4);
 });
@@ -242,7 +248,7 @@ describe("the check that is offered", () => {
   test("says what it does not cover", () => {
     expect(check({ id: "date", steps: [{ tool: "renew_loan", result: { new_due_date: "2026-12-29" } }], reply: "The new due date is 13 December 2026." })).toMatchObject({ rules: [{ operation: "notContains", value: "13 December 2026" }], limit: "It recognises this exact text only. Another wrong value passes it." });
     const hold = { tool: "place_hold", args: { member_id: "M-3717", item_id: "B-2201" }, result: { ok: true } };
-    expect(check({ id: "hold", steps: [hold, hold], reply: "It is on hold." })).toMatchObject({ rules: [{ groupBy: "item_id", max: 1 }], limit: "It compares item_id only, so two calls that differ elsewhere fail it as well." });
+    expect(check({ id: "hold", steps: [hold, hold], reply: "It is on hold." })).toMatchObject({ rules: [{ groupBy: "item_id", max: 1 }, { kind: "tools", operation: "required", names: ["place_hold"] }], limit: "It compares item_id only, so two calls that differ elsewhere fail it as well." });
   });
   test("names no tool when several could have done the work", () => {
     const [finding] = review({ id: "two tools", user: "Book me a table at 7", tools: ["find_table", "book_table", "reserve_table"], steps: [{ tool: "find_table", args: { at: "19:00" }, result: { free: true } }], reply: "I've booked your table." }).findings;

@@ -21,7 +21,7 @@ export function getLocalCostAnalytics(input: unknown): CostAnalyticsReport {
     if (!Number.isSafeInteger(size.n) || !Number.isSafeInteger(size.bytes) || size.n > ANALYTICS_LIMITS.spans || size.bytes > ANALYTICS_LIMITS.projectionBytes || size.scanned > SCANNED_ATTRIBUTE_BYTES) throw tooLarge();
     const spans: AnalyticsSpan[] = [];
     let attributeBytes = 0;
-    for (const span of readRows<AnalyticsSpan>(db, `SELECT 'local' AS projectId,run_id AS runId,id,parent_span_id AS parentSpanId,span_type AS kind,start_time_ms AS startedAt,model,provider,input_tokens AS inputTokens,output_tokens AS outputTokens,${attributes} AS attributes FROM spans WHERE ${selection} ORDER BY run_id,id`, request.from, request.to)) {
+    for (const span of readRows<AnalyticsSpan>(db, `SELECT 'local' AS projectId,run_id AS runId,id,parent_span_id AS parentSpanId,span_type AS kind,start_time_ms AS startedAt,end_time_ms AS endedAt,model,provider,input_tokens AS inputTokens,output_tokens AS outputTokens,${attributes} AS attributes FROM spans WHERE ${selection} ORDER BY run_id,id`, request.from, request.to)) {
       attributeBytes += span.attributes === null ? 0 : Buffer.byteLength(span.attributes);
       if (attributeBytes > ANALYTICS_LIMITS.attributeBytes || size.bytes + attributeBytes > ANALYTICS_LIMITS.projectionBytes) throw tooLarge();
       spans.push(span);

@@ -12,9 +12,10 @@ import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { notJson } from "./checks/json-in-text";
 import { shown } from "./checks/parsing";
-import { nearMiss, withInnerTexts } from "./checks/text-search";
+import { nearMiss, searchInside, withInnerTexts } from "./checks/text-search";
 import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
+import { forbidsText, judgeEveryMessage } from "./checks/absent-text";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { emptyReplyGap } from "./empty-reply";
 import { countedOnce } from "./checks/tool-evidence";
@@ -95,9 +96,20 @@ export function boundRuleResult(result: RuleResult): RuleResult {
 }
 
 export const UNPROVEN_TOOLS = "The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.";
+export const UNPROVEN_TEXT = "The saved run does not show what the agent wrote before its last reply. A run graded on this revision can decide this check.";
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
 export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
-  return withholdPass(counted(rule, snapshot, options), snapshot, options.frozenEvidence);
+  return withholdPass(everyMessage(rule, counted(rule, snapshot, options), snapshot, !!options.frozenEvidence), snapshot, options.frozenEvidence);
+}
+function everyMessage(rule: Rule, result: RuleResult, snapshot: Snapshot, frozen: boolean): RuleResult {
+  if (!forbidsText(rule)) return result;
+  // Without a tool, a single model call wrote nothing but the reply.
+  const single = snapshot.origin === "promptRun" || snapshot.modelCalls === 1 && !snapshot.tools.length;
+  if (frozen && !snapshot.earlierText && !single) return result.status === "pass" ? { ...result, status: "inconclusive", score: null, reason: UNPROVEN_TEXT, spanIds: [] } : result;
+  const find = rule.kind === "value" && rule.test.is === "notContains" ? ((test) => (text: string) => searchInside(text, test)(test.text))(rule.test)
+    : (text: string) => rule.kind === "output" && withInnerTexts(text).some(inner => includesAsSeen(inner, rule.value)) ? "yes" as const : "no" as const;
+  const judged = judgeEveryMessage(result, snapshot, find);
+  return judged === result ? result : boundRuleResult({ ...result, ...judged, score: judged.status === "pass" ? 1 : judged.status === "fail" ? 0 : null, spanIds: judged.spanIds ?? [], truncated: false, redacted: false });
 }
 function counted(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true }): RuleResult {
   // The newer checks count this way themselves.

@@ -29,7 +29,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
 }) {
   const reasonId = useId();
   const [feedback, setFeedback] = useState<{ role: "alert" | "status"; message: string } | null>(null);
-  const caseField = useRef<HTMLSelectElement>(null);
+  const savedMessage = useRef<HTMLParagraphElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const focusAfterSave = useRef<RefObject<HTMLElement | null> | null>(null);
@@ -67,7 +67,8 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
       setFeedback({ role: "alert", message: `The review for ${name} was not saved. ${cause instanceof Error ? cause.message : ""}` });
       return;
     }
-    focusAfterSave.current = next && next !== caseId ? ratingRef : caseField;
+    // A focused list would take the review keys as letters to search for.
+    focusAfterSave.current = next && next !== caseId ? ratingRef : savedMessage;
     setFeedback({ role: "status", message: `Human review saved for ${name}. The automatic result is unchanged.` });
     onSettled(caseId, draft);
   }
@@ -78,7 +79,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
     <fieldset className="min-w-0 space-y-3" disabled={busy || active || !!error || !reviews}>
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
         <Field label="Review case">
-          <Select ref={caseField} value={caseId} onChange={event => onSelect(event.target.value)}>
+          <Select value={caseId} onChange={event => onSelect(event.target.value)}>
             <option value="">Choose a case</option>
             {visible.map(row => <option key={row.caseId} value={row.caseId}>{row.caseName}</option>)}
           </Select>
@@ -95,7 +96,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
       <div className="flex flex-wrap items-center gap-3">
         <Button ref={saveButton} disabled={!!(blocker ?? unrated)} aria-describedby={blocker || unrated && !feedback ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
         <DisabledReason id={reasonId} reason={blocker ?? (feedback ? null : unrated)} />
-        {feedback && <p role={feedback.role}
+        {feedback && <p ref={savedMessage} tabIndex={-1} role={feedback.role}
           className={`min-w-0 text-13 [overflow-wrap:anywhere] ${feedback.role === "alert" ? "text-rp-danger" : ""}`}>{feedback.message}</p>}
       </div>
     </fieldset>

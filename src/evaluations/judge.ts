@@ -1,7 +1,7 @@
 import { getEffectiveSecret } from "../secret-store";
 import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
+import { earlierMessages, judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { emptyReplyGap } from "./empty-reply";
@@ -32,6 +32,8 @@ const REQUIREMENTS_TIMEOUT_MS = 90_000, LOCAL_TIMEOUT_MS = 180_000;
 const encoder = new TextEncoder();
 const responseLimits = readerLimits({ maxDepth: 12 });
 export class JudgeFailure extends Error {}
+/** Says where a judge failed that did not say it itself. Nothing it sent is repeated. */
+const unexplained = (answered: boolean) => answered ? "The model judge's answer was cut off or was not plain JSON, without other text around it" : "The connection to the model judge failed before its answer was complete";
 
 type HostedRule = RubricRule & { provider: JudgeUsage["provider"] };
 function validRule(rule: RubricRule): rule is HostedRule {
@@ -175,13 +177,13 @@ export async function evaluateRubric(
     if (snapshot.output.spanId) spanIds.push(snapshot.output.spanId);
     key = getEffectiveSecret(rule.provider);
     if (!key) return finish("inconclusive", NO_KEY);
-    const candidateOutput = snapshot.output.value;
-    if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput].some((text) => text.includes(key!))) {
+    const candidateOutput = snapshot.output.value, earlier = earlierMessages(snapshot);
+    if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput, ...earlier].some((text) => text.includes(key!))) {
       expected = { provider: rule.provider, model: rule.model, rubric: "[REDACTED]", threshold: rule.threshold };
       return finish("inconclusive", "Model judge input contains a provider credential");
     }
     const controller = new AbortController();
-    let timedOut = false, settle: SettleCall | undefined;
+    let timedOut = false, answered = false, settle: SettleCall | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = (): void => controller.abort();
     options.signal?.addEventListener("abort", cancel, { once: true });
@@ -193,7 +195,7 @@ export async function evaluateRubric(
       if (options.signal?.aborted) controller.abort();
       if (controller.signal.aborted) await abort;
       const judge = async (): Promise<{ score: number; reason: string }> => {
-        const request = scoreRequest(rule, frozenCaseInput, candidateOutput);
+        const request = scoreRequest(rule, frozenCaseInput, candidateOutput, earlier);
         // Results made without limits stay exactly as they were saved before keys existed.
         if (options.admit) judgeKey = judgeKeyOf(rule, request);
         settle = options.admit?.({ provider: rule.provider, model: rule.model, promptBytes: request.promptBytes, maxOutputTokens: request.maxOutputTokens });
@@ -209,6 +211,7 @@ export async function evaluateRubric(
           usage = unavailableJudgeUsage(rule.provider, rule.model, `Provider returned HTTP ${response.status}`);
           throw new JudgeFailure(`Model judge provider returned HTTP ${response.status}`);
         }
+        answered = true;
         usage = unavailableJudgeUsage(rule.provider, rule.model, "Provider response was invalid or incomplete");
         const envelope = await readResponse(response, controller.signal);
         usage = measureJudgeUsage(rule.provider, rule.model, envelope);
@@ -218,7 +221,7 @@ export async function evaluateRubric(
       if (controller.signal.aborted) return finish("inconclusive", timedOut ? "Model judge timed out" : "Model judge was cancelled");
       return finish(result.score >= rule.threshold ? "pass" : "fail", result.reason, result.score);
     } catch (error) {
-      return finish("inconclusive", error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : "Model judge request or response was invalid");
+      return finish("inconclusive", error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : unexplained(answered));
     } finally {
       settle?.(usage ? { sent: true, costUsd: usage.costUsd } : { sent: false });
       clearTimeout(timer);
@@ -295,7 +298,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     return result!;
   };
   const unknown = (reason: string) => finish({ status: "inconclusive", score: null, reason });
-  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false;
+  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false, answered = false;
   const controller = new AbortController(), cancel = () => controller.abort();
   try {
     if (options.signal?.aborted) return unknown("Model judge was cancelled");
@@ -324,7 +327,11 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
       const waiting = rule.provider === "local" ? undefined : unavailableJudgeUsage(rule.provider, rule.model, "Provider response was not received");
       options.onSend?.(waiting);
       sent = true; usage = waiting;
-      if (local?.config) return parseAnswers(rule, await callLocalJudge(local.config, request.body, controller.signal), evidence.spans);
+      if (local?.config) {
+        const envelope = await callLocalJudge(local.config, request.body, controller.signal);
+        answered = true;
+        return parseAnswers(rule, envelope, evidence.spans);
+      }
       const provider = rule.provider as Provider;
       const response = await (options.fetch ?? globalThis.fetch)(getProviderBaseURL(provider), {
         method: "POST", headers: getProviderHeaders(provider, key!), body: JSON.stringify(request.body), redirect: "error", signal: controller.signal,
@@ -334,6 +341,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
         usage = unavailableJudgeUsage(provider, rule.model, `Provider returned HTTP ${response.status}`);
         throw new JudgeFailure(`Model judge provider returned HTTP ${response.status}`);
       }
+      answered = true;
       usage = unavailableJudgeUsage(provider, rule.model, "Provider response was invalid or incomplete");
       const envelope = await readResponse(response, controller.signal);
       usage = measureJudgeUsage(provider, rule.model, envelope);
@@ -343,7 +351,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     return finish(requirementsVerdict(answers, evidence.systemPrompt, judgedRequirements(rule)), answers);
   } catch (error) {
     if (error instanceof EvaluationError && error.message === NOTHING_ANSWERS) sent = false;
-    return unknown(error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : sent ? "Model judge request or response was invalid" : "Model judge could not access valid configuration or evidence");
+    return unknown(error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : sent ? unexplained(answered) : "Model judge could not access valid configuration or evidence");
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", cancel);

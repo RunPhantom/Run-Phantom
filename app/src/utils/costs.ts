@@ -6,6 +6,7 @@ import { normalizeUsage, validTokenCount } from "../../../src/pricing/usage";
 import { PRICE_SOURCES, PRICE_TABLE_AS_OF, resolveModelIdentity } from "../../../src/pricing/list-prices";
 import { spanCost } from "../../../src/pricing/span-cost";
 import type { FrozenRateRevision } from "../../../src/pricing/protocol";
+import { countedLlmSpans } from "./counted-calls";
 import type { Span } from "./types";
 
 export const MODEL_PRICING_CONSENT_KEY = "runphantom:modelPricingConsent";
@@ -158,10 +159,8 @@ export interface PricingUsageTotals { inTok: number | null; outTok: number | nul
 
 export function getPricingUsageByModel(spans: Span[]): Map<string | null, PricingUsageTotals> {
   const byModel = new Map<string | null, PricingUsageTotals>();
-  const llmIds = new Set(spans.filter(span => span.span_type?.includes("LLM")).map(span => span.id));
   const sum = (previous: number | null, value: number | null): number | null => previous !== null && validTokenCount(value) && Number.isSafeInteger(previous + value) ? previous + value : null;
-  for (const span of spans) {
-    if (!span.span_type?.includes("LLM") || (span.parent_span_id && llmIds.has(span.parent_span_id))) continue;
+  for (const span of countedLlmSpans(spans)) {
     const key = span.model || null;
     const previous = byModel.get(key) ?? { inTok: 0, outTok: 0 };
     byModel.set(key, { inTok: sum(previous.inTok, span.input_tokens), outTok: sum(previous.outTok, span.output_tokens) });
@@ -226,9 +225,7 @@ function unavailableReason(span: Span, reason: string | null, pricing: PricingSn
 export function getRunCostRows(spans: Span[], pricing: PricingSnapshot = getPricingSnapshot()): ModelCostRow[] {
   const usage = getPricingUsageByModel(spans);
   const rows = new Map<string | null, ModelCostRow>();
-  const llmIds = new Set(spans.filter(span => span.span_type?.includes("LLM")).map(span => span.id));
-  for (const span of spans) {
-    if (!span.span_type?.includes("LLM") || (span.parent_span_id && llmIds.has(span.parent_span_id))) continue;
+  for (const span of countedLlmSpans(spans)) {
     const key = span.model || null;
     const tokens = usage.get(key) ?? { inTok: null, outTok: null };
     const row = rows.get(key) ?? { model: key, inTok: tokens.inTok, outTok: tokens.outTok, generations: 0, sources: { reported: 0, listPrice: 0, catalogue: 0 }, reportedUsd: 0, listPriceUsd: 0, listPriceCacheUsd: 0, listPriceCacheTokens: 0, catalogueUsd: 0, totalUsd: 0, knownUsd: 0, unavailableCalls: 0, listPrice: null, catalogue: null, unavailableReason: null };

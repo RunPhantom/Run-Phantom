@@ -224,6 +224,8 @@ function windowSnippet(window: string, cutLeft: boolean, cutRight: boolean, q: s
   // A window that starts with "{" or "[" but was cut is not JSON. The prefix
   // keeps the scrubber on its plain-text path instead of rejecting the window.
   const guarded = cutLeft || cutRight;
+  // The rest of a private key whose first line lies before the window.
+  if (cutLeft) window = window.replace(/^(?:(?!-----BEGIN )[\s\S])*?-----END (?:[A-Z]+ )?PRIVATE KEY-----/, "[REDACTED]");
   const scrubbed = redactTeamText(guarded ? `…${window}` : window);
   const clean = guarded ? scrubbed.slice(1) : scrubbed;
   if (!guarded && ["[UNAVAILABLE]", "[TRUNCATED]", "[UNSERIALIZABLE]"].includes(clean)) return unavailableSnippet();

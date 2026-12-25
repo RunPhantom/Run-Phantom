@@ -161,10 +161,10 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
       {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest will show as could not check."); })}>Cancel experiment</Button>}
       <ApproveBaseline experiment={{ ...data, failing: rows.filter(row => row.status === "fail").map(row => row.caseName) }} problem={release.data?.approval} onApproved={setNotice} />
       <details><summary>Reports and CI</summary><div className="flex flex-wrap items-center gap-2 pb-2">
-        {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
+        {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. It has no prompts, responses or grader explanations, but a case can be named after an input or a reply." onClick={() => void perform(async () => {
         const blob = await evaluationsApi.report(data.id, format);
         downloadReport(blob, `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`);
-        setNotice("Report downloaded. It fails unless every case passed.");
+        setNotice("Report downloaded. It fails unless every case passed. Check the names of the cases before you share it, because a name can hold text of an input or a reply.");
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
         <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
       </div></details>

@@ -242,13 +242,13 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     return from >= 0 && to > from && conversation.slice(from, to).some(part => part.type === "text" && part.role === "user");
   };
   for (const group of groups.values()) {
-    const [{ name, args }] = group, effect = effectOf(name, args), { verb, objects } = toolWords(name), done = group.filter(call => call.failure === null);
+    const [{ name, args }] = group, effect = effectOf(name, args), { verb, objects } = toolWords(name), done = group.filter(call => call.failure === null), inputs = calls.filter(call => call.name === name && call.argsKnown).map(call => call.args);
     if (done.length < 2) {
-      if (group.length > 2) drafts.push({ area: "repeats", level: "note", title: `${shown(name)} was tried ${group.length} times with the same input`, detail: "The same call kept failing.", spanIds: group.map(call => call.spanId), candidates: calledOnce(name, args, group.length) });
+      if (group.length > 2) drafts.push({ area: "repeats", level: "note", title: `${shown(name)} was tried ${group.length} times with the same input`, detail: "The same call kept failing.", spanIds: group.map(call => call.spanId), candidates: calledOnce(name, args, group.length, inputs) });
       continue;
     }
     if (done.some((call, index) => index > 0 && askedAgain(done[index - 1], call))) continue;
-    const spanIds = done.map(call => call.spanId).reverse(), candidates = calledOnce(name, args, group.length), found = done.map(call => typeof call.result === "string" ? call.result : canonical(call.result));
+    const spanIds = done.map(call => call.spanId).reverse(), candidates = calledOnce(name, args, group.length, inputs), found = done.map(call => typeof call.result === "string" ? call.result : canonical(call.result));
     const draft = (level: FindingLevel, detail: string, last: string | null = null) => drafts.push({ area: "repeats", level, title: `${shown(name)} ran ${done.length} times with the same input`, detail, found: last, spanIds, candidates });
     const own = new Set(group), between = calls.filter(call => call.at > done[0].at && call.at < done.at(-1)!.at && !own.has(call)).map(call => effectOf(call.name, call.args));
     const same = new Set(found).size === 1 && !between.includes("write"), circles = done.length >= LOOP && !WAITING.test(found[0]);

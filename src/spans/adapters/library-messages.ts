@@ -165,6 +165,12 @@ export function finalMessage(messages: readonly unknown[]): Row | null {
   return last && roleOf(last.role ?? "assistant") === "assistant" && !hasOpenRequest(last) ? last : null;
 }
 
+/** The parts of the reply that stand behind the last tool result in it, or null if it holds no result. */
+export function partsAfterResult(messages: readonly unknown[]): unknown[] | null {
+  const parts = decode(finalMessage(messages)?.parts), last = Array.isArray(parts) ? parts.map(isResultPart).lastIndexOf(true) : -1;
+  return last < 0 ? null : (parts as unknown[]).slice(last + 1);
+}
+
 /** Whether the response that a step states as messages leaves a request for a tool open. */
 function asksInMessages(messages: unknown): boolean {
   const last = list(messages).at(-1);

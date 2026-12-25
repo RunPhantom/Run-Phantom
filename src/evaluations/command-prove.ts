@@ -1,5 +1,5 @@
 import { Daemon, EVALUATIONS, number, plural, say, Stop, stop, type Flags } from "./cli";
-import { agreeToJudges, conclude, parse, plain, PROVE_HELP, Refused } from "./cli-prove";
+import { agreeToJudges, conclude, parse, plain, PROVE_HELP, Refused, repeatLine } from "./cli-prove";
 import { commandLabel, consent, Interrupt, Runner, showCommand, showUsd } from "./command-cli";
 import { shellEnvironment } from "./command-environment";
 import { findProgram } from "./command-process";
@@ -58,7 +58,7 @@ async function prove(args: readonly string[], words: string[], defaultUrl: strin
     caseIds: [item.id], proves: { experimentId: source.experimentId, caseId: source.caseId }, ...(maxCalls ? { judgeConsent: { maxCalls, maxCostUsd: options.judgeCostUsd! } } : {}) });
   say();
   const request: CommandFixCheckRequest = { source, commandId: session.id }, view = await daemon.read<FixCheckView>(`${EVALUATIONS}/fix-checks/command`, request);
-  view.repeats.forEach(({ status, problem, runId }, index) => { say(`Run ${index + 1} of ${runs}: ${status === "pass" ? "passed" : status === "fail" ? "failed" : "could not be checked"}${problem ? `. ${plain(problem)}` : ""}${runId ? `  ${daemon.origin}/runs/${encodeURIComponent(runId)}` : ""}`); });
+  view.repeats.forEach((repeat, index) => { say(repeatLine(repeat, index, runs, daemon.origin)); });
   if (early !== null) say(`Stopped early. ${early}`);
   say(`Open the failed run and choose Check my fix to see this again: ${daemon.origin}/runs/${encodeURIComponent(view.runId)}`);
   interrupt.throwIfStopped();

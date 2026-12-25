@@ -16,6 +16,8 @@ import { registeredExecutionDispatcher, readExecutionResponse } from "../../src/
 import { ExecutionStore } from "../../src/evaluations/execution-store";
 import type { DatasetCase } from "../../src/evaluations/protocol";
 
+// It starts before the child creates its second database. Slow disk writes must not use it up before the request is sent.
+const ADMISSION_MS = 60_000;
 const scenario = Bun.argv[2], literal = "$& ${literal} <img src=x>";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const daemon = await createServer(0); daemon.server.listen(0, "127.0.0.1"); await once(daemon.server, "listening");
@@ -69,7 +71,7 @@ try {
   const names = scenario === "population" ? ["1-pass", "2-fail", "3-missing", "4-partial", "5-mismatch", "6-duplicate", "7-reused", "8-oversize", "9-stale", "10-future", "11-stream-open", "12-rubric", "13-shared", "14-shared", "15-preexisting", "16-fallback"] : ["1-pass", "2-missing"];
   const cases: DatasetCase[] = names.map(id => ({ id, name: id, input: literal, sourceRunId: id.endsWith("reused") ? traceId(99) : null,
     sourceSpanId: null, sourceOutput: null, tags: [], rules: id.endsWith("rubric") ? [{ kind: "rubric", provider: "openai", model: "unavailable-model", rubric: "Correct answer", threshold: 1 }] : [{ kind: "output", operation: "equals", value: "ok" }], sourceCapturedAt: null, sourceRedacted: false, sourceTruncated: false, sourceSnapshotVersion: null }));
-  const frozen = freezeExecution({ datasetId: "fixture", datasetName: "Native fixture only", version: 1, hash: "a".repeat(64), createdAt: 1, cases }, parseExecutionDraft({ datasetId: "fixture", version: 1, datasetHash: "a".repeat(64), endpointName: "native", operationKey: scenario, allowSideEffects: true, timeoutMs: 5000, maxAttempts: scenario === "population" ? 1 : 2 }));
+  const frozen = freezeExecution({ datasetId: "fixture", datasetName: "Native fixture only", version: 1, hash: "a".repeat(64), createdAt: 1, cases }, parseExecutionDraft({ datasetId: "fixture", version: 1, datasetHash: "a".repeat(64), endpointName: "native", operationKey: scenario, allowSideEffects: true, timeoutMs: ADMISSION_MS, maxAttempts: scenario === "population" ? 1 : 2 }));
   // Exercise actual HTTP and OTLP on hosts where the owner-only policy file cannot be verified.
   const controlled: EndpointDispatch = async (_request, item, attempt, signal) => readExecutionResponse(await fetch(url, {
     method: "POST", signal, redirect: "error", headers: { "Content-Type": "application/json" },
@@ -96,7 +98,7 @@ try {
   const controller = new AbortController();
   const running = coordinateExecution(frozen.id, admitted.token, store, authority, { signal: controller.signal, ...(useControlled ? { dispatch: native.dispatch } : {}) });
   if (scenario !== "population") {
-    await received;
+    await Promise.race([received, running.then(ended => assert.fail(`The execution ended before it sent a request: ${JSON.stringify(ended.cases[0].attempts)}`))]);
     if (scenario === "stale-owner") current = false; else { store.cancel(frozen.id); controller.abort(); }
     await ingest(1, requests[0].replayRunId);
     held!.end('{"status":"completed"}');

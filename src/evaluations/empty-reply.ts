@@ -87,13 +87,16 @@ export function holdsWords(value: unknown, depth = 0): boolean {
   if (typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   if (item.thought === true) return false;
-  if (["type", "kind", "part_kind"].some(key => typeof item[key] === "string" && NO_WORDS.test(item[key])) || typeof item.role === "string" && OTHER_SPEAKERS.test(item.role)) return false;
+  if (isWordless(item) || isOtherSpeaker(item)) return false;
   return Object.entries(item).some(([key, inner]) => /^(?:text|content|refusal|output_text|combined_chunk_content)$/.test(key) ? holdsWords(inner, depth + 1) : !ASIDE.test(key) && !!inner && typeof inner === "object" && holdsWords(inner, depth + 1));
 }
 const MESSAGE_KEYS = ["type", "kind", "part_kind", "role", "content", "parts", "text", "message", "messages", "choices", "candidates", "output", "outputs", "generations", "response", "delta", "tool_calls", "toolCalls", "function_call", "functionCall"];
 const isMessage = (value: unknown, inList = false): boolean => Array.isArray(value) ? !inList && value.some(item => isMessage(item, true)) : !!value && typeof value === "object" && MESSAGE_KEYS.some(key => Object.hasOwn(value, key));
+/** What a tool received or returned and what the model only thought are no words. */
+export const isWordless = (item: Record<string, unknown>): boolean => ["type", "kind", "part_kind"].some(key => typeof item[key] === "string" && NO_WORDS.test(item[key]));
+export const isOtherSpeaker = (item: Record<string, unknown>): boolean => typeof item.role === "string" && OTHER_SPEAKERS.test(item.role);
 /** A list can start with the conversation so far. Only what follows the last words of somebody else is the response. */
-function afterOthers(items: readonly unknown[]): readonly unknown[] {
+export function afterOthers(items: readonly unknown[]): readonly unknown[] {
   const isOther = (item: unknown) => { const entry = item && typeof item === "object" ? item as Record<string, unknown> : {}; return typeof entry.role === "string" && OTHER_SPEAKERS.test(entry.role) || entry.type === "human" || /^gen_ai\.(?:user|system|tool)\.message$/.test(String(entry["event.name"])); };
   return items.slice(items.map(isOther).lastIndexOf(true) + 1);
 }
