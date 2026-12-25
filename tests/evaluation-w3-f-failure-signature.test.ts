@@ -81,6 +81,15 @@ describe("message text", () => {
       for (const result of results) expect(result).toMatchObject({ pattern: frame.replace("X", `{${kind}}`) });
     }
   });
+  test("the traceback behind an error is not part of the message", () => {
+    const said = "RateLimitError('Error code: 429 - Rate limit reached')", trace = (line: number) => `Traceback (most recent call last):\n\n  File "/app/auth/keys.py", line ${line}, in post\n    return self.request(\n    ...<53 lines>...\n    )\n`;
+    expect(keyOf(sign(said + trace(12)))).toBe(keyOf(sign(said)));
+    expect(keyOf(sign(`${said}\n${trace(90)}`))).toBe(keyOf(sign(said)));
+    expect(keyOf(sign("RateLimitError('Error code: 429 - Quota reached')" + trace(12)))).not.toBe(keyOf(sign(said)));
+    // Without the error in front of it, the traceback is all that is known, and this one has a gap.
+    expect(sign(trace(12)).grouped).toBe(false);
+    expect(sign(`RateLimitError('Error code: 429 - Rate ...')${trace(12)}`)).toEqual({ grouped: false, reason: "cutShort" });
+  });
   test("a URL is hidden but still compared", () => {
     const [declined, duplicate] = ["declined", "duplicate"].map(reason => sign(`Refund failed, see https://x.example.com/errors/${reason}`));
     expect(declined).toMatchObject({ pattern: `Refund failed, ${HIDDEN}` });

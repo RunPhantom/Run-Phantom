@@ -223,10 +223,16 @@ const MASK = new RegExp(String.raw`\.{3}|\u2026|\*{3}|[xX]{4}|[\u2022\u25cf\u258
 const isCut = (text: string) => UNAVAILABLE_EVIDENCE.test(text) || MASK.test(text);
 const isUnreadable = (text: string) => /\ufffd|\?{3}/.test(text);
 
+/**
+ * LangChain records the error and, right behind it, the whole traceback of Python. The error says what went wrong. The traceback says
+ * where, with lines such as "...<53 lines>..." that look as if something had been cut out, and with words of the code around it.
+ */
+const TRACEBACK = /(?<=\S)\s*Traceback \(most recent call last\):\s*\n[\s\S]*$/;
 type MessageReading = { use: "compared"; compared: Part[]; pattern: string } | { use: "withheld" | "absent" } | { use: "refused"; reason: UngroupedReason };
-function readMessage(message: string | null, redactText: RedactText): MessageReading {
-  if (message === null || !message.trim()) return { use: "absent" };
-  if (message.length > SIGNATURE_LIMITS.MAX_MESSAGE) return { use: "refused", reason: "tooLong" };
+function readMessage(recorded: string | null, redactText: RedactText): MessageReading {
+  if (recorded === null || !recorded.trim()) return { use: "absent" };
+  if (recorded.length > SIGNATURE_LIMITS.MAX_MESSAGE) return { use: "refused", reason: "tooLong" };
+  const message = recorded.replace(TRACEBACK, "");
   if (mentionsCredential(message) || redactText(message) !== message || /:\/\/[^\s/]*@/.test(message)) return { use: "withheld" };
   if (isUnreadable(message)) return { use: "refused", reason: "unreadable" };
   if (isCut(message)) return { use: "refused", reason: "cutShort" };
