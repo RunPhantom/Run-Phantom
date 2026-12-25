@@ -370,7 +370,8 @@ function normalizeLegacyOutputContent(value: unknown): string {
 /**
  * Traceloop-instrumented tool spans. `traceloop.entity.input` and
  * `traceloop.entity.output` are JSON (usually) but the discriminator is
- * `traceloop.span.kind === "tool"`. Run Phantom normalizes the actual tool name
+ * `traceloop.span.kind === "tool"`. Some instrumentations write the GenAI
+ * attributes instead. Run Phantom normalizes the actual tool name
  * before this adapter runs so it matches local live tool events.
  */
 export const traceloopToolAdapter: SpanAdapter = {
@@ -378,9 +379,10 @@ export const traceloopToolAdapter: SpanAdapter = {
   apply(input): AdapterMatch | null {
     if (input.spanType !== "TOOL_CALL") return null;
     if (input.traceloopKind !== "tool") return null;
-    const argsRaw = input.attrs["traceloop.entity.input"] as string | undefined;
+    const recorded = (...keys: string[]) => { const value = keys.map(key => input.attrs[key]).find(item => item !== undefined); return value === undefined ? undefined : String(value); };
+    const argsRaw = recorded("traceloop.entity.input", "gen_ai.tool.call.arguments");
     const errorMessage = input.attrs["otel.status.message"] as string | undefined;
-    const resultRaw = (input.attrs["traceloop.entity.output"] as string | undefined) ?? errorMessage;
+    const resultRaw = recorded("traceloop.entity.output", "gen_ai.tool.call.result") ?? errorMessage;
     const toolName = (input.attrs["traceloop.entity.name"] as string | undefined) ?? input.spanName.replace(/\.tool$/, "");
 
     return {

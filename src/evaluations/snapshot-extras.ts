@@ -7,6 +7,7 @@ import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type Rep
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "./run-ending";
+import { framedResult } from "./langchain-tools";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
@@ -149,7 +150,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-function readResult({ row, complete, output, outputSource: source }: CapturedSpan, clean: CleanText): ToolResultEvidence {
+function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
   if (row.unavailable?.output || row.unavailable?.attributes) return unavailable("withheld");
@@ -158,13 +159,21 @@ function readResult({ row, complete, output, outputSource: source }: CapturedSpa
   const safe = clean(output);
   if (safe.redacted) return unavailable("redacted");
   if (safe.value === null || safe.truncated || size(safe.value) > L.MAX_TOOL_RESULT_BYTES) return unavailable("truncated");
-  try {
-    const { value, redacted, truncation } = sanitizeWithReport(parseUniqueJsonEvidence(safe.value));
-    return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
-  } catch (error) {
-    if (error instanceof LossyJsonNumberError) return unavailable("truncated");
-    return error instanceof DuplicateJsonKeyError || isCutJson(safe.value) ? unavailable("invalid") : { status: "available", source, format: "text", value: safe.value };
-  }
+  const read = (text: string, inside = false): ToolResultEvidence => {
+    try {
+      const parsed = parseUniqueJsonEvidence(text), framed = !inside && attributes ? framedResult(attributes, parsed) : null;
+      if (typeof framed?.content === "string") {
+        const inner = clean(framed.content);
+        return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
+      }
+      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed);
+      return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
+    } catch (error) {
+      if (error instanceof LossyJsonNumberError) return unavailable("truncated");
+      return error instanceof DuplicateJsonKeyError || isCutJson(text) ? unavailable("invalid") : { status: "available", source, format: "text", value: text };
+    }
+  };
+  return read(safe.value);
 }
 
 const CHECK_EVENT = "runphantom.check", MAX_REASON_CHARACTERS = 240;

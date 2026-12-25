@@ -13,6 +13,7 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
+import { askedCalls, framedInput } from "./langchain-tools";
 import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
@@ -54,7 +55,7 @@ interface SpanView {
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cost: number | null;
 }
-function toolArguments(view: SpanView, identityAvailable: boolean): ToolArgumentEvidence {
+function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => ReturnType<typeof askedCalls>): ToolArgumentEvidence {
   const unavailable = (status: ToolArgumentEvidence["status"]): ToolArgumentEvidence => ({ status, source: view.inputSource, value: null });
   if (!view.complete) return unavailable("incomplete");
   if (!identityAvailable || view.row.unavailable?.input) return unavailable("withheld");
@@ -65,8 +66,12 @@ function toolArguments(view: SpanView, identityAvailable: boolean): ToolArgument
   if (safe.redacted) return unavailable("redacted");
   if (safe.truncated || safe.value === null) return unavailable("truncated");
   try {
-    const parsed = parseUniqueJsonEvidence(safe.value);
-    const bounded = sanitizeWithReport(parsed);
+    let parsed: { value: unknown } | null = null, fault: unknown;
+    try { parsed = { value: parseUniqueJsonEvidence(safe.value) }; } catch (error) { fault = error; }
+    const framed = framedInput(view.attrs, safe.value, parsed, asked);
+    if (framed === "unreadable") return unavailable("invalid");
+    if (!framed && !parsed) throw fault;
+    const bounded = sanitizeWithReport((framed ?? parsed)!.value);
     if (bounded.redacted) return unavailable("redacted");
     if (bounded.truncation) return unavailable("truncated");
     return { status: "available", source: view.inputSource, value: bounded.value };
@@ -403,7 +408,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : view[key]));
   const toolRows = views.filter((view) => view.row.span_type === "TOOL_CALL");
   let toolsComplete = complete;
-  let argumentBytes = 0;
+  let argumentBytes = 0, askedBefore: ReturnType<typeof askedCalls> | undefined;
+  const asked = () => askedBefore ??= generations.flatMap((view) => askedCalls(view.attrs));
   const tools = toolRows.slice(0, 200).map((view) => {
     const rawName = view.normalized.kind === "tool" ? view.normalized.name : view.row.name;
     let name = view.attrsAvailable ? text(rawName) : null;
@@ -418,7 +424,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (name === null || !view.complete) toolsComplete = false;
     // The name still counts as written, but behind a mask it can be any tool.
     if (name !== null && isMasked(name)) { toolsComplete = false; warn("A tool name is masked, so it can stand for any tool. Checks that depend on an absent tool are inconclusive."); }
-    const argumentsEvidence = toolArguments(view, name !== null);
+    const argumentsEvidence = toolArguments(view, name !== null, asked);
     if (argumentsEvidence.status === "available") {
       const size = bytes(JSON.stringify(argumentsEvidence.value));
       if (argumentBytes + size > L.MAX_TOOL_ARGUMENT_TOTAL_BYTES) {
