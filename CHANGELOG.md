@@ -319,10 +319,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   cannot decide when a part of these messages was not recorded. Results of this
   check from earlier versions have to be graded again before you compare them. A
   model judge that gives a score now sees these messages too.
-  ([#NEW](https://github.com/RunPhantom/Run-Phantom/pull/NEW))
+  ([#321](https://github.com/RunPhantom/Run-Phantom/pull/321))
 - Two starts of Run Phantom at the same moment no longer both fail because each
   took the other for a running daemon.
-  ([#NEW](https://github.com/RunPhantom/Run-Phantom/pull/NEW))
+  ([#321](https://github.com/RunPhantom/Run-Phantom/pull/321))
 - Private keys, passwords in JSON or `NAME=value` form and database logins are
   removed from text for team storage, search results and summaries by a model.
   Keys of more providers are recognized everywhere.
