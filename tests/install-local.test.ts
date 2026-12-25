@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installBinary, restartNotice, smokeEnvironment } from "../scripts/install-local";
@@ -31,4 +31,13 @@ test("the check of a new build does not write into the home folder, where a runn
 
 test("nothing asks for a restart when Run Phantom is not running", async () => {
   expect(await restartNotice(directory)).toBeNull();
+});
+
+test("a link to the program stays a link", () => {
+  const real = join(directory, "real"), link = join(directory, "link"), next = join(directory, "newer");
+  writeFileSync(real, "old"); writeFileSync(next, "new");
+  // Windows allows links to files only to some users, so a machine without them has nothing to keep.
+  try { symlinkSync(real, link); } catch (error) { if (process.platform !== "win32") throw error; return; }
+  installBinary(next, link);
+  expect([lstatSync(link).isSymbolicLink(), readFileSync(real, "utf8")]).toEqual([true, "new"]);
 });

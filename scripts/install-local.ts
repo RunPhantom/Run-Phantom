@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   renameSync,
   rmSync,
 } from "node:fs";
@@ -94,7 +95,9 @@ async function waitForHealth(baseUrl: string, timeoutMs = 15_000): Promise<void>
 }
 
 /** Puts the new file in place of the old one in one step. A program that is running cannot be written to, and keeps the file it started from. */
-export function installBinary(from: string, to: string): void {
+export function installBinary(from: string, target: string): void {
+  // A link stays a link, and the file behind it is replaced.
+  const to = existsSync(target) ? realpathSync(target) : target;
   const staged = `${to}.${process.pid}.new`;
   try {
     copyFileSync(from, staged);
