@@ -303,6 +303,26 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A pattern search of a run finds every match. `\berror\b` or
+  `first|something_longer` could answer "no matches" although there were some. A
+  slow pattern no longer stops the daemon: it ends after five seconds, and the
+  answer suggests a simpler one.
+  ([#308](https://github.com/RunPhantom/Run-Phantom/pull/308))
+- The Overview shows the reply of a run whose agent span alone records it.
+  ([#309](https://github.com/RunPhantom/Run-Phantom/pull/309))
+- **Run and compare** is one step away after a fix is proved and after a failed
+  run is saved as a case.
+  ([#296](https://github.com/RunPhantom/Run-Phantom/pull/296))
+- Checks read the reply that an agent or a graph states, not a title that another
+  model call wrote after it. "Contains" and "does not contain" also search the
+  texts inside a JSON reply.
+  ([#305](https://github.com/RunPhantom/Run-Phantom/pull/305))
+- The JSON, Markdown and JUnit reports say when the trace of a graded run has
+  changed since.
+  ([#300](https://github.com/RunPhantom/Run-Phantom/pull/300))
+- Run Phantom starts with a database that is part of a container image, and says
+  at once when another program keeps the database locked.
+  ([#295](https://github.com/RunPhantom/Run-Phantom/pull/295))
 - A conversation played by a model no longer passes when the player gave up. When
   the player says that the goal is reached, the result quotes the words of the
   agent that show it.
