@@ -321,7 +321,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
       aria-selected={selectable ? selected : undefined}
       data-run-id={row.id}
       data-active={active || undefined}
-      data-input-shown={!!row.input_preview && (inputWithName || columns.includes("input")) || undefined}
+      data-input-shown={!!row.input_preview && columns.includes("input") || undefined}
       onClick={onClick}
       style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: `${lineHeight}px${detail ? " minmax(0, 1fr)" : ""}` }}
       className={cn(

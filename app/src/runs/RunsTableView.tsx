@@ -300,7 +300,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             searchRef={searchRef}
             onChange={setFilters}
             onClear={clearFilters}
-            onSubmit={text => { if (isMobile) searchRef.current?.blur(); else setSubmitted(text); }}
+            onSubmit={text => { if (isMobile && text !== null) searchRef.current?.blur(); else setSubmitted(text); }}
             trailing={isMobile ? viewActions : undefined}
           />
           {!isMobile && (

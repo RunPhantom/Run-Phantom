@@ -45,8 +45,8 @@ export interface RunsToolbarProps {
   /** Applies a change on top of the latest filters, so quick successive edits do not undo each other. */
   onChange: (patch: Partial<RunsViewFilters>) => void;
   onClear: () => void;
-  /** Enter was pressed on this text, which `onChange` has already received. */
-  onSubmit: (text: string) => void;
+  /** Enter was pressed on this text, which `onChange` has already received. Null once the text is edited again. */
+  onSubmit: (text: string | null) => void;
   /** Actions that share the search row on a small screen. */
   trailing?: ReactNode;
 }
@@ -87,7 +87,7 @@ export function RunsToolbar(props: RunsToolbarProps) {
           aria-label="Search runs"
           placeholder="Search runs..."
           value={search}
-          onChange={event => setSearch(event.target.value)}
+          onChange={event => { setSearch(event.target.value); props.onSubmit(null); }}
           onKeyDown={event => {
             if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); }
             if (event.key === "Enter" && !event.nativeEvent.isComposing) { lastSent.current = search.trim(); props.onChange({ q: search.trim() || undefined }); props.onSubmit(search.trim()); }

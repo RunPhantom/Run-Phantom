@@ -160,6 +160,22 @@ test("fast typing keeps every letter, each result shows its input, and Enter mov
   await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeFocused();
   await expect(filter).toHaveValue("Shared");
 
+  // Editing the text again takes the Enter back, also when the text ends up the same.
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/runs\?.*q=Shared/, async route => { await held; await route.continue(); });
+  await filter.fill("Shared");
+  await filter.press("Enter");
+  await page.keyboard.type(" x");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  release();
+  await expect(page.getByText(/^2 matching runs$/).first()).toBeVisible();
+  await expect(filter).toBeFocused();
+  await page.unrouteAll({ behavior: "wait" });
+
   // Without a result there is nowhere to go, so the next key must still reach the field.
   for (const [path, field] of [["/runs", filter], ["/search", box]] as const) {
     await page.goto(`${runPhantom.url}${path}`);
