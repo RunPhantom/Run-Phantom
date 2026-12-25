@@ -226,13 +226,15 @@ const isUnreadable = (text: string) => /\ufffd|\?{3}/.test(text);
 /**
  * LangChain records the error and, right behind it, the whole traceback of Python. The error says what went wrong. The traceback says
  * where, with lines such as "...<53 lines>..." that look as if something had been cut out, and with words of the code around it.
+ * It is not shown either, because only the error was looked through for secrets.
  */
 const TRACEBACK = /(?<=\S)\s*Traceback \(most recent call last\):\s*\n[\s\S]*$/;
+export const withoutTraceback = (message: string): string => message.replace(TRACEBACK, "");
 type MessageReading = { use: "compared"; compared: Part[]; pattern: string } | { use: "withheld" | "absent" } | { use: "refused"; reason: UngroupedReason };
 function readMessage(recorded: string | null, redactText: RedactText): MessageReading {
   if (recorded === null || !recorded.trim()) return { use: "absent" };
   if (recorded.length > SIGNATURE_LIMITS.MAX_MESSAGE) return { use: "refused", reason: "tooLong" };
-  const message = recorded.replace(TRACEBACK, "");
+  const message = withoutTraceback(recorded);
   if (mentionsCredential(message) || redactText(message) !== message || /:\/\/[^\s/]*@/.test(message)) return { use: "withheld" };
   if (isUnreadable(message)) return { use: "refused", reason: "unreadable" };
   if (isCut(message)) return { use: "refused", reason: "cutShort" };

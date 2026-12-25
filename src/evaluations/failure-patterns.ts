@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { redactText } from "../verification/serialization";
-import { failureSignature, firstFailures, runFailureSignature, SIGNATURE_VERSION, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
+import { failureSignature, firstFailures, runFailureSignature, SIGNATURE_VERSION, withoutTraceback, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
 import type { Rule, RuleResult } from "./protocol";
 import { FAILURE_DAYS, FAILURE_LIMITS as F, type FailurePattern, type FailurePatterns, type UngroupedRun } from "./standing-protocol";
 import type { RunHead } from "./standing-runs";
@@ -152,7 +152,7 @@ export class FailurePatternReader {
     const shown = groups.slice(0, F.MAX_GROUPS);
     if (messages) for (const group of shown) {
       const message = group.messageUse === "compared" && group.exampleRunIds.length ? firstFailures(this.#steps(group.exampleRunIds[0]))?.[0].message : null;
-      if (message) group.message = inOneLine(message);
+      if (message) group.message = inOneLine(withoutTraceback(message));
     }
     const datedEarlier = this.checks.runs.select(`r.started_at<? AND a.last_at>=? AND (${FAILED_STEP_SQL} OR ${FAILED_CHECK_SQL})`, [from, from]).length;
     return { days, scannedRuns: scanned, failedRuns: total, ungrouped: ungrouped.length, hasMore: total > scanned || groups.length > F.MAX_GROUPS, groups: shown, ungroupedExamples: ungrouped.slice(0, F.MAX_EXAMPLES), datedEarlier };
