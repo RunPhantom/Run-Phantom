@@ -129,18 +129,17 @@ const DURATION = new RegExp(String.raw`(?<![\w.,:#$€£+/-])${TIMED}(?:,? ${TIM
 const TIME_BEFORE = /\b(?:timed out(?: after| in)?|time-?out(?: of| after| was)?|took|taken|waited(?: for)?|waiting(?: for)?|elapsed|deadline exceeded(?: after)?|(?:gave|giving) up after|(?:failed|aborted|killed) after|no (?:answer|reply|response) (?:after|in|within)|(?:try again|retry|retrying) (?:in|after))(?: about| around| approximately| more than)?[\s:=(~]{1,3}$/i;
 const TIME_AFTER = /^\s?(?:elapsed|time-?out)\b/i;
 /** The message is about the value itself, so another value is another error. */
-const ABOUT_VALUE = /\b(?:invalid|unsupported|not (?:supported|allowed|valid)|must|at (?:least|most)|out of range)\b/i;
+const ABOUT_VALUE = /\b(?:invalid|unsupported|not (?:supported|allowed|valid)|must|do not|cannot set|unknown|exceeds|maximum|minimum|too (?:long|short|high|low|large|small)|at (?:least|most)|out of range)\b/i;
 /** "503s" are several answers with the status 503, unless something timed out after that long. */
-const STATUS_PLURAL = /\b[1-5]\d\ds$/, TIMED_OUT = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|took)[\s:=(~]{1,3}$/i, LISTED = /^(?:,| and| or|\/)/;
+const STATUS_PLURAL = /\b[1-5]\d\ds\b/, TIMED_OUT = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|took)[\s:=(~]{1,3}$/i, LISTED = /^(?:,| and| or| from|\/)/;
 /** Takes out each time that says how long something took or could take. A time of 0 stays, because it is a wrong setting and not a slow run. */
 function splitDurations(text: string): Part[] {
-  if (ABOUT_VALUE.test(text)) return [text];
   const parts: Part[] = [];
   let end = 0;
   for (const match of text.matchAll(DURATION)) {
     const [found] = match, before = text.slice(Math.max(end, match.index - 60), match.index).replace(/\s+/g, " ");
     if (!/[1-9]/.test(found) || !TIME_BEFORE.test(before) && !TIME_AFTER.test(text.slice(match.index + found.length, match.index + found.length + 20))) continue;
-    if (STATUS_PLURAL.test(found) && (!TIMED_OUT.test(before) || LISTED.test(text.slice(match.index + found.length)))) continue;
+    if (STATUS_PLURAL.test(found) && (/\s/.test(found) || !TIMED_OUT.test(before) || LISTED.test(text.slice(match.index + found.length)))) continue;
     parts.push(text.slice(end, match.index), { kind: "duration", text: found });
     end = match.index + found.length;
   }
@@ -231,7 +230,7 @@ function readMessage(message: string | null, redactText: RedactText): MessageRea
   if (mentionsCredential(message) || redactText(message) !== message || /:\/\/[^\s/]*@/.test(message)) return { use: "withheld" };
   if (isUnreadable(message)) return { use: "refused", reason: "unreadable" };
   if (isCut(message)) return { use: "refused", reason: "cutShort" };
-  const compared = splitIdentifiers(message).flatMap(part => typeof part === "string" ? splitDurations(part) : [part]);
+  const compared = splitIdentifiers(message).flatMap(part => typeof part === "string" && !ABOUT_VALUE.test(message) ? splitDurations(part) : [part]);
   // A message that is only an ID or a time says nothing about the failure. A bare "51" is compared, because it may be the reason.
   if (!compared.some(part => typeof part === "string" && /[\p{L}\p{N}]/u.test(part))) return { use: "absent" };
   return { use: "compared", compared, pattern: shownPattern(compared) };

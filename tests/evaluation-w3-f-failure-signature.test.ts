@@ -300,7 +300,10 @@ describe("how long something took does not make another failure", () => {
     ["Cannot charge for 3 hours", "Cannot charge for 30 hours"], ["Booking of 2 hours was rejected", "Booking of 3 hours was rejected"], ["Refund only within 24 hours of order", "Refund only within 48 hours of order"], ["No refund after 24 hours", "No refund after 48 hours"],
     ["Invalid duration: 30 minutes", "Invalid duration: 90 minutes"], ["Invalid timeout: 30 minutes", "Invalid timeout: 90 minutes"], ["Timeout of 5 min is not allowed", "Timeout of 6 min is not allowed"], ["Timezone offset of 5h30m not supported", "Timezone offset of 2h0m not supported"],
     ["Value must be over 5 min", "Value must be over 6 min"], ["Order quantity of 5 min required", "Order quantity of 9 min required"], ["Quota for 500 us customers reached", "Quota for 900 us customers reached"], ["Speed limit 50 h", "Speed limit 60 h"],
-    ["waited for 503s", "waited for 429s"], ["timed out after 503s and 429s", "timed out after 504s and 429s"], ["Stopped after 5 m", "Stopped after 6 m"], ["Failed after 5 s.mp4", "Failed after 6 s.mp4"],
+    ["waited for 503s", "waited for 429s"], ["timed out after 503s and 429s", "timed out after 504s and 429s"],
+    ["timed out after 503s, 429s", "timed out after 504s, 429s"], ["timed out after 5 s, 503s", "timed out after 5 s, 429s"], ["timed out after 503s from gateway", "timed out after 429s from gateway"],
+    ["Timeout of 30 s is too long", "Timeout of 90 s is too long"], ["Timeout of 30 s exceeds the maximum", "Timeout of 90 s exceeds the maximum"], ["Cannot set timeout of 30 s", "Cannot set timeout of 90 s"], ["Do not retry after 24 hours", "Do not retry after 48 hours"],
+    [`Invalid order ${ID[0]}: timeout 30 min`, `Invalid order ${ID[0]}: timeout 60 min`], ["Stopped after 5 m", "Stopped after 6 m"], ["Failed after 5 s.mp4", "Failed after 6 s.mp4"],
     ["Timed out after 31 s", "Timed out after 31"], ["Timed out after 31 s", "Timed out"], ["Timed out after {duration}", "Timed out after 31 s"],
   ])("but %s | %s", (one, other) => expect(key(one)).not.toBe(key(other)));
   test("the shown text is what a run said, and only the time itself is let through", () => {
