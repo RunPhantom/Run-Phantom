@@ -2,11 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { matchPattern } from "../src/pattern-matcher";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-pattern-search-"));
 const trace = "7".repeat(32);
@@ -18,8 +18,7 @@ const span = (id: string, name: string, output: string) => ({ traceId: trace, sp
   attributes: [attribute("openinference.span.kind", "TOOL"), attribute("tool.name", name), attribute("output.value", output)] });
 
 beforeAll(async () => {
-  const reservation = createServer().listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const { port } = reservation.address() as { port: number }; reservation.close(); await once(reservation, "close");
+  const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^RUNPHANTOM_|_API_KEY$/.test(key)));
   daemon = spawn(process.execPath, ["src/index.ts", "serve"], { cwd: path.resolve(import.meta.dir, ".."), stdio: "ignore",

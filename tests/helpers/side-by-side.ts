@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { compiledSources } from "./compiled-sources";
+import { PORT_BLOCK } from "./free-port";
 import { limit } from "./limit";
 
 /**
@@ -38,20 +39,20 @@ export const filesOf = (suite: string): string[] => groups[suite] ?? [suite];
 export const suites = {
   /** They compute, or start many processes. Nothing in them has to happen within a second or two. */
   busy: [
-    "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "daemon-start-errors", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli",
-    "evaluation-own-steps", "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store",
-    "evaluation-w3-c-invariants", "verification-source-vite", "uninstall-daemon", "short files, first half", "short files, second half", "upgrade-path-smoke", "evaluation-run-review-facts",
-    "team-review-queue-store", "evaluation-w3-d-cli", "database-start-wait", "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store",
-    "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution", "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations",
-    "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli",
-    "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
+    "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
+    "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants",
+    "verification-source-vite", "short files, first half", "short files, second half", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
+    "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
+    "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
+    "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
   /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other. */
   timed: [
-    "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "native-fixture-process", "short files with deadlines, first third",
-    "short files with deadlines, second third", "short files with deadlines, last third", "otlp-evidence", "verification-backend", "verification-source-backend", "pattern-search",
-    "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron", "coding-hooks-runtime",
-    "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
+    "daemon-start-errors", "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "uninstall-daemon", "native-fixture-process",
+    "short files with deadlines, first third", "short files with deadlines, second third", "short files with deadlines, last third", "otlp-evidence", "verification-backend",
+    "verification-source-backend", "pattern-search", "database-start-wait", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch",
+    "prompt-comparison-owner", "verification-electron", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle",
+    "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
   ],
 };
 /**
@@ -87,7 +88,8 @@ export function assertPassed(suite: string, code: number, signal: string | null,
 }
 
 async function run(suite: string): Promise<void> {
-  const child = Bun.spawn([process.execPath, ...command(suite), ...filesOf(suite).map(file => `./tests/${file}.suite.ts`)], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
+  const block = [...suites.busy, ...suites.timed].indexOf(suite) + 1;
+  const child = Bun.spawn([process.execPath, ...command(suite), ...filesOf(suite).map(file => `./tests/${file}.suite.ts`)], { cwd: root, env: { ...env, [PORT_BLOCK]: String(block) }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
   const [code, output, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   // Printed as a whole, so that the lines of two files never mix.
   console.log(output + errors);

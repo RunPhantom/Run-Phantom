@@ -6,6 +6,7 @@ import path from "node:path";
 import { acquireCodingHookOwner } from "../src/coding-hooks/owner";
 import { holdDatabase, processAlive } from "../src/daemon-process";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const entry = path.resolve(import.meta.dir, "../src/index.ts");
 const TEST_TIMEOUT_MS = childWaitMs(60_000);
@@ -25,14 +26,6 @@ afterEach(async () => {
   await until(() => !detached.some(alive));
   rmSync(profile, { recursive: true, force: true });
 }, TEST_TIMEOUT_MS);
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  const { port } = server.address() as net.AddressInfo;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
 
 const alive = processAlive;
 const state = (file: "pid" | "port") => path.join(profile, "home", ".runphantom", `runphantom.${file}`);

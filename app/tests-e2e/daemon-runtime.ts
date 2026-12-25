@@ -7,6 +7,7 @@ import { createServer, createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeOwnedDirectory } from "./owned-directory";
+import { freePort } from "../../tests/helpers/free-port";
 
 export type RuntimeSelection = { mode: "source" } | { mode: "installed"; artifact: string; sha256: string };
 export type ProcessObservation = { executable: string; cwd: string | null; command: string; listenerOwned: boolean; cwdEvidence: "observed" | "launch-only" };
@@ -473,16 +474,6 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
   if (identityFailure) throw identityFailure;
   return { pid: pid ?? null, closeObserved: true, forced, identity: expected };
 }
-async function reservePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = createServer(); server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") { server.close(); reject(refusal("fixture_port_failed")); return; }
-      server.close(error => error ? reject(error) : resolve(address.port));
-    });
-  });
-}
 export async function startManagedDaemon(repoRoot: string, env: NodeJS.ProcessEnv, workerIndex: number, healthMs = 45_000) {
   const selection = runtimeSelection(env);
   const artifact = selection.mode === "installed" ? await checkedArtifact(selection) : null;
@@ -498,7 +489,7 @@ export async function startManagedDaemon(repoRoot: string, env: NodeJS.ProcessEn
       await copyFile(artifact, copied); if (process.platform !== "win32") await chmod(copied, (await stat(artifact)).mode & 0o777);
       if (selection.mode !== "installed" || await fileSha256(copied) !== selection.sha256) throw refusal("native_copy_mismatch");
     }
-    const port = await reservePort(), dbPath = path.join(directory, "runphantom.db"), url = `http://127.0.0.1:${port}`;
+    const port = await freePort(), dbPath = path.join(directory, "runphantom.db"), url = `http://127.0.0.1:${port}`;
     const cleanEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"].includes(key)));
     const childEnv = { ...cleanEnv, HOME: profile, USERPROFILE: profile, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "",
       RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_ALLOWED_HOSTS: "", RUNPHANTOM_ALLOWED_SOURCE_IPS: "", RUNPHANTOM_ALLOWED_ORIGINS: "",

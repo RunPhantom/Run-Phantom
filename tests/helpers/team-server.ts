@@ -8,6 +8,7 @@ import {
   count, errorCode, observeOwnedChild, ownedClock, OwnedChildCloseError, safeNumber, StreamDigest,
   type OwnedChild, type OwnedChildEvent, type OwnedChildSnapshot, type OwnedClock, type SafeCode,
 } from "./owned-child";
+import { freePort } from "./free-port";
 import { childWaitMs } from "./state-wait";
 
 const root = path.resolve(__dirname, "../..");
@@ -110,20 +111,17 @@ function teamOperations(): TeamFixtureOperations {
     clock: ownedClock,
     makeDirectory: prefix => mkdtempSync(prefix),
     removeDirectory: profile => rmSync(profile, { recursive: true, force: true }),
-    reservePort: () => new Promise((resolve, reject) => {
-      const socket = createServer();
+    reservePort: async () => {
+      const port = await freePort(), socket = createServer();
       socket.on("error", () => {});
-      const failed = (error: Error) => socket.close(() => reject(error));
-      socket.once("error", failed);
-      socket.listen(0, "127.0.0.1", () => {
-        socket.off("error", failed);
-        let releasing: Promise<void> | undefined;
-        resolve({
-          port: (socket.address() as { port: number }).port,
-          release: () => releasing ??= new Promise<void>((done, fail) => socket.close(error => error ? fail(error) : done())),
-        });
+      await new Promise<void>((resolve, reject) => {
+        const failed = (error: Error) => socket.close(() => reject(error));
+        socket.once("error", failed);
+        socket.listen(port, "127.0.0.1", () => { socket.off("error", failed); resolve(); });
       });
-    }),
+      let releasing: Promise<void> | undefined;
+      return { port, release: () => releasing ??= new Promise<void>((done, fail) => socket.close(error => error ? fail(error) : done())) };
+    },
     spawn: (command, args, options) => spawn(command, args, options),
     probe: (url, options) => fetch(url, options),
   };
