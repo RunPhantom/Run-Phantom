@@ -2,7 +2,7 @@ import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { libraryConversation } from "../spans/adapters/library-messages";
-import { genAiTextContent, lastGenAiReply } from "../spans/adapters/traceloop";
+import { genAiTextContent, lastGenAiReply, replyAfterTools } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
@@ -325,6 +325,15 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const written = speaker.output?.trim(), author = written && speaker.outputCompletion === "unconfirmed" ? mainGenerations.find((view) => view.output?.trim() === written) : undefined;
     if (author) speaker.outputCompletion = author.outputCompletion;
   }
+  // An agent can state the words of all its model calls as one message. A provider that runs a tool itself puts the result into one reply, so
+  // only a last model call that wrote exactly the words behind the last result shows that the words before it belong to earlier calls.
+  let lastWords: SpanView | undefined;
+  if (speaker?.output && speaker.attrsAvailable && onlyInMessages(speaker, "output") && speaker.output === lastGenAiReply(speaker.attrs["gen_ai.output.messages"])) {
+    const words = replyAfterTools(speaker.attrs["gen_ai.output.messages"])?.trim(), [last, before] = [...mainGenerations].sort((a, b) => (b.ended ?? Infinity) - (a.ended ?? Infinity));
+    if (words && last?.complete && last.output?.trim() === words && (!before || before.ended !== null && before.ended <= last.started!)) {
+      speaker.output = last.output; speaker.outputCompletion = last.outputCompletion; lastWords = speaker;
+    }
+  }
   const agentsWith = (text: "input" | "output") => {
     // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
     const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
@@ -493,7 +502,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   // A long step does not show where its reply came from: its attributes are withheld, or events of it were left out.
   const unknownOrigin = (view: SpanView) => !view.attrsAvailable || /"droppedEvents(?:Count)?":\s?[1-9]/.test(receiptOf(view.row) ?? "") && !OWN_TEXT.output.some((key) => view.attrs[key] !== undefined);
   const stated = source === "agentRoot" && selected && (onlyInMessages(selected, "output") || unknownOrigin(selected)) && selected.attrs.final_result === undefined ? selected : undefined;
-  const onlyInEvent = !!stated && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
+  const onlyInEvent = !!stated && stated !== lastWords && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
   const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
     || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
   // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.

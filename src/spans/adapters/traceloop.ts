@@ -1,4 +1,4 @@
-import { finalMessage } from "./library-messages";
+import { finalMessage, partsAfterResult } from "./library-messages";
 import type { SpanAdapter, AdapterMatch } from "./types";
 import type { NormalizedMessage } from "../normalized";
 import { extractContent, lastUserText, parseJsonOrRaw, roleOrUnknown } from "./helpers";
@@ -168,6 +168,12 @@ export function lastGenAiReply(messages: unknown): string | undefined {
   const parsed = typeof messages === "string" ? parseJsonOrRaw(messages) : messages, last = Array.isArray(parsed) ? finalMessage(parsed) : null;
   const text = last && genAiHasTextContent(last) ? genAiTextContent(last) : "";
   return text.trim() ? text : undefined;
+}
+
+/** The text behind the last tool result in that reply. An agent can record the words of all its model calls as one message. */
+export function replyAfterTools(messages: unknown): string | undefined {
+  const parsed = typeof messages === "string" ? parseJsonOrRaw(messages) : messages, parts = Array.isArray(parsed) ? partsAfterResult(parsed) : null;
+  return parts ? genAiTextContent({ parts }) || undefined : undefined;
 }
 
 function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | number | boolean>) {
