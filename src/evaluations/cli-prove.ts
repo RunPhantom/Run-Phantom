@@ -92,7 +92,7 @@ export function agreeToJudges({ judge }: Pick<FixCheckPlan, "judge">, { runs, ju
     throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(most * 10_000) / 10_000).toFixed(4)}. ${most > highest ? `The highest limit is $${highest}, so use fewer runs or a cheaper judge, or add --max-judge-cost-usd ${highest} and accept that some runs may stay undecided.` : "Add --max-judge-cost-usd X."}`);
   }
   if (calls && forCommand && judgeCostUsd === null) throw new Refused("A judge for your own command needs a cost limit. Add --max-judge-cost-usd X.");
-  if (calls && forCommand && judgeCostUsd! < (limit?.minimumUsd ?? judge.minimumUsd ?? 0)) throw new Refused(`One answer of the model judge can cost up to $${(Math.ceil((limit?.minimumUsd ?? judge.minimumUsd!) * 10_000) / 10_000).toFixed(4)}. A lower limit cannot pay for it.`);
+  if (calls && forCommand && judgeCostUsd! < (limit?.minimumUsd ?? judge.minimumUsd ?? 0)) throw new Refused(`Grading one run with the model judge can cost up to $${(Math.ceil((limit?.minimumUsd ?? judge.minimumUsd!) * 10_000) / 10_000).toFixed(4)}. A lower limit cannot pay for it.`);
   return calls;
 }
 async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
