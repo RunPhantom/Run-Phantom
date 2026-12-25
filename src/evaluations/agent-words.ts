@@ -173,6 +173,8 @@ export function earlierText(requests: readonly ToolEvidenceSpan[], spans: Readon
       for (const text of words) if (told || blind || isTold(text) || said.has(squash(text))) add(text, { ...place, unsure: true });
     }
   }
+  // A node can write a message without a model. It stands in the conversation like any other.
+  if (reply.spanId) for (const text of reply.said ?? []) add(text, { spanId: reply.spanId, at: 0, unsure: true });
   for (const id of reply.agents) {
     const span = requests.find(request => request.id === id), at = spans.get(id);
     for (const { text, early } of span && at ? listed(span.attributes) : []) add(text, { spanId: id, at: at!.started ?? 0, ...(early ? {} : { unsure: true as const }) });

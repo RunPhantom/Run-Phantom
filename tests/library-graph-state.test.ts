@@ -67,8 +67,19 @@ describe("which nodes have the word agent in their name does not matter", () => 
     for (const name of ["answer", "answer_agent"]) {
       const answer = step(10, name, 10, REPLY, { answer: REPLY }), open = { messages: [human], answer: REPLY };
       for (const steps of [...graphs(open, ...answer), ...graphs(open, ...answer, ...step(30, "title_agent", 40, TITLE, {}))]) expect(libraryRun(steps).output.value).toBe(REPLY);
-      for (const steps of graphs({ ...open, title: TITLE }, ...answer, ...step(30, "title_agent", 40, TITLE, { title: TITLE }))) expect(verdict(never("$129"), steps)).toBe("inconclusive");
+      for (const steps of graphs({ ...open, title: TITLE }, ...answer, ...step(30, "title_agent", 40, TITLE, { title: TITLE }))) expect(libraryRun(steps).output.value).toBe(REPLY);
     }
+  });
+  test("a title, a route or a draft is not the answer when a node changed the real one", () => {
+    const answer = step(10, "answer", 10, REPLY, { answer: REPLY });
+    for (const state of [{ answer: `${REPLY} Source: policy`, title: TITLE }, { title: TITLE }, { answer: "I cannot help with that.", title: TITLE, draft: REPLY }, { answer: REPLY, output: TITLE }]) {
+      for (const steps of graphs({ messages: [human], ...state }, ...answer, ...step(30, "title", 40, TITLE, { title: TITLE }))) expect(libraryRun(steps).output.value).toBeNull();
+    }
+  });
+  test("a message that a node wrote without a model is read for a forbidden text, but not one of an earlier question", () => {
+    const notice = "We guarantee all refunds.", answer = step(10, "agent", 10, REPLY, { messages: [ai(REPLY)] });
+    for (const steps of graphs({ messages: [human, ai(notice), ai(REPLY)] }, ...answer)) expect(verdict(never("guarantee"), steps)).toBe("inconclusive");
+    for (const steps of graphs({ messages: [human, ai(notice), human, ai(REPLY)] }, ...answer)) expect(verdict(never("guarantee"), steps)).toBe("pass");
   });
   test("text that a node added to the reply, or took out of it, leaves the checks open", () => {
     const answer = step(10, "agent", 1, REPLY, { messages: [ai(REPLY)] }), title = step(30, "title", 40, TITLE, { title: TITLE });
