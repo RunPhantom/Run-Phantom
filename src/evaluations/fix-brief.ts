@@ -97,7 +97,13 @@ const checks = (numbers: readonly number[]) => `${numbers.length === 1 ? "Check"
 interface NamedStep { text: string; step: Tool | null; match: Tool | null }
 /** Counts tool calls from 1, in recorded order. */
 const stepNumber = (snapshot: Snapshot, step: Tool) => snapshot.tools.findIndex(tool => tool.spanId === step.spanId) + 1;
-/** Prefers the step that the shown check blames, then the first difference from the good run, then the first error. */
+/** A check that counts calls saves the calls it counted, in recorded order. */
+function firstCallPastLimit(failed: CaseResult, shown: number): { step: Tool; max: number } | null {
+  const rule = failed.case.rules[shown], max = rule?.kind === "toolCount" || rule?.kind === "limit" && rule.measure === "sameCalls" ? rule.max : undefined;
+  const id = max === undefined || failed.checks[shown].truncated ? undefined : failed.checks[shown].spanIds[max], step = id === undefined ? undefined : failed.snapshot.tools.find(tool => tool.spanId === id);
+  return step && max !== undefined ? { step, max } : null;
+}
+/** Prefers the step that the shown check blames, then the first call past a limit, then the first difference from the good run, then the first error. */
 function wrongStep(failed: CaseResult, shown: number, good: CaseResult | null): NamedStep {
   const { tools } = failed.snapshot, position = (tool: Tool) => stepNumber(failed.snapshot, tool);
   const sameCall = (step: Tool): Tool | null => {
@@ -106,6 +112,8 @@ function wrongStep(failed: CaseResult, shown: number, good: CaseResult | null): 
   };
   const blamed = blamedStep(failed, shown);
   if (blamed) return { text: `The failed check names tool step ${position(blamed)}.`, step: blamed, match: sameCall(blamed) };
+  const extra = firstCallPastLimit(failed, shown);
+  if (extra) return { text: `Tool step ${position(extra.step)} is the first call past the limit of ${extra.max}.`, step: extra.step, match: sameCall(extra.step) };
   const wrong = toolInventory(failed.snapshot).calls, right = good && toolInventory(good.snapshot).calls;
   if (wrong && right) {
     const at = Array.from({ length: Math.max(wrong.length, right.length) }, (_, index) => index).find(index => wrong[index]?.name !== right[index]?.name || wrong[index]?.error !== right[index]?.error);

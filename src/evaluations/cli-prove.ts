@@ -7,7 +7,7 @@ import { isatty } from "node:tty";
 import { askInTerminal } from "./ask";
 import { COMMAND_LIMITS as C } from "./command-run-protocol";
 import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
-import { FIX_CHECK_LIMITS as L, TERMINAL_HINT, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
+import { FIX_CHECK_LIMITS as L, TERMINAL_HINT, type FixCheckPlan, type FixCheckRepeat, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
 
 export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
        runphantom eval prove --experiment ID --case ID [options] -- <command> [arguments]
@@ -118,7 +118,7 @@ async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
 
   if (io.signal?.aborted) throw new Refused("Nothing was run.");
   let view = await call<FixCheckView>("", { source, runs, operationKey: randomUUID(), allowSideEffects: true, ...(!calls ? {} : judgeCostUsd === null ? { allowModelJudges: true } : { judgeConsent: { maxCalls: calls, maxCostUsd: judgeCostUsd } }) }), told = 0, cancelled = false;
-  const tell = () => { for (; told < view.repeats.length; told++) { const { status, problem, runId } = view.repeats[told]; io.err(`Run ${told + 1} of ${runs}: ${status === "pass" ? "passed" : status === "fail" ? "failed" : "could not be checked"}${problem ? `. ${plain(problem)}` : ""}${runId ? `  ${url}/runs/${encodeURIComponent(runId)}` : ""}`); } };
+  const tell = () => { for (; told < view.repeats.length; told++) io.err(repeatLine(view.repeats[told], told, runs, url)); };
   while (view.status === "running") {
     tell();
     if (io.signal?.aborted && !cancelled) { cancelled = true; view = await call<FixCheckView>(`/${view.id}/cancel`, {}); continue; }
@@ -127,6 +127,11 @@ async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
   }
   tell();
   return conclude(view, runs, io);
+}
+/** One line for one new run. A failed run names each failed check, because its number alone does not say what to change. */
+export function repeatLine({ status, problem, runId, checks }: FixCheckRepeat, index: number, runs: number, url: string): string {
+  const reasons = problem !== null ? [problem] : status === "fail" ? checks.filter(check => check.status === "fail").map(check => check.reason) : [];
+  return `Run ${index + 1} of ${runs}: ${status === "pass" ? "passed" : status === "fail" ? "failed" : "could not be checked"}${reasons.length ? `. ${plain(reasons.join(" "))}` : ""}${runId ? `  ${url}/runs/${encodeURIComponent(runId)}` : ""}`;
 }
 /** Says the answer and turns it into an exit code. */
 export function conclude(view: FixCheckView, runs: number, io: Pick<ProveIo, "out">): 0 | 1 | 2 {

@@ -48,18 +48,22 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
   // Steps that may repeat another one are no reason to suggest a limit.
   const certain = (snapshot: Snapshot) => toolInventory(snapshot).calls?.filter(call => !call.sameCallAs) ?? null;
   const calls = certain(run), goodCalls = good && certain(good);
+  /** Tools that a chosen check wants called less often, or without an error. An agent that never calls them would pass such a check. */
+  const blamed = new Set<string>();
 
   if (calls) {
     const covered = new Set<string>();
     for (const { name, groupBy, times } of repeats(calls)) {
       if (goodCalls && repeats(goodCalls).some(item => item.name === name && item.times >= times)) continue;
-      covered.add(name);
+      covered.add(name); blamed.add(name);
       add({ kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
     }
     if (repeats(calls).some(({ times }) => times >= LOOP)) add({ kind: "limit", measure: "sameCalls", max: 2 }, false, "This finds a loop with any tool.");
     for (const name of goodCalls ? names(calls) : []) {
       const [here, there] = [uses(calls, name), uses(goodCalls!, name)];
-      if (there && here > there && !covered.has(name)) add({ kind: "toolCount", name, groupBy: "", max: there }, true, `The good run called ${shown(name)} ${plural(there, "time")}. This run called it ${here}.`);
+      if (!there || here <= there || covered.has(name)) continue;
+      blamed.add(name);
+      add({ kind: "toolCount", name, groupBy: "", max: there }, true, `The good run called ${shown(name)} ${plural(there, "time")}. This run called it ${here}.`);
     }
   }
 
@@ -67,6 +71,7 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
   if (failedSteps) {
     const failed = run.tools.filter(tool => tool.error), list = [...new Set(failed.map(tool => tool.name))].slice(0, 3).map(shown).join(", ");
     add({ kind: "errors", max: 0 }, true, list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
+    for (const { name } of failed) blamed.add(name);
     const recovered = calls && failed.length === failedSteps && failed.every(tool => calls.some(call => call.name === tool.name && !call.error && call.startedAt > (tool.startedAt ?? Infinity)));
     if (recovered) add({ kind: "errors", max: failedSteps }, false, `${list} failed and then worked. Use this instead to allow it.`);
   }
@@ -76,6 +81,11 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
   for (const name of broken.slice(0, MAX_PLAIN_TOOLS)) {
     const marked = run.tools.some(tool => tool.name === name && tool.error);
     add({ kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] }, !marked, marked ? `${shown(name)} failed. This allows a retry that works.` : `${shown(name)} returned an error, although its step did not fail.`);
+  }
+  for (const name of [...blamed].filter(name => outcomes.some(({ call }) => call.name === name)).slice(0, MAX_PLAIN_TOOLS)) {
+    // A result that does not say whether the call worked would leave a check on it undecided in every good run as well.
+    const worked = outcomes.some(({ call, outcome }) => call.name === name && outcome.state === "worked");
+    add(worked ? { kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] } : { kind: "tools", operation: "required", names: [name] }, true, `Without this, an agent that never calls ${shown(name)} would pass.`);
   }
 
   if (calls && goodCalls) {

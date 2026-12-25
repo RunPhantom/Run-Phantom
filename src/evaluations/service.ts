@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NO_ANSWER_RECORDED, summarizeJudgeSpend, unavailableJudgeUsage } from "./judge-usage";
 import { decimalSum } from "./decimal";
 import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type JudgeUsage, type MissingCase, type Snapshot } from "./protocol";
-import { parseDatasetCreate, parseDatasetUpdate, parseRestoreRequest, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
+import { parseDatasetDraft, parseDatasetUpdate, parseRestoreRequest, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
@@ -126,7 +126,11 @@ export class EvaluationService {
   }
   /** The judge extension needs this service to exist first, so it connects its hooks here. */
   useJudgeHooks(hooks: EvaluationHooks): void { this.hooks = { ...this.hooks, ...hooks }; }
-  createDataset(body: unknown) { return store.createDataset(safeText(parseDatasetCreate(body).name)); }
+  createDataset(body: unknown) {
+    const draft = parseDatasetDraft(body), name = safeText(draft.name), cases = this.freezeCases(draft.cases);
+    assertPortable(name, cases);
+    return store.createDataset(name, cases);
+  }
   private freezeCases(drafts: DatasetCaseDraft[], prior: DatasetCase[] = [], imported = false): DatasetCase[] {
     const cases = drafts.map((draft) => {
       const existing = prior.find((item) => item.id === draft.id);
