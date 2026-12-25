@@ -41,6 +41,7 @@ test("a run without a recorded model call never passes a check that a tool did n
       await expect(page.getByText("No recorded calls", { exact: true })).toBeVisible();
       await expect(page.getByText("Requested, no recorded run")).toHaveCount(0);
       await page.getByRole("button", { name: "Edit turn" }).click();
+      await expect(page.getByLabel("User message", { exact: true })).toBeFocused();
       await page.getByLabel("Expected tools", { exact: true }).fill("issue_refund");
       await page.getByRole("button", { name: "Check capture" }).click();
       await expect(summary).toContainText("Could not check");
