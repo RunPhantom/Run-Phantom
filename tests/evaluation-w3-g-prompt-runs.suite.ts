@@ -104,7 +104,7 @@ describe("before anything is sent", () => {
     const blocked = async (maxOutputTokens: number) => (await preview(daemon.request(prompt, dataset, { options: { maxOutputTokens, temperature: 0 }, variables: { question: { from: "inputJson", path: "q" } } }))).blocked;
     expect(await blocked(1)).toBeNull(); expect(await blocked(1024)).toContain("too large");
   });
-  test.each([["{{a}} {{question}}", "€".repeat(2000), "longer than 4 KB"], ["{{a}} {{question}}", "password=hunter2hunter2", "password or key"], [`${"{{a}} ".repeat(40)}{{question}}`, "x".repeat(4000), "not valid"], ["{{a}}={{question}}", "password", "password or key"]])("fixed text that cannot be sent is explained (%#)", async (template, text, reason) => {
+  test.each([["{{a}} {{question}}", "€".repeat(2000), "longer than 4 KB"], ["{{a}} {{question}}", "password=hunter2hunter2", "The filled prompt looks like it contains a password or key."], [`${"{{a}} ".repeat(40)}{{question}}`, "x".repeat(4000), "longer than 16 KB"], ["{{a}}={{question}}", "password", "password or key"]])("fixed text that cannot be sent is explained (%#)", async (template, text, reason) => {
     await open(); const body = daemon.request(await daemon.prompt(template), await daemon.dataset(cases(2)), { variables: { question: { from: "input" }, a: { from: "text", text } } }), shown = await preview(body);
     expect(shown.refused.map(item => item.reason)).toEqual([expect.stringContaining(reason), expect.stringContaining(reason)]); expect(shown.blocked).toContain("nothing to send"); expect(await daemon.start(body)).toMatchObject({ status: 409, data: { error: shown.blocked } });
   });

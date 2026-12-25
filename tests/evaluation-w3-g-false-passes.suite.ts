@@ -5,6 +5,7 @@ import type { ExecutedCall } from "../src/playground/execute";
 import type { PlaygroundRunRequest } from "../src/playground/protocol";
 import { buildPlaygroundOtlp } from "../src/playground/trace";
 import type { Comparison, Rule, Snapshot } from "../src/evaluations/protocol";
+import { datasetRows } from "../app/src/components/evaluations/overview-model";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import { startPromptDaemon, type PromptDaemon } from "./helpers/evaluation-w3-g";
 
@@ -184,8 +185,17 @@ test("a renamed or deleted prompt answer is no news about an agent", async () =>
   const { run } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Refund", input, rules: [says("Order")] }]))), agent = await agentRun(), seen: unknown[] = [];
   const socket = new WebSocket(`${daemon.url.replace("http", "ws")}/ws`); socket.onmessage = message => { const { event, data } = JSON.parse(String(message.data)) as { event?: string; data: unknown }; if (event === "spans") seen.push(data); };
   await new Promise(resolve => { socket.onopen = resolve; });
-  const changes = [run.cases[0].runId!, agent].flatMap(id => [["PATCH", id], ["DELETE", id]]);
-  for (const [method, id] of changes) await daemon.ok(`/api/runs/${id}`, method === "PATCH" ? { name: "Renamed" } : undefined, method);
-  await daemon.poll(async () => seen.length, count => count === 4); socket.close();
+  const changes = [run.cases[0].runId!, agent].flatMap(id => [["PATCH", id], ["DELETE", id], ["IMPORT", id]]), exported = new Map<string, unknown>();
+  for (const [, id] of changes) exported.set(id, await daemon.ok(`/api/runs/${id}/export`));
+  for (const [method, id] of changes) if (method === "IMPORT") await daemon.ok("/api/import-run", exported.get(id)); else await daemon.ok(`/api/runs/${id}`, method === "PATCH" ? { name: "Renamed" } : undefined, method);
+  await daemon.poll(async () => seen.length, count => count === 6); socket.close();
   expect(seen).toEqual(changes.map(([, id]) => id === agent ? { runIds: [id] } : { runIds: [id], promptOnly: true }));
+});
+
+test("a prompt run does not stand in for the newest result of a dataset", async () => {
+  const dataset = await daemon.dataset([{ name: "Refund", input, rules: [says("Order")] }]), runId = await agentRun();
+  const { id } = await daemon.ok<{ id: string }>("/api/evaluations/experiments", { datasetId: dataset.datasetId, version: 1, name: "Agent", assignments: [{ caseId: dataset.cases[0].id, runId }] }); await daemon.experiment(id);
+  daemon.answer(() => ({ text: "Nothing" })); const { experiment } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), dataset));
+  const [row] = datasetRows(await daemon.ok("/api/evaluations/datasets"), await daemon.ok("/api/evaluations/experiments"));
+  expect([row.latest?.id, row.latestCompleted?.id]).toEqual([experiment!.id, id]);
 });

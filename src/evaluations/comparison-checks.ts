@@ -1,3 +1,4 @@
+import { judgeNotRun } from "./checks";
 import { ComparisonError } from "../prompts/comparison-protocol";
 import type { ComparisonAttempt, ComparisonReceipt } from "../prompts/comparison-types";
 import { promptId, PromptRegistryError } from "../prompts/protocol";
@@ -15,7 +16,7 @@ function checkAttempt(attempt: ComparisonAttempt, rules: readonly Rule[]): RuleR
     const result = evaluateRule(rule, snapshot);
     if (result.status !== "inconclusive") return result;
     if (!reply) return { ...result, reason: "This model gave no answer to check" };
-    return rule.kind === "rubric" ? { ...result, reason: "A model judge is not run here. Run the prompt on a dataset to use it." } : result;
+    return rule.kind === "rubric" ? { ...result, reason: judgeNotRun(rule) } : result;
   });
 }
 /** Worked out each time it is asked for. Nothing is stored and no model is called. */

@@ -25,6 +25,7 @@ export function checkVariables({ variableNames }: PromptRevision, variables: Rec
   if (unused.length) error(`This revision has no variable named ${unused.join(", ")}`);
 }
 
+const TOO_LONG = "The filled prompt is longer than 16 KB.";
 class Refused extends Error {}
 const refuse = (reason: string): never => { throw new Refused(reason); };
 function variableText(name: string, input: string, variable: PromptVariable): string {
@@ -52,13 +53,16 @@ export function fillPrompt(prompt: PromptRevision, item: DatasetCase, variables:
       if (Buffer.byteLength(text) > PROMPT_COMPILE_LIMITS.variableBytes) refuse(`The value for ${name} is longer than 4 KB.`);
       return [name, text];
     }));
+    // Counted first, because the compiler does not say that a prompt became too long.
+    const size = Object.entries(values).reduce((sum, [name, text]) => sum + (prompt.template.split(`{{${name}}}`).length - 1) * Buffer.byteLength(text), 0);
+    if (size > COMPARISON_LIMITS.inputBytes) return refuse(TOO_LONG);
     const text = literalPromptCompilation(prompt.template, values);
     if (!text.trim()) return refuse("The filled prompt is empty.");
-    if (Buffer.byteLength(text) > COMPARISON_LIMITS.inputBytes) return refuse("The filled prompt is longer than 16 KB.");
+    if (Buffer.byteLength(text) > COMPARISON_LIMITS.inputBytes) return refuse(TOO_LONG);
     return { text, reason: null };
   } catch (cause) {
     if (cause instanceof Refused) return { text: null, reason: cause.message };
-    if (cause instanceof PromptRegistryError) return { text: null, reason: cause.code === "credentials" ? "The input looks like it contains a password or key." : "The filled prompt is not valid." };
+    if (cause instanceof PromptRegistryError) return { text: null, reason: cause.code === "credentials" ? "The filled prompt looks like it contains a password or key." : "The filled prompt is not valid." };
     throw cause;
   }
 }

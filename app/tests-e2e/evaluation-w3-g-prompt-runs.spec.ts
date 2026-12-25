@@ -247,6 +247,23 @@ test("an open form never moves to another dataset by itself", async ({ page, loc
   await select.selectOption(other.datasetId); await expect(page.getByRole("alert")).toHaveCount(0); await expect(page.getByText("3 calls")).toBeVisible(); await expect(limit).toHaveValue("0");
 });
 
+test("applied checks stay on their case, and say when it is gone", async ({ page, local: { url } }) => {
+  await prompt(page, url, "Greeting", "Say hello"); const steps: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: { toolPath: true } }, mine = await dataset(page, url, "Mine", [{ name: "Greets", input: "x", rules: [says("Controlled"), steps] }]);
+  await page.goto(`${url}/prompts`); await page.getByRole("button", { name: "Greeting Revision 1", exact: true }).click(); await page.getByRole("button", { name: "Compare models", exact: true }).click(); const workspace = page.getByTestId("comparison-workspace"), select = workspace.getByRole("combobox", { name: "Dataset", exact: true });
+  await workspace.getByLabel("gpt-4.1", { exact: false }).check(); const compare = async () => { await workspace.getByRole("button", { name: "Run comparison", exact: true }).click(); await page.getByRole("button", { name: "Confirm run comparison", exact: true }).click(); await expect(select).toBeVisible(); };
+  await compare(); await workspace.getByRole("button", { name: "Apply 2 checks", exact: true }).click(); await expect(page.getByRole("article", { name: "Checks for gpt-4.1" })).toContainText("This one reads tool steps, and a prompt has none.");
+  const newer = await dataset(page, url, "Newer", [{ name: "Other", input: "y", rules: [says("Controlled")] }]); await page.getByRole("button", { name: "Write", exact: true }).click(); await page.waitForTimeout(2100); await page.getByRole("button", { name: "Compare models", exact: true }).click(); await workspace.getByLabel("gpt-4.1", { exact: false }).check(); await compare();
+  await expect(select.getByRole("option", { name: "Newer" })).toHaveCount(1); await expect(select).toHaveValue(mine.datasetId); await expect(workspace.getByText("is gone, so another one is shown")).toHaveCount(0);
+  const removed = await page.request.delete(`${url}/api/evaluations/datasets/${mine.datasetId}`); expect(removed.ok()).toBe(true); await page.getByRole("button", { name: "Write", exact: true }).click(); await page.waitForTimeout(2100); await page.getByRole("button", { name: "Compare models", exact: true }).click(); await workspace.getByLabel("gpt-4.1", { exact: false }).check(); await compare();
+  await expect(workspace.getByText("The dataset that you used before is gone, so another one is shown.")).toBeVisible(); await select.selectOption(newer.datasetId).catch(() => undefined); await look(page, "checks-dataset-gone");
+});
+
+test("opening a revision and filling in a prompt keep the keyboard focus", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "Hello"); await revise(page, url, source, "Hello again"); await page.goto(`${url}/prompts?prompt=${source.id}`);
+  for (const name of ["Revision 1", "Revision 2"]) { const button = page.getByRole("region", { name: "Prompt history" }).getByRole("button", { name, exact: true }); await button.focus(); await page.keyboard.press("Enter"); await expect(button).toHaveAttribute("aria-pressed", "true"); await expect(button).toBeFocused(); }
+  const compile = page.getByRole("button", { name: "Compile revision 2", exact: true }); await compile.focus(); await page.keyboard.press("Enter"); await expect(page.getByTestId("prompt-compiled")).toHaveText("Hello again"); await expect(compile).toBeFocused();
+});
+
 test("a prompt run whose answers all passed is not shown as unchecked", async ({ page, local: { url } }) => {
   const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
   await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt"); await page.getByRole("link", { name: "Open results" }).click();

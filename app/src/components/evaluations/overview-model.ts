@@ -21,7 +21,7 @@ const newestFirst = (a: ExperimentSummary, b: ExperimentSummary) => b.createdAt 
 export function datasetRows(datasets: readonly Dataset[], experiments: readonly ExperimentSummary[]): DatasetRow[] {
   return datasets.map(dataset => {
     const own = experiments.filter(item => item.datasetId === dataset.id).sort(newestFirst);
-    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed" && isWhole(item)) ?? null };
+    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed" && !item.origin && isWhole(item)) ?? null };
   });
 }
 

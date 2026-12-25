@@ -26,7 +26,7 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
   const [source, setSource] = useState<PromptRevision | null>(null), [history, setHistory] = useState<PromptHistoryEntry[]>([]), [head, setHead] = useState(0);
   const [name, setName] = useState(""), [template, setTemplate] = useState(""), [variables, setVariables] = useState<Record<string, string>>({}), [compiled, setCompiled] = useState<PromptCompilation | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const lifetime = useRef(new AbortController()), working = useRef(false), operation = useRef(crypto.randomUUID()), selection = useRef(0), dialog = useRef<HTMLDivElement>(null), moving = useRef(false), shown = useRef("::false"), arriving = useRef(false), landing = useRef<string | null>(null), here = useRef(place); here.current = place;
+  const lifetime = useRef(new AbortController()), working = useRef(false), operation = useRef(crypto.randomUUID()), selection = useRef(0), dialog = useRef<HTMLDivElement>(null), moving = useRef(false), shown = useRef("::false"), arriving = useRef(false), landing = useRef<string | null>(null), pressed = useRef<HTMLElement | null>(null), here = useRef(place); here.current = place;
   const dirty = name !== (source?.name ?? "") || template !== (source?.template ?? "");
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !moving.current && (currentLocation.pathname !== nextLocation.pathname
     || ["prompt", "revision", "new"].some(key => new URLSearchParams(currentLocation.search).get(key) !== new URLSearchParams(nextLocation.search).get(key))));
@@ -52,7 +52,7 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   const perform = useCallback(async (work: () => Promise<void>) => {
-    if (working.current) return; working.current = true; setBusy(true); setError(""); setNotice("");
+    if (working.current) return; working.current = true; pressed.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null; setBusy(true); setError(""); setNotice("");
     try { lifetime.current.signal.throwIfAborted(); await work(); lifetime.current.signal.throwIfAborted(); }
     catch (cause) {
       if (!lifetime.current.signal.aborted && !(cause instanceof DOMException && cause.name === "AbortError")) {
@@ -90,6 +90,12 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
     if (!arriving.current || busy || landing.current !== null || shown.current !== place) return;
     arriving.current = false; const title = document.querySelector<HTMLElement>(".prompt-heading h1");
     if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
+  });
+  // A control is disabled while its work runs, and the browser then drops the focus.
+  useEffect(() => {
+    if (busy || working.current || !pressed.current) return;
+    const control = pressed.current; pressed.current = null;
+    if (document.activeElement === document.body && control.isConnected) control.focus({ preventScroll: true });
   });
   /** Never leaves another prompt on screen under this address. */
   async function open(id: string) { try { await load(id, pinned); } catch (cause) { if (!lifetime.current.signal.aborted) reset(); throw cause; } }
