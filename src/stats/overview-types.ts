@@ -56,7 +56,7 @@ export interface OverviewAgentRow extends OverviewGroupStats { agent: string | n
 /** durationP50Ms/P95Ms are run durations of the runs that called the model; callP50Ms/P95Ms are per-call latencies. */
 export interface OverviewModelRow extends OverviewGroupStats { model: string | null; provider: string | null; calls: number; callP50Ms: number | null; callP95Ms: number | null; durationP50Ms: number | null; durationP95Ms: number | null }
 export interface OverviewFailingTool { tool: string; failures: number; calls: number; failedRuns: number; lastError: { message: string | null; runId: string; spanId: string; at: number | null } }
-export interface OverviewFailure { runId: string; name: string; agent: string | null; status: Extract<RunOutcome, "failed" | "completed_with_errors">; startedAt: number; errorCount: number; error: { spanId: string; step: string; message: string | null } | null }
+export interface OverviewFailure { runId: string; name: string; agent: string | null; status: Extract<RunOutcome, "failed" | "completed_with_errors" | "interrupted">; startedAt: number; errorCount: number; error: { spanId: string; step: string; message: string | null } | null }
 export interface OverviewLiveRun { runId: string; name: string; agent: string | null; startedAt: number; lastUpdatedAt: number; spanCount: number; model: string | null }
 
 export interface Overview {

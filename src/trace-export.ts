@@ -6,6 +6,7 @@ import { withholdAgentDefinitionCapture } from "./agent-definitions";
 import { guardSpanForExport } from "./guard-evidence";
 import { parseJsonEvidence } from "./evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "./json-keys";
+import { stepDurationMs } from "./step-time";
 
 export const TRACE_FORMAT = "runphantom-trace/v1";
 export const TRACE_EVIDENCE_FORMAT = "runphantom-trace/v2";
@@ -49,6 +50,7 @@ function list(value: unknown, label: string, maximum: number, optional = false):
 function project(value: Row, fields: readonly string[]): Row {
   return Object.fromEntries(fields.map(field => [field, value[field] ?? null]));
 }
+const withKnownDuration = (span: Row): Row => ({ ...span, duration_ms: stepDurationMs(span) });
 function boundedJson(value: unknown): string {
   const json = JSON.stringify(value);
   if (!json || Buffer.byteLength(json, "utf8") > TRACE_LIMITS.bytes) invalid("trace exceeds the 10 MiB portable file limit");
@@ -97,7 +99,7 @@ function exportCachedTrace(runId: string, publicProjection: boolean): CachedTrac
   const data = object(JSON.parse(cached), "saved trace");
   const run = object(data.run, "saved trace run");
   if (run.id !== runId) throw new Error("Saved trace identity does not match requested run");
-  const spans = list(data.spans, "spans", TRACE_LIMITS.spans) as Row[];
+  const spans = (list(data.spans, "spans", TRACE_LIMITS.spans) as Row[]).map(withKnownDuration);
   const trace: CachedTrace = {
     ...(spans.some(span => span.otlp_evidence !== undefined && span.otlp_evidence !== null) ? { format: TRACE_EVIDENCE_FORMAT } : {}),
     run,
@@ -143,7 +145,8 @@ function retainedTrace(runId: string, publicProjection: boolean): ExportedTrace 
     const run = client.prepare(`SELECT ${RUN_COLUMNS.join(", ")} FROM runs WHERE id = ?`).get(runId) as Row;
     const withEvidence = Boolean(client.prepare("SELECT 1 FROM spans WHERE run_id = ? AND otlp_evidence IS NOT NULL LIMIT 1").get(runId));
     const spanColumns = withEvidence ? SPAN_EVIDENCE_COLUMNS : SPAN_COLUMNS;
-    const spans = client.prepare(`SELECT ${spanColumns.join(", ")} FROM spans WHERE run_id = ? ORDER BY start_time_ms, id`).all(runId) as Row[];
+    const spans = (client.prepare(`SELECT ${spanColumns.join(", ")} FROM spans WHERE run_id = ? ORDER BY start_time_ms, id`).all(runId) as Row[])
+      .map(withKnownDuration);
     const trace: PortableTrace = {
       format: withEvidence ? TRACE_EVIDENCE_FORMAT : TRACE_FORMAT,
       run,
@@ -194,7 +197,7 @@ function parseTrace(value: unknown) {
         catch { invalid(`spans[${index}].otlp_evidence is invalid or contains credentials`); }
       }
     } else if (span.otlp_evidence !== undefined && span.otlp_evidence !== null) invalid("OTLP evidence requires runphantom-trace/v2");
-    return { ...project(span, spanColumns), run_id: runId, status: storedEvidence ? span.status ?? null : span.status ?? "UNSET" };
+    return { ...project(span, spanColumns), duration_ms: stepDurationMs(span), run_id: runId, status: storedEvidence ? span.status ?? null : span.status ?? "UNSET" };
   });
   const eventIds = new Set<number>();
   const incomingEvents: Row[] = list(body.liveEvents, "liveEvents", TRACE_LIMITS.liveEvents, !versioned).map((value, index) => {

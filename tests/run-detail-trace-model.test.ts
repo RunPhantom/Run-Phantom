@@ -10,6 +10,8 @@ import {
   failureSentence,
   readableError,
   slowestStep,
+  stepDuration,
+  stepDurationText,
   traceKind,
   visibleTrace,
   TRACE_KINDS,
@@ -95,8 +97,22 @@ describe("trace model", () => {
     expect(distinctModels(trace)).toEqual(["claude-sonnet-4-5"]);
   });
 
+  test("a step without a recorded end has no duration, and a very short one still does", () => {
+    for (const status of ["UNSET", "OK", "ERROR"]) for (const [end_time_ms, duration_ms] of [[0, 0], [0, null], [null, null], [0, -1_800_000_000_000]] as const) {
+      const open = span("open", { status, start_time_ms: 5, end_time_ms, duration_ms });
+      expect([stepDuration(open), stepDurationText(open)]).toEqual(["—", "no recorded end"]);
+    }
+    expect(stepDuration(span("short", { start_time_ms: 5, duration_ms: 0 }))).toBe("<1ms");
+    expect(stepDuration(span("ended", { duration_ms: 1300 }))).toBe("1.3s");
+  });
   test("the slowest step skips the root", () => {
     expect(slowestStep(buildTraceModel(trace))!.span.id).toBe("summary");
+  });
+  test("a step without a recorded end is never the slowest, and the time axis still reaches it", () => {
+    const open = span("open", { parent_span_id: "root", status: "ERROR", start_time_ms: 9000, end_time_ms: 0, duration_ms: 99_999 });
+    expect(slowestStep(buildTraceModel([...trace, open]))!.span.id).toBe("summary");
+    expect(buildTraceModel([...trace, open]).end).toBe(9000);
+    expect(slowestStep(buildTraceModel([span("root", { end_time_ms: 0, duration_ms: 0 }), { ...open, start_time_ms: 5 }]))).toBeNull();
   });
 });
 
@@ -122,6 +138,10 @@ describe("failure sentence", () => {
     expect(failureSentence(one, "other")!.text).toBe("1 tool error in run_tests: timeout");
   });
 
+  test("a failing step without a recorded end is named without a duration", () => {
+    const open = trace.map(step => step.id === "bun" ? { ...step, end_time_ms: 0, duration_ms: 0 } : step);
+    expect(failureSentence(open, "failed")!.text).toBe("Failed at step 3 of 5 — bun test auth/: Exit code 1");
+  });
   test("a run without errors has no sentence", () => {
     expect(failureSentence(trace.map(s => ({ ...s, status: "OK" })), "failed")).toBeNull();
   });

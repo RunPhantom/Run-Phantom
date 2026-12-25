@@ -83,6 +83,7 @@ export function patternFacts(pattern: FailurePattern): Array<{ label: string; va
     ...(pattern.check ? [] : [{ label: "Step", value: readableName(pattern.step) }]), { label: "Agent", value: readableName(pattern.agent) },
     ...(pattern.errorClass && readable(pattern.errorClass) !== title ? [{ label: "Error type", value: pattern.errorClass === HIDDEN ? "Hidden name" : readable(pattern.errorClass) }] : []),
     ...(pattern.errorCode && readable(pattern.errorCode) !== title ? [{ label: "Code", value: pattern.errorCode === HIDDEN ? "Hidden name" : readable(pattern.errorCode) }] : []),
+    ...(pattern.timeVaries ? [{ label: "Time", value: "differs between runs" }] : []),
     ...(pattern.httpStatus !== null && title !== `HTTP ${pattern.httpStatus}` ? [{ label: "HTTP status", value: String(pattern.httpStatus) }] : []),
   ];
 }

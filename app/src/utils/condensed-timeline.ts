@@ -1,4 +1,5 @@
 import type { Span, SubAgent } from "./types";
+import { recordedEnd } from "../../../src/step-time";
 
 export const MAX_TIMELINE_SPANS = 10_000;
 export const MAX_TIMELINE_MEMBERSHIPS = 100_000;
@@ -63,10 +64,8 @@ export function linkToVisibleAncestors(spans: readonly Span[], keep: (span: Span
 
 type Lane = { row: number; start: number; end: number };
 export function hasTimelineInterval(span: Span): boolean {
-  // The served DTO uses zero for absent OTLP timestamps and does not retain presence.
-  return !(span.start_time_ms === 0 && span.end_time_ms === 0)
-    && Number.isFinite(span.start_time_ms) && Number.isFinite(span.end_time_ms)
-    && span.end_time_ms >= span.start_time_ms && Number.isFinite(span.end_time_ms - span.start_time_ms);
+  const end = recordedEnd(span);
+  return end !== null && Number.isFinite(span.start_time_ms) && end >= span.start_time_ms && Number.isFinite(end - span.start_time_ms);
 }
 const earlier = (a: Lane, b: Lane) => a.end < b.end || (a.end === b.end && (a.start < b.start || (a.start === b.start && a.row < b.row)));
 function pushLane(heap: Lane[], lane: Lane): void {
@@ -172,7 +171,7 @@ export function buildCondensedTimeline(spans: readonly Span[], agents: readonly 
   for (const entry of entries) (levels[entry.depth] ??= []).push(entry);
   let startMs = Infinity, endMs = -Infinity;
   for (const entry of entries) if (entry.timingAvailable) {
-    startMs = Math.min(startMs, entry.span.start_time_ms); endMs = Math.max(endMs, entry.span.end_time_ms);
+    startMs = Math.min(startMs, entry.span.start_time_ms); endMs = Math.max(endMs, entry.span.end_time_ms!);
   }
   const hasTimes = startMs !== Infinity;
   const rawWindow = hasTimes ? endMs - startMs : 0;
@@ -187,7 +186,7 @@ export function buildCondensedTimeline(spans: readonly Span[], agents: readonly 
     let lanes = 0;
     for (const entry of known) {
       const start = windowCapped ? offset(entry.span.start_time_ms) : entry.span.start_time_ms;
-      const end = Math.max(windowCapped ? offset(entry.span.end_time_ms) : entry.span.end_time_ms, start + minimumIntervalMs);
+      const end = Math.max(windowCapped ? offset(entry.span.end_time_ms!) : entry.span.end_time_ms!, start + minimumIntervalMs);
       const first = heap[0];
       const free = first && first.end <= start && !(first.start === first.end && first.start === start);
       const lane = free ? popLane(heap).row : lanes++;
@@ -207,7 +206,7 @@ export function buildCondensedTimeline(spans: readonly Span[], agents: readonly 
   const percent = (time: number) => (offset(time) / windowMs) * 100;
   for (const entry of entries) if (entry.timingAvailable) {
     entry.left = percent(entry.span.start_time_ms);
-    entry.width = Math.max(0, percent(entry.span.end_time_ms) - entry.left);
+    entry.width = Math.max(0, percent(entry.span.end_time_ms!) - entry.left);
   }
   return {
     entries, totalRows, startMs: origin, windowMs, elapsedMs: hasTimes && Number.isFinite(rawWindow) ? rawWindow : null,

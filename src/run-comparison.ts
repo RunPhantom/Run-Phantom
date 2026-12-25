@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { deriveCapturedAgentDefinitions } from "./agent-definitions";
 import { outputCompletionEvidence } from "./spans/completion";
+import { recordedEnd } from "./step-time";
 import { COMPARISON_FIELDS, RUN_COMPARISON_LIMITS as L, type ComparisonField, type ComparisonFieldName, type ComparisonRow,
   type ComparisonRowState, type ComparisonSpanLink, type ComparisonValue, type RunComparison, type CapturedComparisonSpan, type CapturedComparisonRun } from "./run-comparison-protocol";
 export type { CapturedComparisonSpan, CapturedComparisonRun } from "./run-comparison-protocol";
@@ -92,7 +93,7 @@ function text(value: string | null, max: number = L.scalarBytes): Evidence {
 }
 const finite = (value: number | null): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 function view(span: CapturedComparisonSpan): View {
-  const complete = finite(span.start_time_ms) && finite(span.end_time_ms) && span.end_time_ms >= span.start_time_ms && ["OK", "ERROR"].includes(span.status ?? "");
+  const ended = recordedEnd(span), complete = finite(span.start_time_ms) && ended !== null && ended >= span.start_time_ms && ["OK", "ERROR"].includes(span.status ?? "");
   const attrs = span.attributes ?? "";
   const evidenceFlag = UNAVAILABLE.test(attrs) ? (/REDACTED/i.test(attrs) ? "redacted" : "incomplete") : null;
   const outputConfirmed = outputCompletionEvidence(span.attributes) !== "unconfirmed";
@@ -104,7 +105,7 @@ function view(span: CapturedComparisonSpan): View {
     return text(span[key], L.fieldBytes);
   };
   const number = (key: "duration_ms" | "input_tokens" | "output_tokens"): Evidence => {
-    if (span[key] === null) return missing("missing");
+    if (span[key] === null) return missing(key === "duration_ms" && ended === null ? "incomplete" : "missing");
     if (!finite(span[key]) || key !== "duration_ms" && !Number.isSafeInteger(span[key])) return missing("invalid");
     if (!complete) return missing("incomplete");
     return { value: span[key], unavailable: null };

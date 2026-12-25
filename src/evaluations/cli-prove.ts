@@ -92,7 +92,7 @@ export function agreeToJudges({ judge }: Pick<FixCheckPlan, "judge">, { runs, ju
     throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(most * 10_000) / 10_000).toFixed(4)}. ${most > highest ? `The highest limit is $${highest}, so use fewer runs or a cheaper judge, or add --max-judge-cost-usd ${highest} and accept that some runs may stay undecided.` : "Add --max-judge-cost-usd X."}`);
   }
   if (calls && forCommand && judgeCostUsd === null) throw new Refused("A judge for your own command needs a cost limit. Add --max-judge-cost-usd X.");
-  if (calls && forCommand && judgeCostUsd! < (limit?.minimumUsd ?? judge.minimumUsd ?? 0)) throw new Refused(`One answer of the model judge can cost up to $${(Math.ceil((limit?.minimumUsd ?? judge.minimumUsd!) * 10_000) / 10_000).toFixed(4)}. A lower limit cannot pay for it.`);
+  if (calls && forCommand && judgeCostUsd! < (limit?.minimumUsd ?? judge.minimumUsd ?? 0)) throw new Refused(`Grading with the model judge needs a limit of at least $${(Math.ceil((limit?.minimumUsd ?? judge.minimumUsd!) * 10_000) / 10_000).toFixed(4)}.`);
   return calls;
 }
 async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
@@ -133,7 +133,7 @@ export function conclude(view: FixCheckView, runs: number, io: Pick<ProveIo, "ou
   const { verdict, headline, counts, notes } = view.result;
   io.out(headline);
   if (view.problem) io.out(plain(view.problem));
-  if (view.changedDuring.length) io.out(`Changed while the runs were going: ${plain(view.changedDuring.join(", "))}`);
+  if (view.changedDuring.length) io.out(`Changed while the runs were going: ${plain(view.changedDuring.slice(0, 5).join(", "))}${view.changedDuring.length > 5 ? ` and ${view.changedDuring.length - 5} more` : ""}`);
   for (const note of notes) io.out(plain(note));
   // Each part is checked again here, so that no single wrong field can turn into a pass.
   if (view.status === "completed" && verdict === "fixed" && counts.planned === runs && counts.pass === runs && counts.fail === 0 && counts.unknown === 0) return 0;

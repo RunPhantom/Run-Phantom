@@ -47,9 +47,10 @@ export const createFExtension = ({ database }: Pick<ExtensionContext, "database"
       router.delete("/standing-checks/:id", route(req => { store.delete(req.params.id as string); }));
       router.get("/standing-checks/:id/trend", route(req => { const { days, timeZone } = query(req, ["days", "timeZone"]); return runtime.trend(req.params.id as string, wholeDays(days, 7), zone(timeZone)); }));
       router.get("/failures", route(req => {
-        const days = wholeDays(query(req, ["days"]).days, 7);
+        const asked = query(req, ["days", "messages"]), days = wholeDays(asked.days, 7);
         if (!(FAILURE_DAYS as readonly number[]).includes(days)) throw new EvaluationError("days must be 1, 7 or 30");
-        return patterns.report(days as FailureReport["days"]);
+        if (asked.messages !== undefined && asked.messages !== "1") throw new EvaluationError("messages must be 1 or left out");
+        return patterns.report(days as FailureReport["days"], asked.messages === "1");
       }));
       router.post("/failures/:key/resolve", mark(true));
       router.post("/failures/:key/reopen", mark(false));

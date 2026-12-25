@@ -55,6 +55,7 @@ import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useIsPhone } from "../hooks/use-mobile";
 import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
+import { runDurationMs, stepDurationMs } from "../../../src/step-time";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { FixCheckButton } from "./fix-loop/FixCheckButton";
@@ -599,7 +600,7 @@ function ViewHeader({
                 </button>
                 <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 <CreateCaseButton runId={run.id} className={cn(HEADER_ACTION, "max-md:min-w-0 max-md:max-w-max max-md:flex-[1_1_8rem] [&>span]:truncate")} />
-                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
+                <FixCheckButton runId={run.id} runFailed={!active && (status.status === "failed" || !!failure)} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
@@ -1462,7 +1463,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       tools: countedToolSpans(headerSpans, agentRootIds).length,
       llms: headerSpans.filter(s => s.span_type?.includes("LLM")).length,
       errors: countedErrorSpans(headerSpans).length,
-      dur: headerRun.last_updated_at - headerRun.started_at,
+      dur: runDurationMs(headerSpans),
       agents: subAgentCount,
       inTokens: tokens.reduce((sum, value) => sum + value.inTok, 0),
       outTokens: tokens.reduce((sum, value) => sum + value.outTok, 0),
@@ -1502,7 +1503,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
           startedAt={agent.start_time_ms}
           anthropicModels={anthropicModels}
           stats={runStatsFor(agentSpans, {
-            spans: agentSpans.length, tools: agentTools.length, llms: agentLLMs.length, errors: agentErrs.length, dur: agent.duration_ms,
+            spans: agentSpans.length, tools: agentTools.length, llms: agentLLMs.length, errors: agentErrs.length, dur: stepDurationMs(agent),
             inTokens: agent.total_input_tokens, outTokens: agent.total_output_tokens,
           })}
           allSpans={agentSpans}

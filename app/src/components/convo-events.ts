@@ -1,6 +1,7 @@
 import { displayPayload, isActive, spanErrorReason } from "../utils/helpers";
 import { messagesFromSpan } from "../utils/messageParsing";
 import type { Run, Span, SubAgent } from "../utils/types";
+import { recordedEnd } from "../../../src/step-time";
 import { buildChatItems, outermostSubAgents, type ToolGroupItem } from "./chat-items";
 
 /** `subAgents` is every agent of the turn, so the card can nest the agents inside it. */
@@ -107,7 +108,7 @@ export function buildConvoEvents(turns: { run: Run; spans: Span[]; subAgents?: r
         ?? lastWithOutput(rootAgentSpans)
         ?? (stopped ? undefined : lastWithOutput(spans.filter(s => s.span_type === "INTERNAL")));
       if (outputSpan?.output_payload && !errors.has(outputSpan.output_payload.trim())) {
-        events.push({ type: "llm_out", content: outputSpan.output_payload, time: outputSpan.end_time_ms, turnIndex: i });
+        events.push({ type: "llm_out", content: outputSpan.output_payload, time: recordedEnd(outputSpan) ?? outputSpan.start_time_ms, turnIndex: i });
         continue;
       }
     }

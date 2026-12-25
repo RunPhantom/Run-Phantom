@@ -303,6 +303,30 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A run that crashed counts as a failed run. **Home** could say that no run failed
+  while a crashed run was there, and `runphantom runs --failed` and `last-failed`
+  did not find it. A long list of failed steps now always ends with the last one.
+- A step that was sent without its end is open. It was shown as a success, and a
+  run whose agent never recorded its end as complete.
+- A step without a recorded end has no duration, whatever its status. The run page,
+  `runphantom runs show`, search, statistics, comparisons, exports and the MCP tools
+  could show, sort or add up 0 ms or a negative time for it. The same holds for a
+  run while its outermost step has no end.
+- **Home** and **Repeated errors** count errors together that differ only in how long
+  something took, such as "timed out after 31 s" and "timed out after 32 s". A mark
+  as fixed on such an error has to be set once more. **Home** shows the message of the
+  newest run as it was recorded. It showed a text with "[number]" and "…" in it, so two
+  different errors could look the same.
+- When an exporter sends a step at its start and again at its end, and the first copy
+  arrives last, the run stays finished.
+- **Cost & usage** adds up a month with up to 50,000 steps. It refused more than
+  10,000, which a month of daily use can pass.
+- The release report says **Unknown** for must-pass cases when a case has no run.
+  It said that all of them passed, although the gate was blocked.
+- Starting Run Phantom with another `RUNPHANTOM_DB_PATH` while it runs is refused.
+  It used the database that was already open, without a word.
+- `runphantom reset` asks before it stops anything. Without an answer, it and
+  `runphantom uninstall` say that nothing was deleted and end with exit code 1.
 - A run that never recorded its end, for example because the agent crashed, now
   shows the tokens and the cost of its model calls in **Runs**, on **Home** and in
   **Cost & usage**. They were called unknown, although every call had recorded them.

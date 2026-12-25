@@ -25,8 +25,9 @@ function headline(view: FixCheckView): string {
   return view.progress?.step === "repeat" ? `Run ${view.progress.repeat} of ${view.planned}` : STEP[view.progress?.step as keyof typeof STEP] ?? "Starting";
 }
 
+const CHANGED_SHOWN = 5;
 /** `silent` means that Run Phantom does not answer, so `view` is what it said last. */
-export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { view: FixCheckView; silent: boolean; onChange: (view: FixCheckView) => void; onAgain: () => void; onLeave: () => void }) {
+export function FixCheckResult({ view, silent, againHere, onChange, onAgain, onLeave }: { view: FixCheckView; silent: boolean; /** False for a check of another run, whose question cannot be asked here. */ againHere: boolean; onChange: (view: FixCheckView) => void; onAgain: () => void; onLeave: () => void }) {
   const running = view.status === "running", { result, repeats, progress } = view, status = VERDICT_STATUS[result.verdict];
   const stop = useMutation({ mutationFn: () => fixLoopApi.cancel(view.id), onSuccess: onChange });
   const cost = reportedCost(repeats), total = repeats.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
@@ -43,7 +44,7 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
       <p role="status" className="sr-only">{running ? repeats.length ? `${plural(repeats.length, "run")} of ${view.planned} finished` : "Fix check started" : result.headline}</p>
       {silent && <p role="status" className="mt-2 flex items-start gap-1.5 text-[13px] leading-5 text-rp-ink"><TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />Run Phantom does not answer. This is what it said last.</p>}
       {view.problem && <p className="mt-2 break-words text-[13px] leading-5 text-rp-ink">{view.problem}</p>}
-      {view.changedDuring.length > 0 && <p className="mt-2 text-[13px] leading-5 text-rp-ink-soft">Changed while it ran: {view.changedDuring.map((file, index) => <span key={file}>{index > 0 && ", "}<code className="break-all font-mono text-xs">{file}</code></span>)}. If your agent writes this file itself, let Git ignore it.</p>}
+      {view.changedDuring.length > 0 && <p className="mt-2 text-[13px] leading-5 text-rp-ink-soft">Changed while it ran: {view.changedDuring.slice(0, CHANGED_SHOWN).map((file, index) => <span key={file}>{index > 0 && ", "}<code className="break-all font-mono text-xs">{file}</code></span>)}{view.changedDuring.length > CHANGED_SHOWN && ` and ${view.changedDuring.length - CHANGED_SHOWN} more`}. If your agent writes {view.changedDuring.length === 1 ? "this file" : "these files"} itself, let Git ignore {view.changedDuring.length === 1 ? "it" : "them"}.</p>}
       {!running && notes.length > 0 && <ul className="mt-2 space-y-1 text-[13px] leading-5 text-rp-ink-soft">{notes.map(note => <li key={note}>{note}</li>)}</ul>}
       {running && !silent && <p className="mt-2 text-[13px] leading-5 text-rp-ink-soft">You can close this. The check goes on, and the answer waits here.</p>}
     </div>
@@ -61,7 +62,7 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
       {running ? <><Button variant="secondary" loading={stop.isPending} onClick={() => stop.mutate()} className="[@media(pointer:coarse)]:min-h-11">{!stop.isPending && <Square aria-hidden="true" className="!size-3" />}Stop</Button>
         <p className="min-w-0 flex-1 self-center text-xs leading-5 text-rp-ink-muted">A run that has started may still change data.</p></>
         : <>{fixed && datasetId && <Button asChild className="[@media(pointer:coarse)]:min-h-11"><Link to={datasetPath(datasetId, "latest")} state={RUN_AND_COMPARE} onClick={onLeave}>Run and compare the dataset</Link></Button>}
-          <Button variant={fixed ? "secondary" : "primary"} onClick={onAgain} className="[@media(pointer:coarse)]:min-h-11"><RotateCcw aria-hidden="true" />Check again</Button>
+          <Button variant={fixed ? "secondary" : "primary"} onClick={onAgain} className="[@media(pointer:coarse)]:min-h-11"><RotateCcw aria-hidden="true" />{againHere ? "Check again" : "Check this run instead"}</Button>
           {view.source.kind === "experiment" && result.verdict !== "fixed" && <CopyFixBrief experimentId={view.source.experimentId} caseId={view.source.caseId} size="default" />}</>}
       {stop.isError && <p role="alert" className="w-full text-xs text-rp-danger">{stop.error.message}</p>}
     </div>

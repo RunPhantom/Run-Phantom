@@ -1,6 +1,6 @@
 import { removeConfiguredClaudeHooks } from "./coding-hooks/commands";
 import { removeConfiguredCodexHooks } from "./coding-hooks/codex-install";
-import { createInterface } from "node:readline/promises";
+import { askLine } from "./ask-line";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -564,18 +564,12 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   return { ok: failures.length === 0, dryRun, removed, warnings, failures };
 }
 
-async function confirmUninstall(wipe: boolean): Promise<boolean> {
+async function confirmUninstall(wipe: boolean): Promise<string | null> {
   const detail = wipe
     ? "This will remove Run Phantom integrations, the binary, all local trace data, and your saved provider keys and settings."
     : "This will remove Run Phantom integrations and the binary. Local trace data and saved provider keys will be preserved.";
   console.error(detail);
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const answer = await rl.question('Type "Y" to continue: ');
-    return answer.trim().toLowerCase() === "y";
-  } finally {
-    rl.close();
-  }
+  return askLine('Type "Y" to continue: ');
 }
 
 function printResult(result: RunUninstallResult): void {
@@ -604,9 +598,9 @@ export async function cmdUninstall(argv: string[]): Promise<number> {
   }
 
   if (!args.yes && !args.dryRun) {
-    const ok = await confirmUninstall(args.wipe);
-    if (!ok) {
-      console.error("uninstall cancelled");
+    const answer = await confirmUninstall(args.wipe);
+    if (answer?.trim().toLowerCase() !== "y") {
+      console.error(answer === null ? "\nuninstall cancelled, because nobody answered. Nothing was removed. Add --yes to go on without a question." : "uninstall cancelled");
       return 1;
     }
   }

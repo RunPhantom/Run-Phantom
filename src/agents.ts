@@ -11,6 +11,8 @@
  * span between) is also a sub-agent once anything below it calls a model.
  */
 
+import { stepDurationMs } from "./step-time";
+
 interface SpanRow {
   id: string;
   parent_span_id: string | null;
@@ -18,7 +20,7 @@ interface SpanRow {
   span_type: string | null;
   start_time_ms: number;
   end_time_ms: number;
-  duration_ms: number;
+  duration_ms: number | null;
   model: string | null;
   status: string;
   input_tokens: number | null;
@@ -34,7 +36,7 @@ export interface SubAgent {
   span_ids: string[];
   start_time_ms: number;
   end_time_ms: number;
-  duration_ms: number;
+  duration_ms: number | null;
   /** Model used (from the first LLM child) */
   model: string | null;
   status: string;
@@ -97,7 +99,7 @@ export function detectSubAgents(spans: SpanRow[]): SubAgent[] {
       span_ids: allSpanIds,
       start_time_ms: root.start_time_ms,
       end_time_ms: root.end_time_ms,
-      duration_ms: root.duration_ms,
+      duration_ms: stepDurationMs(root),
       model,
       status: root.status,
       llm_count: llmCount,

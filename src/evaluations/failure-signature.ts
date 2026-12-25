@@ -4,14 +4,17 @@
  * Comparing and showing are separate.
  * - Compared: agent, step, error class, error code, HTTP status and message text, exactly as given. In the message, only version 4
  *   and 7 UUIDs, hex of an ID's length and the digits of full ISO timestamps are replaced first. How such an ID was written (time
- *   zone, fraction, capitals) is still compared, since the format can be the failure. Fields are never read out of a message.
- * - Shown: only words on the fixed SHOWN_WORDS list. Numbers become {number}, and the message stops at the first thing not on the
+ *   zone, fraction, capitals) is still compared, since the format can be the failure. A time that a message says something took or
+ *   timed out after ("timed out after 31 s") is left out, since it is measured anew in every run. See DURATION. Fields are never read
+ *   out of a message.
+ * - Shown: only words on the fixed SHOWN_WORDS list, and such a time as this run recorded it. Numbers become {number}, and the message stops at the first thing not on the
  *   list, which becomes {…}. So a secret with an unknown label, or none, is not shown: no rule has to recognise it. Names, classes
  *   and codes that could carry a value also become {…}. Groups can therefore look alike on the page; link to an example run.
  *
  * What this will NOT group, on purpose:
- * - Messages that differ in a number, amount, duration, path, line number, name, email, URL, short ID, capitals, spacing or wording
- *   ("Order 249 not found" and "Order 18 not found"). An email stays because "postgresql@main.service" looks like one.
+ * - Messages that differ in a number, amount, path, line number, name, email, URL, short ID, capitals, spacing or wording
+ *   ("Order 249 not found" and "Order 18 not found"), in a time of 0, or in one that is
+ *   not clearly how long something took ("Refund only within 24 hours"). An email stays because "postgresql@main.service" looks like one.
  * - Messages that differ in another kind of UUID, a UUID in braces, hex that reads as text, or a time that is not strict ISO.
  * - Failures with no message, or with one that mentions a credential or that the given redaction changes, unless the error code is on
  *   the short SPECIFIC_CODES list. Then no text is shown and the fields alone decide, so the hidden messages can differ. `messageUse`
@@ -30,7 +33,10 @@
 import { createHash } from "node:crypto";
 import { UNAVAILABLE_EVIDENCE, type FailureGroup } from "./protocol";
 
-/** Raise this with any change that could move a failure to another group. Marks such as "resolved" belong to a key. */
+/**
+ * Marks such as "resolved" belong to a key. Raise this when a key could come to stand for other failures than before, because it
+ * drops every mark. A change that only gives some failures new keys keeps the version, so that the marks of all others stay.
+ */
 export const SIGNATURE_VERSION = 1;
 export const SIGNATURE_LIMITS = { MAX_MESSAGE: 16 * 1024, MAX_PATTERN: 512, MAX_NAME: 128, MAX_STEPS: 5000, MAX_FIRST_STEPS: 20 } as const;
 export type UngroupedReason = "tooFewFields" | "tooLong" | "cutShort" | "unreadable" | "unclearStep" | "unclearField";
@@ -51,6 +57,8 @@ export interface GroupedFailure {
   errorClass: string | null; errorCode: string | null; httpStatus: number | null;
   /** "withheld" and "absent" groups share only the fields above. */
   messageUse: "compared" | "withheld" | "absent";
+  /** The times that were left out of the comparison, as this run recorded them. Left out when there are none. */
+  times?: string;
   /** For display only, never for comparing. Null unless `messageUse` is "compared". */
   pattern: string | null;
 }
@@ -89,7 +97,7 @@ function hexReadsAsText(hex: string): boolean {
 }
 
 /** Text as it is, or an identifier with only its form kept. As separate parts, a message that really says "{uuid}" cannot match one. */
-type Part = string | { kind: "uuid" | "time" | "hex"; form: string };
+type Part = string | { kind: "uuid" | "time" | "hex"; form: string } | { kind: "duration"; text: string };
 /** Null when the match may name something or be the reason itself. It is then compared as text. */
 function identifier(match: RegExpMatchArray, before: string): Part | null {
   const { uuid, version, clock, year, month, day, zone, hex } = match.groups!;
@@ -109,6 +117,31 @@ function splitIdentifiers(text: string): Part[] {
     if (part === null) continue;
     parts.push(text.slice(end, match.index), part);
     end = match.index + match[0].length;
+  }
+  return [...parts, text.slice(end)];
+}
+
+const AMOUNT = String.raw`\d{1,9}(?:[.,]\d{1,9})?`;
+// "5 m" may be metres and "3 days" a rule of the business, so both are compared as text. "1m30s" can only be a time.
+const TIMED = String.raw`(?:\d{1,4}h(?:\d{1,2}m)?(?:\d{1,2}(?:\.\d{1,9})?s)?|\d{1,4}m\d{1,2}(?:\.\d{1,9})?s|${AMOUNT} ?(?:ns|us|µs|μs|ms|s|secs?|min|mins|h|hrs?|nanoseconds?|microseconds?|milliseconds?|millis|seconds?|minutes?|hours?))`;
+const DURATION = new RegExp(String.raw`(?<![\w.,:#$€£+/-])${TIMED}(?:,? ${TIMED})*(?![\w/-]|[.,]\w)`, "g");
+/** Only words that say how long something really took, or a timeout. "for 3 hours" and "within 24 hours" can be what the error is about. */
+const TIME_BEFORE = /\b(?:timed out(?: after| in)?|time-?out(?: of| after| was)?|took|taken|waited(?: for)?|waiting(?: for)?|elapsed|deadline exceeded(?: after)?|(?:gave|giving) up after|(?:failed|aborted|killed) after|no (?:answer|reply|response) (?:after|in|within)|(?:try again|retry|retrying) (?:in|after))(?: about| around| approximately| more than)?[\s:=(~]{1,3}$/i;
+const TIME_AFTER = /^\s?(?:elapsed|time-?out)\b/i;
+/** The message is about the value itself, so another value is another error. */
+const ABOUT_VALUE = /\b(?:invalid|unsupported|not (?:supported|allowed|valid)|must|do not|cannot set|unknown|exceeds|maximum|minimum|too (?:long|short|high|low|large|small)|at (?:least|most)|out of range)\b/i;
+/** "503s" are several answers with the status 503, unless something timed out after that long. */
+const STATUS_PLURAL = /\b[1-5]\d\ds\b/, TIMED_OUT = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|took)[\s:=(~]{1,3}$/i, LISTED = /^(?:,| and| or| from|\/)/;
+/** Takes out each time that says how long something took or could take. A time of 0 stays, because it is a wrong setting and not a slow run. */
+function splitDurations(text: string): Part[] {
+  const parts: Part[] = [];
+  let end = 0;
+  for (const match of text.matchAll(DURATION)) {
+    const [found] = match, before = text.slice(Math.max(end, match.index - 60), match.index).replace(/\s+/g, " ");
+    if (!/[1-9]/.test(found) || !TIME_BEFORE.test(before) && !TIME_AFTER.test(text.slice(match.index + found.length, match.index + found.length + 20))) continue;
+    if (STATUS_PLURAL.test(found) && (/\s/.test(found) || !TIMED_OUT.test(before) || LISTED.test(text.slice(match.index + found.length)))) continue;
+    parts.push(text.slice(end, match.index), { kind: "duration", text: found });
+    end = match.index + found.length;
   }
   return [...parts, text.slice(end)];
 }
@@ -139,7 +172,7 @@ const TOKEN = /^([("'`[]{0,2})(?:([A-Za-z]+(?:_[A-Za-z]+)?(?:'t)?)|[-+]?\d[\d.,]
 function shownPattern(parts: readonly Part[]): string {
   let shown = "";
   for (const part of parts) {
-    for (const [piece] of typeof part === "string" ? part.matchAll(/\s+|\S+/g) : [[`{${part.kind}}`]]) {
+    for (const [piece] of typeof part === "string" ? part.matchAll(/\s+|\S+/g) : [[part.kind === "duration" ? part.text : `{${part.kind}}`]]) {
       const token = TOKEN.exec(piece);
       let next: string | null = null;
       if (typeof part !== "string") next = piece;
@@ -197,7 +230,7 @@ function readMessage(message: string | null, redactText: RedactText): MessageRea
   if (mentionsCredential(message) || redactText(message) !== message || /:\/\/[^\s/]*@/.test(message)) return { use: "withheld" };
   if (isUnreadable(message)) return { use: "refused", reason: "unreadable" };
   if (isCut(message)) return { use: "refused", reason: "cutShort" };
-  const compared = splitIdentifiers(message);
+  const compared = splitIdentifiers(message).flatMap(part => typeof part === "string" && !ABOUT_VALUE.test(message) ? splitDurations(part) : [part]);
   // A message that is only an ID or a time says nothing about the failure. A bare "51" is compared, because it may be the reason.
   if (!compared.some(part => typeof part === "string" && /[\p{L}\p{N}]/u.test(part))) return { use: "absent" };
   return { use: "compared", compared, pattern: shownPattern(compared) };
@@ -231,13 +264,15 @@ export function failureSignature(failure: Failure, redactText: RedactText): Fail
   if (![errorClass, errorCode].every(field => field === null || isWhole(field, redactText))) return ungrouped("unclearField");
   const message = readMessage(failure.message, redactText);
   if (message.use === "refused") return ungrouped(message.reason);
-  const compared = message.use === "compared" ? message.compared : null;
+  const times = message.use === "compared" ? message.compared.flatMap(part => typeof part !== "string" && part.kind === "duration" ? [part.text] : []).join(" ") : "";
+  const compared = message.use === "compared" ? message.compared.map(part => typeof part !== "string" && part.kind === "duration" ? { kind: part.kind } : part) : null;
   // BadRequestError with 400 covers "context is too long" and "unsupported parameter", so without text only a specific code will do.
   if (compared === null && (errorCode === null || !SPECIFIC_CODES.has(errorCode))) return ungrouped("tooFewFields");
   const key = createHash("sha256").update(JSON.stringify([`failure-signature:${SIGNATURE_VERSION}`, source, agent, step, errorClass, errorCode, httpStatus, message.use, compared])).digest("hex");
   return {
     grouped: true, key, signatureVersion: SIGNATURE_VERSION, source, agent: shownName(agent), step: shownName(step), httpStatus, messageUse: message.use,
     errorClass: errorClass && shownClass(errorClass), errorCode: errorCode && shownCode(errorCode), pattern: message.use === "compared" ? message.pattern : null,
+    ...(times ? { times } : {}),
   };
 }
 
@@ -260,17 +295,23 @@ function isCompleteTree(steps: readonly TraceStep[], byId: ReadonlyMap<string, T
   return true;
 }
 
-/** The first failing step with no failing step anywhere below it. Steps that tie for first, or have no start time, must all agree. */
-export function runFailureSignature(agent: string, steps: readonly TraceStep[], redactText: RedactText): FailureSignature {
-  if (steps.length > SIGNATURE_LIMITS.MAX_STEPS) return ungrouped("unclearStep");
+/** The first failing step with no failing step anywhere below it, or several that tie for first or have no start time. Null when that is unclear. */
+export function firstFailures(steps: readonly TraceStep[]): TraceStep[] | null {
+  if (steps.length > SIGNATURE_LIMITS.MAX_STEPS) return null;
   const byId = new Map(steps.map(step => [step.id, step]));
-  if (byId.size !== steps.length || !isCompleteTree(steps, byId)) return ungrouped("unclearStep");
+  if (byId.size !== steps.length || !isCompleteTree(steps, byId)) return null;
   const failed = steps.filter(step => step.failed), aboveFailure = new Set<string>();
   for (const step of failed) for (let id = step.parentId; id !== null && !aboveFailure.has(id); id = byId.get(id)?.parentId ?? null) aboveFailure.add(id);
   const leaves = failed.filter(step => !aboveFailure.has(step.id));
   const first = leaves.reduce((earliest, step) => Math.min(earliest, step.startedAt ?? Infinity), Infinity);
   const candidates = leaves.filter(step => step.startedAt === null || step.startedAt === first);
-  if (!candidates.length || candidates.length > SIGNATURE_LIMITS.MAX_FIRST_STEPS) return ungrouped("unclearStep");
+  return candidates.length && candidates.length <= SIGNATURE_LIMITS.MAX_FIRST_STEPS ? candidates : null;
+}
+
+/** Steps that tie for the first failure must all agree. */
+export function runFailureSignature(agent: string, steps: readonly TraceStep[], redactText: RedactText): FailureSignature {
+  const candidates = firstFailures(steps);
+  if (!candidates) return ungrouped("unclearStep");
   const signatures = candidates.map(({ name, errorClass, errorCode, httpStatus, message }) =>
     failureSignature({ source: "error", agent, step: name, errorClass, errorCode, httpStatus, message }, redactText));
   const [signature] = signatures;

@@ -7,7 +7,7 @@ import type { Span } from "../../utils/types";
 import { getPricingSnapshot, getRunCostRows, subscribePricing, summarizeRunCost, fmtCost, fmtRate, type ModelCostRow } from "../../utils/costs";
 import { countedErrorSpans } from "../../../../src/run-status";
 import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
-import { countedLlmSpans, distinctModels, shortModelName, spanErrorText } from "./trace-model";
+import { countedLlmSpans, distinctModels, shortModelName, spanErrorText, stepDurationText } from "./trace-model";
 
 const TOKEN_NUMBER_FLOW_TIMING = {
   spinTiming: { duration: 450, easing: "ease-out" },
@@ -114,7 +114,7 @@ function ErrorsTooltip({ spans }: { spans: Span[] }) {
                         {s.span_type === "TOOL_CALL" ? "TOOL" : s.span_type?.includes("LLM") ? "LLM" : "SPAN"}
                       </span>
                       <span className="truncate font-mono text-[12px] text-rp-ink">{s.name}</span>
-                      <span className="rp-meta ml-auto flex-shrink-0">{fmt(s.duration_ms)}</span>
+                      <span className="rp-meta ml-auto flex-shrink-0">{stepDurationText(s)}</span>
                     </div>
                     <ErrorMessage span={s} />
                   </div>
@@ -184,7 +184,7 @@ export function Badge({ label, copyValue, className }: { label: string; copyValu
   );
 }
 
-export type RunStats = { spans: number; tools: number; llms: number; errors: number; dur: number; agents?: number; inTokens?: number; outTokens?: number; llmCalls?: number; models?: string[]; tokenUnknownCalls?: number };
+export type RunStats = { spans: number; tools: number; llms: number; errors: number; dur: number | null; agents?: number; inTokens?: number; outTokens?: number; llmCalls?: number; models?: string[]; tokenUnknownCalls?: number };
 
 export function runStatsFor(spans: Span[], base: Omit<RunStats, "llmCalls" | "models" | "tokenUnknownCalls">): RunStats {
   const counted = countedLlmSpans(spans);
@@ -258,7 +258,7 @@ export function StatsLine({ stats, model, spans, active, startedAt, completionUn
   }, [showCost]);
 
   const ticking = !!(active && startedAt);
-  const liveDur = active && startedAt ? now - startedAt : stats.dur;
+  const liveDur = active && startedAt ? now - startedAt : stats.dur ?? NaN;
   const durValid = Number.isFinite(liveDur) && liveDur >= 0;
   const durSec = Math.round(liveDur / 1000);
   const durMin = Math.floor(durSec / 60);

@@ -414,3 +414,15 @@ test("check again asks the question on screen, and what was written is put aside
   await panel(page).getByRole("button", { name: "Swap them back" }).click();
   await expect(panel(page).getByText("Response contains “Shall I”", { exact: true })).toHaveCount(0);
 });
+
+test("a result that was removed says so and lets the person start again", async ({ page }) => {
+  const answers = ran(states.running);
+  await open(page, answers);
+  await page.getByRole("button", { name: "Checking the fix" }).click();
+  await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeVisible();
+  answers.check = 410;
+  await expect(panel(page).getByRole("alert")).toBeVisible();
+  await expect(panel(page)).not.toContainText("Run Phantom does not answer");
+  await panel(page).getByRole("button", { name: "Start a new check" }).click();
+  await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeEnabled();
+});

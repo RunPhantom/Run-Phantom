@@ -7,6 +7,7 @@ import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
 import { countedErrors, deriveRunStatus, rootFailed, type RunStatusSummary } from "../run-status";
+import { recordedEndSql, stepDurationMs } from "../step-time";
 import { selectRootAgentHints, type RootAgentHints } from "../run-agent";
 
 export type CostSource = "reported" | "estimated" | "unknown";
@@ -128,7 +129,7 @@ interface Aggregate {
   id: string; legacy_model: string | null;
   span_count: number; error_count: number; tool_error_count: number; tool_count: number; root_count: number; ended_root_count: number; root_error_count: number;
   agent_root_count: number; agent_root_error_count: number;
-  min_start: number | null; max_end: number | null;
+  min_start: number | null; max_end: number | null; timed_root_count: number;
 }
 
 interface SpanRow {
@@ -149,7 +150,8 @@ const AGGREGATE_COLUMNS = `
   COALESCE(SUM(s.parent_span_id IS NULL AND s.span_type = 'AGENT_ROOT'), 0) AS agent_root_count,
   COALESCE(SUM(s.parent_span_id IS NULL AND s.span_type = 'AGENT_ROOT' AND s.status = 'ERROR'), 0) AS agent_root_error_count,
   MIN(s.start_time_ms) AS min_start,
-  MAX(s.end_time_ms) AS max_end`;
+  MAX(${recordedEndSql("s")}) AS max_end,
+  COALESCE(SUM(s.parent_span_id IS NULL AND ${recordedEndSql("s")} IS NOT NULL), 0) AS timed_root_count`;
 
 function selectRuns(db: Database, where: string, params: readonly (string | number)[], order: string): StoredRun[] {
   return db.query(`SELECT r.id, r.event_id, r.name, r.event_name, r.display_name, r.user_id, r.convo_id, r.started_at, r.last_updated_at, r.metadata,
@@ -351,7 +353,7 @@ function selectSpans(db: Database, runIds: readonly string[]): Map<string, SpanR
 function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentHints: RootAgentHints): RunFacts {
   const runRootFailed = rootFailed({ roots: aggregate.root_count, rootErrors: aggregate.root_error_count, agentRoots: aggregate.agent_root_count, agentRootErrors: aggregate.agent_root_error_count });
   const finished = aggregate.root_count > 0 && aggregate.ended_root_count === aggregate.root_count ? 1 : 0;
-  const durationMs = finished && aggregate.min_start !== null && aggregate.max_end !== null && aggregate.max_end >= aggregate.min_start
+  const durationMs = finished && aggregate.timed_root_count === aggregate.root_count && aggregate.min_start !== null && aggregate.max_end !== null && aggregate.max_end >= aggregate.min_start
     ? aggregate.max_end - aggregate.min_start : null;
   const byId = new Map(spans.map(span => [span.id, span]));
   const hasRoot = spans.some(span => !span.parent_span_id);
@@ -447,7 +449,7 @@ function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, h
   const usage = normalizeUsage(values, span.provider);
   const model = usage.model ?? span.model;
   const provider = usage.provider ?? span.provider;
-  const durationMs = typeof span.duration_ms === "number" && Number.isFinite(span.duration_ms) && span.duration_ms >= 0 ? span.duration_ms : null;
+  const durationMs = stepDurationMs(span);
   if (structure === "unavailable") return { model, provider, durationMs, inputTokens: null, outputTokens: null, costUsd: null, costSource: "unknown" };
   const inputTokens = usage.categories.input.count, outputTokens = usage.categories.output.count;
   const cost = generationCost({ values: captured.unavailable ? null : values, models: [model, requestModel(values)], provider: span.provider, inputTokens, outputTokens, at: span.start_time_ms, normalized: captured.unavailable ? undefined : usage });

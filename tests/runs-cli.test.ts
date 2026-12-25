@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { closeDb } from "../src/db";
+import { closeDb, getDrizzleDb } from "../src/db";
 import { cost, difference, duration, innermostFailures, plainText, stepTree } from "../src/runs-cli";
 import { createServer } from "../src/server";
 
@@ -12,7 +12,7 @@ const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aa
 const ESCAPE = "\u001b]0;owned\u0007\u001b[2J";
 let directory: string, url: string, close: () => Promise<void>;
 
-const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", SHAPES = "ffff9999" + "0".repeat(23) + "9", TIMED = "ffff8888" + "0".repeat(23) + "8";
+const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", CRASHED = "abcd1111" + "0".repeat(23) + "1", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", RETRIES = "eeee7777" + "0".repeat(23) + "7", SHAPES = "ffff9999" + "0".repeat(23) + "9", TIMED = "ffff8888" + "0".repeat(23) + "8";
 interface Step { name: string; ms: number; parent?: number; attributes?: Record<string, string | number>; error?: string }
 function trace(id: string, startedAt: number, steps: Step[]) {
   const span = (at: number) => `${id.slice(0, 4)}${String(at + 1).padStart(12, "0")}`;
@@ -46,6 +46,7 @@ beforeAll(async () => {
     trace(OUTPUT_ONLY, NOW - 12 * 86_400_000, [{ name: "invoke_agent pay", ms: 1200, attributes: agent }, { name: "pay", ms: 5, parent: 0, attributes: { ...tool("{}", "Card declined: insufficient funds"), "gen_ai.tool.name": "pay" }, error: " " }, { name: "refund", ms: 5, parent: 0, attributes: { ...tool("{}", ""), "gen_ai.tool.name": "refund" }, error: " " }]),
     trace(SHAPES, NOW - 14 * 86_400_000, [{ name: "invoke_agent shapes", ms: 1200, attributes: agent }, ...[JSON.stringify({ isError: true, content: [{ type: "text", text: "Order A9 not found" }] }), JSON.stringify({ status: "declined", code: "NO_FUNDS" }), "[\"bad\"]", "null"]
       .map((output, at) => ({ name: `shape_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", output), "gen_ai.tool.name": `shape_${at}` }, error: " " }))]),
+    trace(RETRIES, NOW - 15 * 86_400_000, [{ name: "invoke_agent retries", ms: 2000, attributes: agent }, ...Array.from({ length: 8 }, (_, at) => ({ name: `try_${at}`, ms: 5, parent: 0, error: `boom ${at}` }))]),
     trace(TIMED, NOW - 13 * 86_400_000, [{ name: "invoke_agent pay", ms: 1204, attributes: agent }]),
     trace(MANY, NOW - 11 * 86_400_000, [{ name: "invoke_agent many", ms: 2000, attributes: agent }, ...Array.from({ length: 60 }, (_, at) => ({ name: `level_${at}`, ms: 900 - at, parent: at, error: `boom ${at}. Details ${at}` }))]),
   ]) expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
@@ -86,7 +87,7 @@ describe("runs in the terminal", () => {
   });
   test("says when nothing matches and when the list goes on", async () => {
     expect((await runs(["--search", "nothing holds this"])).out).toBe("No runs match.\n");
-    expect((await runs(["--limit", "2"])).out).toContain("2 of 9 runs.");
+    expect((await runs(["--limit", "2"])).out).toContain("2 of 10 runs.");
   });
   test("shows why a run failed: the step inside, not the agent around it", async () => {
     const { out } = await runs(["show", "last-failed"]);
@@ -95,6 +96,27 @@ describe("runs in the terminal", () => {
     expect(out).not.toContain("agent stopped");
     expect(out).toMatch(/FAILED +3\.0 s {2}invoke_agent support \(agent\)\n.* ok +1\.2 s {4}chat \(model gpt-5-nano\)\n.* FAILED +70 ms {4}lookup_order \(tool\)/);
     expect(out).toContain(`Read a step: runphantom runs show ${FAILED} --step aaaa000000000003`);
+  });
+  test("a run that broke off counts as failed", async () => {
+    const [root, ...steps] = trace(CRASHED, NOW - 30_000, [{ name: "invoke_agent crash", ms: 0, attributes: agent }, { name: "pay", ms: 5, parent: 0, error: "connection lost" }]).resourceSpans[0].scopeSpans[0].spans;
+    expect(root.parentSpanId).toBeUndefined();
+    expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: steps }] }] }) })).status).toBe(200);
+    getDrizzleDb().$client.query("UPDATE runs SET last_updated_at=? WHERE id=?").run(NOW - 11 * 60_000, CRASHED);
+    try {
+      expect((await runs(["--failed", "--since", "1h"])).out).toMatch(/^abcd1111 .* interrupted /m);
+      expect((await runs(["show", "last-failed"])).out).toMatch(/^abcd1111: interrupted\n[^]*pay: connection lost\n/);
+    } finally { expect((await fetch(`${url}/api/runs/${CRASHED}`, { method: "DELETE", headers: { origin: url } })).ok).toBe(true); }
+  });
+  test("a failed step without a recorded end has no time", async () => {
+    const [root, pay, look] = trace(CRASHED, NOW - 30_000, [{ name: "invoke_agent crash", ms: 0, attributes: agent }, { name: "pay", ms: 5, parent: 0, error: "connection lost" }, { name: "look_up", ms: 0, parent: 0 }]).resourceSpans[0].scopeSpans[0].spans;
+    const withoutEnd = ({ endTimeUnixNano: _, ...open }: typeof root) => open;
+    expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [withoutEnd({ ...root, status: { code: 2, message: "stopped" } }), withoutEnd(pay), look] }] }] }) })).status).toBe(200);
+    try {
+      const { out } = await runs(["show", CRASHED]);
+      expect(out).toMatch(/^Time -,/m);
+      expect(out).toMatch(/FAILED +- {2}invoke_agent crash \(agent\)\n.* FAILED +- {4}pay\n.* ok +0 ms {4}look_up/);
+      expect((await runs(["show", CRASHED, "--step", pay.spanId])).out).toStartWith("pay: failed, -\n");
+    } finally { expect((await fetch(`${url}/api/runs/${CRASHED}`, { method: "DELETE", headers: { origin: url } })).ok).toBe(true); }
   });
   test("reads one step, and captured control codes never reach the terminal", async () => {
     const { out } = await runs(["show", "aaaa2", "--step", "aaaa000000000003"]);
@@ -126,6 +148,9 @@ describe("runs in the terminal", () => {
     const { out } = await runs(["show", MANY]);
     expect(out).toContain("Failed step\n  eeee000000000061  level_59: boom 59. Details 59\n");
     expect((await runs(["show", MANY, "--step", "eeee000000000060"])).out).toContain("Reason: boom 58. Details 58\n");
+  });
+  test("keeps the last of many failures in view", async () => {
+    expect((await runs(["show", RETRIES])).out).toMatch(/Failed steps: 8\n.* try_0: boom 0\n.* try_1: boom 1\n.* try_2: boom 2\n.* try_3: boom 3\n {2}\.\.\. 3 more, and last\n.* try_7: boom 7\n/);
   });
   test("takes a reason that only the output holds, and says when there is none", async () => {
     const { out } = await runs(["show", OUTPUT_ONLY]);

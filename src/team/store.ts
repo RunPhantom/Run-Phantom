@@ -498,7 +498,9 @@ export class TeamStore {
           this.#run("INSERT INTO runs(project_id,id,started_at,status,data,search_text,metadata,byte_size) VALUES(?,?,NULL,'running',?,?,?,?)", scope.projectId, span.runId, data, searchText, capture.searchMetadata, size);
           amount += size; addedRuns++;
         }
-        const previous = this.#get<{ byte_size: number }>("SELECT byte_size FROM spans WHERE project_id=? AND run_id=? AND id=?", scope.projectId, span.runId, span.id);
+        const previous = this.#get<{ byte_size: number; ended: number | null }>("SELECT byte_size,json_extract(data,'$.endedAt') AS ended FROM spans WHERE project_id=? AND run_id=? AND id=?", scope.projectId, span.runId, span.id);
+        // Exporters send some steps twice, and the copy from the start can arrive last. It must not open a finished step again.
+        if (previous && previous.ended !== null && span.endedAt === null) continue;
         const data = JSON.stringify(span), size = bytes(data) + bytes(span.name) + bytes(span.model ?? "") + bytes(span.provider ?? "") + 128;
         if (size > L.SPAN_BYTES) throw new TeamError("too_large", "Captured span exceeds its storage limit");
         this.#run("INSERT INTO spans(project_id,run_id,id,name,model,provider,started_at,data,byte_size) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(project_id,run_id,id) DO UPDATE SET name=excluded.name,model=excluded.model,provider=excluded.provider,started_at=excluded.started_at,data=excluded.data,byte_size=excluded.byte_size", scope.projectId, span.runId, span.id, span.name, span.model, span.provider, span.startedAt, data, size);
@@ -658,7 +660,7 @@ export class TeamStore {
       const args = [scope.projectId, scope.projectId, request.from, request.to];
       const projectionBytes = ["s.project_id", "s.run_id", "s.id", "json_extract(s.data,'$.parentSpanId')", "json_extract(s.data,'$.kind')", "s.model", "s.provider", "json_extract(s.data,'$.attributes')"].map(field => `length(CAST(COALESCE(${field},'') AS BLOB))`).join("+");
       const size = this.#get<{ n: number; bytes: number; projectionBytes: number }>(`SELECT COUNT(*) AS n,COALESCE(SUM(length(CAST(COALESCE(json_extract(s.data,'$.attributes'),'') AS BLOB))),0) AS bytes,COALESCE(SUM(${projectionBytes}),0) AS projectionBytes FROM spans s WHERE ${selection}`, ...args)!;
-      if (!Number.isSafeInteger(size.n) || !Number.isSafeInteger(size.bytes) || !Number.isSafeInteger(size.projectionBytes) || size.n > ANALYTICS_LIMITS.spans || size.bytes > ANALYTICS_LIMITS.attributeBytes || size.projectionBytes > ANALYTICS_LIMITS.projectionBytes) throw new TeamError("too_large", "Cost analytics exceeds a complete-population limit; select a smaller window");
+      if (!Number.isSafeInteger(size.n) || !Number.isSafeInteger(size.bytes) || !Number.isSafeInteger(size.projectionBytes) || size.n > ANALYTICS_LIMITS.teamSpans || size.bytes > ANALYTICS_LIMITS.attributeBytes || size.projectionBytes > ANALYTICS_LIMITS.projectionBytes) throw new TeamError("too_large", "Cost analytics exceeds a complete-population limit; select a smaller window");
       const spans = this.#all<AnalyticsSpan>(`SELECT s.project_id AS projectId,s.run_id AS runId,s.id,json_extract(s.data,'$.parentSpanId') AS parentSpanId,json_extract(s.data,'$.kind') AS kind,s.started_at AS startedAt,s.model,s.provider,json_extract(s.data,'$.inputTokens') AS inputTokens,json_extract(s.data,'$.outputTokens') AS outputTokens,json_extract(s.data,'$.attributes') AS attributes,json_extract(s.data,'$.unavailable.attributes') AS attributesUnavailable FROM spans s WHERE ${selection} ORDER BY s.run_id,s.id`, ...args);
       try { return buildCostAnalyticsReport({ kind: "team", projectId: scope.projectId }, spans, request, this.#now()); }
       catch (error) { throw new TeamError(error instanceof CostAnalyticsError ? error.code : "invalid_request", error instanceof CostAnalyticsError ? error.message : "Invalid cost analytics request"); }

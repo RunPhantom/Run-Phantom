@@ -160,6 +160,9 @@ function GroupRow({ group, children }: { group: FailureGroup; children: ReactNod
     : <div className="flex items-start gap-2.5 px-2 py-0.5 leading-5" data-failure-group={group.key}>{children}</div>;
 }
 
+/** A run that crashed often never records its end, so an interrupted run is a problem too. */
+const PROBLEMS = ["failed", "completed_with_errors", "interrupted"] as const;
+
 /** Failures that share an error pattern, as one row each. It never says that they share a cause. */
 function FailureGroups({ report, window }: { report: FailureReport; window: OverviewWindow }) {
   const groups = openGroups(report), shown = groups.slice(0, MAX_GROUPS), hidden = groups.length - shown.length;
@@ -189,7 +192,7 @@ function FailureGroups({ report, window }: { report: FailureReport; window: Over
       <p className="mt-auto flex flex-wrap items-center gap-x-3 pt-3 text-12 text-rp-ink-subtle">
         <span>Each row is one error pattern.</span>
         {(hidden > 0 || report.hasMore) && <Link to="/evaluations/live/patterns" className={TEXT_LINK}>{hidden > 0 && !report.hasMore ? plural(hidden, "more pattern") : "More patterns"}</Link>}
-        {report.ungrouped > 0 && <span>{plural(report.ungrouped, "failed run")} not grouped. <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>All failed runs</Link></span>}
+        {report.ungrouped > 0 && <span>{plural(report.ungrouped, "failed run")} not grouped. <Link to={runsLink({ status: PROBLEMS, window })} className={TEXT_LINK}>All failed runs</Link></span>}
       </p>
     </>
   );
@@ -204,12 +207,13 @@ export function NeedsALookPanel({ overview, report }: { overview: Overview; repo
   const labels = duplicateLabels(failures.map(({ runId, name }) => ({ id: runId, name })));
   const failed = overview.kpis.failed.value ?? 0;
   const withErrors = overview.kpis.completedWithErrors.value ?? 0;
+  const interrupted = overview.kpis.interrupted.value ?? 0;
   const window = overview.window.selection;
   return (
     <Panel
       id="home-needs-a-look"
       title="Needs a look"
-      meta={failed || withErrors ? <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className="rp-touch-target rounded-control underline-offset-4 hover:text-rp-blue hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]">{failed} failed · {withErrors} with errors</Link> : null}
+      meta={failed || withErrors || interrupted ? <Link to={runsLink({ status: PROBLEMS, window })} className="rp-touch-target rounded-control underline-offset-4 hover:text-rp-blue hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]">{failed} failed · {withErrors} with errors{interrupted > 0 && ` · ${interrupted} interrupted`}</Link> : null}
     >
       {grouped && report ? <FailureGroups report={report} window={window} /> : resolved ? (
         <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone="success" />Nothing needs a look. Every error pattern {WINDOW_COPY[window].phrase} is marked resolved.</p>
@@ -237,10 +241,10 @@ export function NeedsALookPanel({ overview, report }: { overview: Overview; repo
                       <span className="shrink-0 font-mono text-12 text-rp-ink-subtle">{ago(failure.startedAt)}</span>
                     </span>
                     <span className="block truncate text-12 text-rp-ink-subtle" title={message ?? undefined}>
-                      <span className="sr-only">{failure.status === "failed" ? "Failed. " : "Finished with errors. "}</span>
+                      <span className="sr-only">{failure.status === "failed" ? "Failed. " : failure.status === "interrupted" ? "Interrupted. " : "Finished with errors. "}</span>
                       {step ? <span className="font-mono text-rp-ink-muted">{step}</span> : null}
                       {step && message ? " · " : null}
-                      {message ?? (step ? null : `${failure.errorCount} ${failure.errorCount === 1 ? "error" : "errors"}`)}
+                      {message ?? (step ? null : failure.status === "interrupted" ? "Never recorded its end" : `${failure.errorCount} ${failure.errorCount === 1 ? "error" : "errors"}`)}
                     </span>
                   </span>
                 </Link>

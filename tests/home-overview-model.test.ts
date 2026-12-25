@@ -4,7 +4,7 @@ import {
   bucketClock, failureOnset, formatRate, headlineParts, headlineText, isWorkspaceEmpty, kpiDelta, kpiSeries, runsLink, sumKnown, widerWindowForRuns,
 } from "../app/src/pages/overview/home-model";
 import { splitUnit } from "../app/src/pages/overview/HomeKpis";
-import { ModelsPanel, activityItems } from "../app/src/pages/overview/HomePanels";
+import { ModelsPanel, NeedsALookPanel, activityItems } from "../app/src/pages/overview/HomePanels";
 import { createRequire } from "node:module";
 import type { LatestRunRow, OverviewLiveRun } from "../app/src/api/overview";
 import { sampleOverview } from "../app/src/pages/overview/sample-overview";
@@ -193,5 +193,27 @@ describe("Models panel", () => {
     expect(html).toContain("120+");
     expect(html).not.toContain("—+");
     expect(html).toContain("1 of 1 call did not report tokens");
+  });
+});
+
+describe("Needs a look", () => {
+  const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
+  const { createElement } = appRequire("react"), { renderToStaticMarkup } = appRequire("react-dom/server"), { MemoryRouter } = appRequire("react-router-dom");
+  const render = (props: Parameters<typeof NeedsALookPanel>[0]): string => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(NeedsALookPanel, props)));
+  const crash: Overview["recentFailures"][number] = { runId: "a".repeat(32), name: "a20cfd1b", agent: null, status: "interrupted", startedAt: NOW, errorCount: 7, error: { spanId: "b".repeat(16), step: "chat", message: "ECONNRESET" } };
+  const statuses = "status=failed%2Ccompleted_with_errors%2Cinterrupted&amp;window=24h";
+  test("a crashed run is listed, counted and reached by the link", () => {
+    const html = render({ overview: { ...overview({ runs: 1, interrupted: 1 }), topFailingTools: [], recentFailures: [crash] } });
+    expect(html).not.toContain("No run failed");
+    for (const part of ["Interrupted. ", "ECONNRESET", "1 interrupted", statuses]) expect(html).toContain(part);
+  });
+  test("a crashed run without an error says what is wrong with it", () => {
+    expect(render({ overview: { ...overview({ runs: 1, interrupted: 1 }), topFailingTools: [], recentFailures: [{ ...crash, errorCount: 0, error: null }] } })).toContain("Never recorded its end");
+  });
+  test("the runs that are in no group can be among the ones the link opens", () => {
+    const group = { key: "k", agent: "support", step: "pay", pattern: "Card declined", errorClass: null, errorCode: null, runs: 1, lastSeen: NOW, exampleRunIds: ["c".repeat(32)], state: "open" };
+    const html = render({ overview: overview({ runs: 2, failed: 1, interrupted: 1 }), report: { days: 1, scannedRuns: 2, failedRuns: 2, ungrouped: 1, hasMore: false, groups: [group] } as never });
+    expect(html).toContain("1 failed run not grouped.");
+    expect(html.split(statuses)).toHaveLength(3);
   });
 });

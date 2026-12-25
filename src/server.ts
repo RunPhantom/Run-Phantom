@@ -33,6 +33,7 @@ import {
   getDrizzleDb,
   closeDb,
   getRunWithSpans,
+  stepsAreFinished,
   SpanSearchLimitError,
   getRunsByConvoId,
   clearAll,
@@ -85,6 +86,7 @@ import { HookRefusal } from "./coding-hooks/protocol";
 import { capabilityOwnerKey } from "./coding-hooks/capability";
 import { exportTrace, importTrace, InvalidTraceImportError } from "./trace-export";
 import { detectSubAgents } from "./agents";
+import { stepDurationMs } from "./step-time";
 import { PatternError } from "./pattern-matcher";
 import { detectProvider, getProviderBaseURL, getProviderHeaders, isSupportedProvider } from "./provider-options";
 import { runReplay } from "./replay";
@@ -1411,13 +1413,21 @@ export async function createServer(port: number, options: { comparisons?: Compar
         event_name: traceSpans.find(s => s.eventName)?.eventName,
         user_id: traceSpans.find(s => s.userId)?.userId,
         convo_id: traceSpans.find(s => s.convoId)?.convoId,
-        started_at: minStart || now, last_updated_at: maxEnd || now,
+        started_at: minStart || now,
+        // A late copy of a finished step is no news from the run, so it does not move it to the top of the list.
+        last_updated_at: maxEnd || (minStart && stepsAreFinished(traceId, traceSpans.map(s => s.spanId)) ? minStart : now),
       });
       // The run keeps one event ID. A trace that names more calls has a claim on each. Event IDs of the agent's own are not kept, because there can be any number.
       for (const id of new Set([priorEventId, ...traceSpans.map(s => s.eventId)])) if (id && isCallId(id)) setReplayTrace(id, traceId);
       for (const id of new Set([...traceSpans.flatMap(s => s.replayRunIds), ...processRunIds])) setReplayTrace(id, traceId);
-      // The last copy of a step counts, as it does when the copies arrive one after the other.
-      for (const s of new Map(traceSpans.map(span => [span.spanId, span])).values()) {
+      // The last copy of a step counts, as it does when the copies arrive one after the other. insertSpan has the same
+      // exception: a copy without an end does not replace a finished one.
+      const copies = new Map<string, (typeof traceSpans)[number]>();
+      for (const span of traceSpans) {
+        const earlier = copies.get(span.spanId);
+        if (!earlier || span.endTimeMs !== 0 || earlier.endTimeMs === 0) copies.set(span.spanId, span);
+      }
+      for (const s of copies.values()) {
         spansPersisted++;
         insertSpan({
           id: s.spanId, run_id: traceId, parent_span_id: s.parentSpanId,
@@ -3469,7 +3479,7 @@ function buildAgentAskTraceContext(run: any, spans: any[]): string {
   if (toolSpans.length > 0) {
     lines.push("", "tools:");
     for (const span of toolSpans) {
-      lines.push(`- ${span.name ?? span.id ?? "tool"} (${span.status ?? "unknown"}, ${span.duration_ms ?? 0}ms)`);
+      lines.push(`- ${span.name ?? span.id ?? "tool"} (${span.status ?? "unknown"}, ${stepDurationMs(span) === null ? "no recorded end" : `${stepDurationMs(span)}ms`})`);
       const inputPreview = previewText(span.input_payload, 140);
       const outputPreview = previewText(span.output_payload, 180);
       if (inputPreview) lines.push(`  input: ${inputPreview}`);

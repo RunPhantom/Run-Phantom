@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { spawn } from "child_process";
-import { createInterface } from "readline/promises";
+import { askLine } from "./ask-line";
 import { RUNPHANTOM_BIND_HOST } from "./local-access";
 import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
@@ -176,6 +176,14 @@ interface RunPhantomPortSelection {
   port: number;
 }
 
+/** A daemon holds a lock beside its database, so a free one proves that the daemon on this port writes somewhere else. */
+async function requireChosenDatabase(port: number): Promise<void> {
+  if (!process.env.RUNPHANTOM_DB_PATH) return;
+  const database = (await import("./db")).getDbPath();
+  if (databaseInUse(database)) return;
+  throw new Error(`Run Phantom is already running on :${port}, but it does not use ${database}. Stop it with \`${STOP_COMMAND}\` first. To run both, set ${PORT_ENV} to a free port as well.`);
+}
+
 async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 
@@ -186,6 +194,7 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
   const port = selection.port;
 
   if (selection.alreadyRunning) {
+    await requireChosenDatabase(port);
     try { fs.writeFileSync(PORT_PATH, String(port)); } catch {}
     const { pid, strayPid } = await findRecordedDaemon(STATE_DIR);
     if (!strayPid && readPid(STATE_DIR) !== pid) try { fs.unlinkSync(PID_PATH); } catch {}
@@ -341,6 +350,14 @@ This deletes local traces and saved data after confirmation.
     console.error((err as Error).message);
     return 1;
   }
+  // Asked before anything is stopped, so that a "no" changes nothing.
+  console.error("This will permanently delete the local Run Phantom database.");
+  const answer = await askLine('Type "Y" to continue: ');
+  if (answer?.trim().toLowerCase() !== "y") {
+    console.error(answer === null ? "\nreset cancelled, because nobody answered. Nothing was deleted." : "reset cancelled");
+    return 1;
+  }
+
   const { closeDb, getDbPath } = await import("./db");
   const dbPath = getDbPath(), found = await findRecordedDaemon(STATE_DIR);
   if (selection.alreadyRunning || found.pid || databaseInUse(dbPath)) {
@@ -354,18 +371,6 @@ This deletes local traces and saved data after confirmation.
 
   const targets = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`];
   const existing = targets.filter((target) => fs.existsSync(target));
-
-  console.error("This will permanently delete the local Run Phantom database.");
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const answer = await rl.question('Type "Y" to continue: ');
-    if (answer.trim().toLowerCase() !== "y") {
-      console.error("reset cancelled");
-      return 1;
-    }
-  } finally {
-    rl.close();
-  }
 
   closeDb();
   const held = holdDatabase(dbPath);
