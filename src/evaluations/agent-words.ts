@@ -94,7 +94,7 @@ export interface WordSpan {
   cut: () => boolean;
 }
 const asksFor = ({ span, asked }: { span: ToolEvidenceSpan; asked: readonly unknown[] }): boolean => asked.length > 0 || /^(?:tool|function)/i.test(finishReasons(span.attributes ?? {}).at(-1) ?? "");
-interface Reply { value: string | null; spanId: string | null; agents: readonly string[] }
+interface Reply { value: string | null; spanId: string | null; agents: readonly string[]; /** What the state of a graph says the agent wrote. */ said?: readonly string[] }
 type EarlierText = NonNullable<Snapshot["earlierText"]>;
 type Item = EarlierText["items"][number];
 
@@ -121,12 +121,12 @@ function listed(attributes: Fields | null): Array<{ text: string; early: boolean
 /**
  * What the agent wrote to its user before its reply. A model call that asks for a tool belongs to the conversation, so its
  * words were for the user. Any other call than the one that replied can have made a title or a draft. Its words count only
- * when a later call was told that the agent had said them, and even then they can be a draft, as they can when another
+ * when a later call was told that the agent had said them, or the state of a graph holds them as its message, and even then they can be a draft, as they can when another
  * agent wrote them. Such a text is `unsure`.
  */
 export function earlierText(requests: readonly ToolEvidenceSpan[], spans: ReadonlyMap<string, WordSpan>, reply: Reply, tools: ReadonlyArray<{ name: string; startedAt: number | null }>, clean: (text: string) => string | null, noModel: boolean): EarlierText {
   const calls = modelCallsOf(requests).flatMap(call => { const at = spans.get(call.span.id); return at ? [{ ...call, at }] : []; });
-  const items: Item[] = [], whole = squash(reply.value ?? ""), texts = new Map<string, number>(), certain = new Set<string>(), open = new Set<string>();
+  const items: Item[] = [], whole = squash(reply.value ?? ""), said = new Set(reply.said?.map(squash)), texts = new Map<string, number>(), certain = new Set<string>(), open = new Set<string>();
   // Without any model call, nothing shows what the agent wrote around its tools.
   let complete = !(noModel && tools.length > 0), room = L.MAX_EARLIER_TEXT_BYTES;
   const add = (text: string, item: Omit<Item, "text">) => {
@@ -170,7 +170,7 @@ export function earlierText(requests: readonly ToolEvidenceSpan[], spans: Readon
       // The agent returned one of several texts of this response as its reply.
       for (const part of parts) if (!squash(part).includes(whole)) add(part, { ...place, ...(hasChoices(span.attributes) ? { unsure: true as const } : {}) });
     } else if (follows && span.id !== reply.spanId) {
-      for (const text of words) if (told || blind || isTold(text)) add(text, { ...place, unsure: true });
+      for (const text of words) if (told || blind || isTold(text) || said.has(squash(text))) add(text, { ...place, unsure: true });
     }
   }
   for (const id of reply.agents) {

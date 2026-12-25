@@ -16,14 +16,14 @@ function messageOf(value: unknown): Message | null {
   return { byAgent: /^(?:ai|assistant|model|AIMessage(?:Chunk)?)$/i.test(String(item.role ?? item.type)), text: text.trim(),
     asks: [item.tool_calls, item.toolCalls, item.function_call, isFields(item.additional_kwargs) ? item.additional_kwargs.tool_calls : undefined].some(filled) || parts.some((part) => isFields(part) && (/^(?:tool_use|tool_call|tool-call|function_call)$/.test(String(part.type)) || !!part.functionCall || !!part.function_call)) };
 }
-interface Stated { last: Message[]; texts: string[]; keys: string[][] }
+interface Stated { last: Message[]; texts: string[]; keys: string[][]; said?: string[] }
 /** The last message of each conversation, and what stands outside of them. */
 function read(value: unknown, found: Stated, depth = 0): Stated {
   if (depth > MAX_DEPTH) return found;
   if (["string", "number"].includes(typeof value)) { if (String(value).trim()) found.texts.push(String(value).trim()); return found; }
   if (Array.isArray(value) && value.length) {
     const messages = value.map(messageOf);
-    if (messages.every((message) => message !== null)) { found.last.push(messages.at(-1)!); return found; }
+    if (messages.every((message) => message !== null)) { found.last.push(messages.at(-1)!); found.said?.push(...messages.flatMap((message) => message!.byAgent && message!.text ? [message!.text] : [])); return found; }
   }
   if (isFields(value)) found.keys.push(Object.keys(value));
   if (value && typeof value === "object") for (const inner of Object.values(value)) read(inner, found, depth + 1);
@@ -31,7 +31,6 @@ function read(value: unknown, found: Stated, depth = 0): Stated {
 }
 const parsed = (text: string): unknown => { if (/^[[{"]/.test(text)) try { return JSON.parse(text); } catch { /* It is the text itself. */ } return text; };
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const sameWords = (text: string) => wordsOf(text).join(" ");
 const RUN_OF_WORDS = 4;
 const runsOf = (text: string): string[] => { const words = wordsOf(text); return words.slice(RUN_OF_WORDS - 1).map((_, at) => words.slice(at, at + RUN_OF_WORDS).join(" ")); };
 /** Whether the state holds something of this text, such as its fields, a part of it or the text with sources added. */
@@ -54,8 +53,7 @@ function resultOf(value: unknown, depth = 0): string | null {
 /**
  * Which model call wrote the reply that a graph or a workflow states as its result. Its last call can have made a title or
  * checked the answer. `last` is kept unless the result is what another call wrote and holds nothing of the last one. Null
- * when the last text stands word for word beside that reply: it can be a title as well as the answer to a draft. Null as well when
- * no model call wrote the reply.
+ * when the last text stands word for word beside that reply: it can be a title as well as the answer to a draft.
  */
 export function authorOf<T>(stated: string | null, last: T, calls: readonly T[], textOf: (call: T) => string | null): T | null {
   const whole = stated?.trim() ?? "", own = textOf(last)?.trim() ?? "";
@@ -63,8 +61,34 @@ export function authorOf<T>(stated: string | null, last: T, calls: readonly T[],
   const value = parsed(whole), state = read(value, { last: [], texts: [], keys: [] }), [end] = state.last;
   const said = state.last.length === 1 && end.byAgent && !end.asks ? end.text : state.last.length ? null : resultOf(value);
   const author = said && said !== own ? calls.filter((call) => call !== last && textOf(call)?.trim() === said).at(-1) : undefined;
-  // A guard can put a text of its own in place of what the model wrote. Then no model call holds what the user read.
-  if (!author) return state.last.length && said && ![own, said].some((text, at, both) => sameWords(text).includes(sameWords(both[1 - at]))) && !leavesTrace(own, state) ? null : last;
+  if (!author) return last;
   if (state.last.length && state.texts.includes(own)) return null;
   return state.last.length && leavesTrace(own, state) ? last : author;
+}
+
+const unspaced = (text: string) => text.replace(/\s+/g, "");
+/**
+ * The same for the state of a LangGraph graph, which shows what the user got. Any node can shorten, extend or replace what a model
+ * wrote, and any later call can make a title or a verdict of it. So a call counts only if the state holds exactly its text: as the
+ * last message, or in the one field beside a conversation that ends with the user. Null in every other case.
+ */
+export function authorInGraph<T>(stated: string | null, last: T, calls: readonly T[], textOf: (call: T) => string | null): T | null {
+  const whole = stated?.trim() ?? "", own = textOf(last)?.trim() ?? "";
+  if (!whole || whole.length > MAX_STATED) return null;
+  const state = read(parsed(whole), { last: [], texts: [], keys: [] }), [end] = state.last;
+  if (state.last.length > 1 || end?.byAgent && (end.asks || !end.text)) return null;
+  const writtenAs = (text: string) => calls.filter((call) => { const own = textOf(call); return !!own?.trim() && unspaced(own) === unspaced(text); });
+  if (end?.byAgent) {
+    const author = writtenAs(end.text).at(-1);
+    // Another text of the last call beside the messages, such as a structured answer, can be the reply as well.
+    return !author || unspaced(own) !== unspaced(end.text) && (state.texts.includes(own) || leavesTrace(own, state)) ? null : author;
+  }
+  const held = [...new Set(state.texts.map(unspaced))].flatMap((text) => writtenAs(text).at(-1) ?? []);
+  return held.length === 1 ? held[0] : null;
+}
+/** Everything that the state of a graph says the agent wrote. An app can show all of it, and not only the last message. */
+export function saidInGraph(stated: string | null): string[] {
+  const said: string[] = [];
+  if (stated && stated.length <= MAX_STATED) read(parsed(stated.trim()), { last: [], texts: [], keys: [], said });
+  return said;
 }

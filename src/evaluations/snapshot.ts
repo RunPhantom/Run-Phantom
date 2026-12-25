@@ -14,8 +14,8 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
-import { askedCalls, asksFor, framedInput, graphStepsWithoutAgents, handoffTool } from "./framework-tools";
-import { authorOf } from "./stated-reply";
+import { askedCalls, asksFor, framedInput, handoffTool, readGraphSteps } from "./framework-tools";
+import { authorInGraph, authorOf, saidInGraph } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -207,7 +207,7 @@ function exceptionAt(receipt: string | null | undefined, onModelCall: boolean): 
 export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
   if (captured.length > L.MAX_SPANS) throw new EvaluationError("Trace contains too many spans for evaluation", 413);
-  const spans = graphStepsWithoutAgents(captured);
+  const { steps: spans, isGraph } = readGraphSteps(captured);
   if (outputSpanId !== undefined) parseId(outputSpanId);
   const parents = new Map<string, string | null>();
   for (const row of spans) {
@@ -375,7 +375,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
         return !latestOther || latestOther.ended! <= view.started!;
       });
       if (terminal.length === 1 && terminal[0].output !== null) {
-        const author = authorOf(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
+        const author = (isGraph ? authorInGraph : authorOf)(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
         if (author) { selected = author; source = "terminalGeneration"; }
         else warn("The result of the run does not show which model call wrote the reply. Choose the response step.");
       }
@@ -585,7 +585,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
     told: () => view.normalized.kind === "llm" && view.normalized.messages.length ? view.normalized.messages.flatMap(({ role, content }) => role === "assistant" && typeof content === "string" ? [content] : []) : null }]));
   const repliers = [...new Set([selected && nearestAgent(selected), innerAgent?.row.id, ...(agentRoots.length === 1 ? [agentRoots[0].row.id] : [])])].filter((id): id is string => !!id);
   const earlier = isPromptRun(views.map((view) => view.attrs)) || run.prompt_only ? { complete: true, items: [] }
-    : earlierText(requests, spoken, { value: selected?.output ?? null, spanId: selected?.row.id ?? null, agents: repliers }, toolRows.map((view) => ({ name: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name), startedAt: view.started })), (value) => { const safe = sanitizeSnapshotText(value); return safe.redacted || safe.truncated ? null : safe.value; }, !!gap?.noModel);
+    : earlierText(requests, spoken, { value: selected?.output ?? null, spanId: selected?.row.id ?? null, agents: repliers, ...(isGraph ? { said: saidInGraph(replyAround(views, ancestry).value) } : {}) }, toolRows.map((view) => ({ name: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name), startedAt: view.started })), (value) => { const safe = sanitizeSnapshotText(value); return safe.redacted || safe.truncated ? null : safe.value; }, !!gap?.noModel);
   addSnapshotExtras(snapshot, earlier, views.map(({ row, complete, output, outputSource }, index) =>
     ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.

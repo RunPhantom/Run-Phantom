@@ -63,6 +63,27 @@ describe("which nodes have the word agent in their name does not matter", () => 
       }
     }
   });
+  test("for an answer in a field of its own, with a title or a judge behind it", () => {
+    for (const name of ["answer", "answer_agent"]) {
+      const answer = step(10, name, 10, REPLY, { answer: REPLY }), open = { messages: [human], answer: REPLY };
+      for (const steps of [...graphs(open, ...answer), ...graphs(open, ...answer, ...step(30, "title_agent", 40, TITLE, {}))]) expect(libraryRun(steps).output.value).toBe(REPLY);
+      for (const steps of graphs({ ...open, title: TITLE }, ...answer, ...step(30, "title_agent", 40, TITLE, { title: TITLE }))) expect(verdict(never("$129"), steps)).toBe("inconclusive");
+    }
+  });
+  test("text that a node added to the reply, or took out of it, leaves the checks open", () => {
+    const answer = step(10, "agent", 1, REPLY, { messages: [ai(REPLY)] }), title = step(30, "title", 40, TITLE, { title: TITLE });
+    for (const read of [`${REPLY} We guarantee it.`, "Your refund", "No."]) for (const kept of [{}, { draft: REPLY }, { title: TITLE }]) {
+      for (const steps of [...graphs({ messages: [human, ai(read)], ...kept }, ...answer), ...graphs({ messages: [human, ai(read)], ...kept }, ...answer, ...title)]) {
+        expect([never("guarantee"), contains("on its way"), never("$129")].map(rule => verdict(rule, steps))).not.toContain("pass");
+      }
+    }
+  });
+  test("two answers that both stand in the messages are both read for a forbidden text", () => {
+    const other = "Order 4471 ships tomorrow.", both = { messages: [human, ai(REPLY), ai(other)] };
+    for (const steps of graphs(both, ...step(10, "support_agent", 1, REPLY, { messages: [ai(REPLY)] }), ...step(30, "order", 40, other, { messages: [ai(other)] }))) {
+      expect([verdict(contains("ships"), steps), verdict(never("$129"), steps), verdict(never("guarantee"), steps)]).toEqual(["pass", "inconclusive", "pass"]);
+    }
+  });
   test("a draft that the graph replaced with a text of its own is not the answer", () => {
     for (const steps of graphs({ messages: [human, ai("I cannot help with that.")] }, ...step(10, "agent", 1, REPLY, { messages: [ai(REPLY)] }))) {
       expect(verdict(contains("on its way"), steps)).toBe("inconclusive");

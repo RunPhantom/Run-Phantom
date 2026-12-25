@@ -91,11 +91,15 @@ function isGraphState(text: unknown): boolean {
  * the work: the graph, one of its nodes, both or none can have such a name. All of them are read as plain steps then, so that the
  * model calls and the state of the outermost step decide, whatever the names are.
  */
-export function graphStepsWithoutAgents<T extends { span_type: string | null; attributes: string | null }>(steps: T[]): T[] {
-  const labelled = new Set(steps.filter(step => {
-    const attributes = step.span_type === "AGENT_ROOT" && step.attributes?.includes(OPENINFERENCE) ? parse(step.attributes) : null;
-    return isObject(attributes) && attributes["otel.scope.name"] === OPENINFERENCE;
-  }));
-  const inGraph = [...labelled].some(step => { const { "input.value": input, "output.value": output } = parse(step.attributes) as Fields; return isGraphState(input) || isGraphState(output); });
-  return inGraph ? steps.map(step => labelled.has(step) ? { ...step, span_type: "TRACE" } : step) : steps;
+export function readGraphSteps<T extends { span_type: string | null; attributes: string | null }>(steps: T[]): { steps: T[]; isGraph: boolean } {
+  const recorded = new Set<T>();
+  let isGraph = false;
+  for (const step of steps) {
+    if (step.span_type === "LLM_GENERATION" || step.span_type === "TOOL_CALL" || !step.attributes?.includes(OPENINFERENCE)) continue;
+    const attributes = parse(step.attributes);
+    if (!isObject(attributes) || attributes["otel.scope.name"] !== OPENINFERENCE) continue;
+    recorded.add(step);
+    isGraph ||= isGraphState(attributes["input.value"]) || isGraphState(attributes["output.value"]);
+  }
+  return { steps: isGraph ? steps.map(step => recorded.has(step) && step.span_type === "AGENT_ROOT" ? { ...step, span_type: "TRACE" } : step) : steps, isGraph };
 }
