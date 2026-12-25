@@ -308,6 +308,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   the tool is called, and works. Suggestions also no longer fail a run that makes
   one correct call for each of two orders.
   ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- Correct runs of common tracing libraries were graded or shown wrongly. The reply
+  of an AI SDK agent no longer starts with words from before a tool call. Checks
+  read what LangGraph and Traceloop tools got and returned. A model call that two
+  libraries record counts once in tokens, cost and steps. Streamed Anthropic
+  replies and handoffs of the OpenAI Agents SDK no longer leave checks undecided.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
 - Private keys, passwords in JSON or `NAME=value` form and database logins are
   removed from text for team storage, search results and summaries by a model.
   Keys of more providers are recognized everywhere.
