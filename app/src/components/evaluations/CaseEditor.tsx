@@ -134,7 +134,11 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
-    if (writesInput && (!runId || inputLost) && !input.trim()) return stop(inputLost ? "Write what the agent was asked. This run does not show it, and no run can be compared with a case that has no input." : "Write the input that the agent gets.", () => inputField.current?.focus());
+    if (writesInput && (!runId || inputLost) && !input.trim()) return stop(inputLost ? "Write what the agent was asked. This run does not show it, and no run can be compared with a case that has no input." : "Write the input that the agent gets.", () => {
+      const field = inputField.current, section = field?.closest("details");
+      if (section) section.open = true;
+      field?.focus();
+    });
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
     if (findingAgent) return stop("The agent of this run is still being looked up. Save again in a moment.");
     if (!checks.length) return stop("Add at least one check. A case without checks cannot fail.");
@@ -187,7 +191,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
         <option value={NEW_DATASET}>New dataset…</option></Select></Field>}
       {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} maxLength={L.MAX_NAME} placeholder="Support agent" onFocus={() => { setNaming(lookingUp || !agent && evidence.isLoading); }} onBlur={() => { setNaming(false); }} onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
-      <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); setOwnInput(!event.target.value || ownInput && !!input.trim()); }}>
+      <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); if (!ownInput) setInput(""); setOwnInput(!event.target.value || ownInput && !!input.trim()); }}>
         <option value="">No run. I write the input myself</option>
         {runId && !runs.data?.some(item => item.id === runId) && <option value={runId}>{runGone ? "Deleted run" : snapshot?.runName ?? "This run"}</option>}
         {runs.data?.map(item => <option key={item.id} value={item.id}>{runOptionLabel(item)}</option>)}</Select></Field>

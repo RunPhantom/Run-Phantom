@@ -367,6 +367,9 @@ test("a run that does not show its question asks for it, so no case is saved tha
   await addCheck(page, "No step fails");
   await caseEditor(page).getByRole("textbox", { name: "Case name", exact: true }).fill("Refund goes through");
   const save = page.getByRole("button", { name: "Save case" }), input = caseEditor(page).getByRole("textbox", { name: /^Input/ });
+  // The section can be closed when the save is refused.
+  await caseEditor(page).locator("summary").filter({ hasText: /^Input$/ }).click();
+  await expect(input).toBeHidden();
   await save.click();
   await expect(page.getByRole("alert").filter({ hasText: "Write what the agent was asked." })).toBeVisible();
   await expect(input).toBeFocused();
