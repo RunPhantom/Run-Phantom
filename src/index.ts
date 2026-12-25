@@ -34,6 +34,9 @@ if (process.argv[2] === "--internal-browser-worker") {
   }
   const { runEvidenceWorker } = await import("./evaluations/evidence-worker");
   process.exit(await runEvidenceWorker());
+} else if (process.argv[2] === "__runphantom_pattern_matcher_v1") {
+  const { runPatternMatcher } = await import("./pattern-matcher");
+  await runPatternMatcher();
 } else if (process.argv[2] === "team") {
   try {
     const { runTeamCli } = await import("./team/cli");

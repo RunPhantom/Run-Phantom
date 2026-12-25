@@ -22,6 +22,7 @@ import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
 import { databaseInUse } from "./daemon-process";
+import { matchPattern, PatternError } from "./pattern-matcher";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -1770,7 +1771,8 @@ export interface ListSpansOpts {
     span_type?: string;
     status?: string;
     name?: string;
-    name_regex?: string;
+    /** Exact names, as `matchingSpanNames` finds them. */
+    names?: string[];
     model?: string;
     parent_span_id?: string;
     has_payload_match?: string;
@@ -1815,6 +1817,7 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
   if (f.span_type) { where.push("span_type = ?"); params.push(f.span_type); }
   if (f.status) { where.push("status = ?"); params.push(f.status); }
   if (f.name) { where.push("LOWER(name) LIKE ? ESCAPE '\\'"); params.push(`%${escapeLike(f.name.toLowerCase())}%`); }
+  if (f.names) { where.push("name IN (SELECT value FROM json_each(?))"); params.push(JSON.stringify(f.names)); }
   if (f.model) { where.push("model = ?"); params.push(f.model); }
   if (f.parent_span_id) { where.push("parent_span_id = ?"); params.push(f.parent_span_id); }
   if (f.has_payload_match) {
@@ -1839,27 +1842,6 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
     duration_desc: "duration_ms DESC",
     tokens_desc: "(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) DESC",
   } as const) as Record<string, string>)[opts.sort ?? "start_asc"] ?? "start_time_ms ASC";
-
-  // SQLite has no REGEXP, so name_regex has to be evaluated in JS. Doing that
-  // after LIMIT meant `?name_regex=foo&limit=50` returned however many of the
-  // first 50 rows happened to match, not the first 50 matching rows — page 2
-  // could hold matches page 1 had silently dropped. Resolve the matching ids
-  // first over an id+name scan, then page that.
-  let idFilter: string[] | null = null;
-  if (f.name_regex) {
-    const risk = redosRisk(f.name_regex);
-    if (risk) throw new Error(`unsafe name_regex: ${risk}`);
-    let re: RegExp;
-    try { re = new RegExp(f.name_regex, "i"); }
-    catch (err: any) { throw new Error(`invalid name_regex: ${err.message}`); }
-    const names = rawQuery(`
-      SELECT id, name FROM spans WHERE ${where.join(" AND ")} ORDER BY ${orderBy}
-    `).all(...params) as { id: string; name: string }[];
-    idFilter = names.filter((r) => re.test(r.name)).map((r) => r.id);
-    if (idFilter.length === 0) return [];
-    where.push(`id IN (${idFilter.map(() => "?").join(",")})`);
-    params.push(...idFilter);
-  }
 
   const sql = `
     SELECT id, parent_span_id, name, span_type, status,
@@ -1910,6 +1892,7 @@ export function countSpansFiltered(runId: string, opts: ListSpansOpts = {}): num
   if (f.span_type) { where.push("span_type = ?"); params.push(f.span_type); }
   if (f.status) { where.push("status = ?"); params.push(f.status); }
   if (f.name) { where.push("LOWER(name) LIKE ? ESCAPE '\\'"); params.push(`%${escapeLike(f.name.toLowerCase())}%`); }
+  if (f.names) { where.push("name IN (SELECT value FROM json_each(?))"); params.push(JSON.stringify(f.names)); }
   if (f.model) { where.push("model = ?"); params.push(f.model); }
   if (f.parent_span_id) { where.push("parent_span_id = ?"); params.push(f.parent_span_id); }
   if (f.has_payload_match) {
@@ -1923,21 +1906,20 @@ export function countSpansFiltered(runId: string, opts: ListSpansOpts = {}): num
     params.push(f.min_tokens);
   }
 
-  if (f.name_regex) {
-    if (redosRisk(f.name_regex)) return 0;
-    let re: RegExp;
-    try { re = new RegExp(f.name_regex, "i"); } catch { return 0; }
-    const names = rawQuery(`SELECT name FROM spans WHERE ${where.join(" AND ")}`).all(...params) as { name: string }[];
-    return names.filter((r) => re.test(r.name)).length;
-  }
-
   const row = rawQuery(`SELECT COUNT(*) AS c FROM spans WHERE ${where.join(" AND ")}`).get(...params) as { c: number };
   return row?.c ?? 0;
 }
 
+/** SQLite has no REGEXP, so the names a pattern matches are found first and then selected like any other filter. */
+export async function matchingSpanNames(runId: string, pattern: string): Promise<string[]> {
+  assertSafePattern(pattern);
+  const names = (rawQuery("SELECT DISTINCT name FROM spans WHERE run_id = ?").all(runId) as { name: string }[]).map(row => row.name);
+  const matches = await matchPattern({ source: pattern, flags: "i", texts: names, perText: 1, total: names.length });
+  return matches.map(([index]) => names[index]);
+}
+
 export interface SearchRunOpts {
   pattern: string;
-  regex?: boolean;
   case_sensitive?: boolean;
   scope?: ("span_input" | "span_output" | "span_attributes" | "live_event")[];
   span_type?: string;
@@ -1954,12 +1936,18 @@ export interface SearchMatch {
   payload_total_chars: number;
 }
 
-// Pragmatic v1: longest run of word chars in the regex source. SQL prefilter
-// uses this as a LIKE needle to skip rows that can't possibly match. Skipped
-// when too short to be selective.
-function longestLiteral(re: string): string {
+/**
+ * Text that every match of a regex must contain, for a SQL prefilter that skips the other rows. Empty when it cannot
+ * be told from the pattern: a word in one alternative or in an optional group is not in every match.
+ */
+export function requiredLiteral(pattern: string): string {
+  // These escapes are longer than two characters.
+  if (/\\[ckpux0-9]/i.test(pattern)) return "";
+  const re = pattern.replace(/\\./gs, " ").replace(/\[[^\]]*\]/g, " ");
+  // Before the quantifiers go, because the `?` of `(?:` would take its bracket along.
+  if (/[|(]/.test(re)) return "";
   let best = "";
-  for (const m of re.matchAll(/[A-Za-z0-9_]+/g)) {
+  for (const m of re.replace(/.(?:[*?]|\{\d+(?:,\d*)?\})/gs, " ").matchAll(/[A-Za-z0-9_]+/g)) {
     if (m[0].length > best.length) best = m[0];
   }
   return best;
@@ -1974,18 +1962,8 @@ function buildSnippet(text: string, start: number, end: number, ctx: number): st
 }
 
 /**
- * Rejects search patterns that can backtrack exponentially.
- *
- * The pattern comes straight from a query string and is run against every
- * payload in a run, on the daemon's only thread. A star-height-2 pattern like
- * `(a+)+$` against a few dozen KB of non-matching text does not return in any
- * useful time and there is no way to interrupt a regex mid-exec in JS, so the
- * whole daemon is gone until it is restarted.
- *
- * Star height >= 2 — an unbounded quantifier applied to a group that itself
- * contains an unbounded quantifier — is the necessary condition for exponential
- * blowup, so refusing it is sufficient here. Polynomial cases survive but stay
- * bounded by the per-payload match cap and the size of a single payload.
+ * Rejects at once the patterns that are certain to be slow: an unbounded quantifier on a group that contains
+ * another one, as in `(a+)+$`. Others can be slow too, so `matchPattern` also limits the time.
  *
  * Returns a reason string when the pattern is rejected, or null when it is fine.
  */
@@ -2030,6 +2008,11 @@ export function redosRisk(pattern: string): string | null {
   return null;
 }
 
+function assertSafePattern(pattern: string): void {
+  const risk = redosRisk(pattern);
+  if (risk) throw new PatternError(`unsafe regex: ${risk}`, 400);
+}
+
 function quantifierAt(pattern: string, i: number): { unbounded: boolean; length: number } {
   const c = pattern[i];
   if (c === "*" || c === "+") return { unbounded: true, length: 1 };
@@ -2054,55 +2037,53 @@ export class SpanSearchLimitError extends Error {
   constructor() { super("Selected spans exceed search evidence limits (2,000 rows and 16 MiB acquired text)."); }
 }
 
-export function searchRun(runId: string, opts: SearchRunOpts): { matches: SearchMatch[]; truncated: boolean } {
+const PER_PAYLOAD_CAP = 10;
+const searchCap = (opts: SearchRunOpts) => Math.max(1, Math.min(200, opts.max_matches ?? 50));
+
+interface SearchText {
+  text: string;
+  scope: SearchMatch["scope"];
+  spanName: string | null;
+  spanIdAt: (offset: number) => string | null;
+}
+
+function searchMatch({ text, scope, spanName, spanIdAt }: SearchText, start: number, end: number, opts: SearchRunOpts): SearchMatch {
   const ctx = Math.max(0, Math.min(400, opts.context_chars ?? 80));
-  const cap = Math.max(1, Math.min(200, opts.max_matches ?? 50));
-  const scopes = new Set(opts.scope ?? ["span_input", "span_output", "span_attributes", "live_event"]);
-  const PER_PAYLOAD_CAP = 10;
-  const ci = !opts.case_sensitive;
+  return { span_id: spanIdAt(start), span_name: spanName, scope, match_range: [start, end],
+    snippet: buildSnippet(text, start, end, ctx), payload_total_chars: text.length };
+}
 
-  let matcher: (text: string) => Array<[number, number]>;
-  if (opts.regex) {
-    const risk = redosRisk(opts.pattern);
-    if (risk) throw new Error(`unsafe regex: ${risk}`);
-    let re: RegExp;
-    try { re = new RegExp(opts.pattern, ci ? "gi" : "g"); }
-    catch (err: any) { throw new Error(`invalid regex: ${err.message}`); }
-    matcher = (text) => {
-      const out: Array<[number, number]> = [];
-      let m: RegExpExecArray | null;
-      // Fresh RegExp per text so lastIndex doesn't leak across payloads.
-      const r = new RegExp(re.source, re.flags);
-      while ((m = r.exec(text))) {
-        out.push([m.index, m.index + m[0].length]);
-        // Avoid infinite loops on zero-width matches like ^ or \b.
-        if (m[0].length === 0) r.lastIndex++;
-        if (out.length >= PER_PAYLOAD_CAP) break;
-      }
-      return out;
-    };
-  } else {
-    const needle = ci ? opts.pattern.toLowerCase() : opts.pattern;
-    matcher = (text) => {
-      const out: Array<[number, number]> = [];
-      const hay = ci ? text.toLowerCase() : text;
-      let from = 0;
-      while (out.length < PER_PAYLOAD_CAP) {
-        const idx = hay.indexOf(needle, from);
-        if (idx === -1) break;
-        out.push([idx, idx + needle.length]);
-        from = idx + Math.max(1, needle.length);
-      }
-      return out;
-    };
+/** Finds plain text. `searchRunPattern` finds what a regex matches. */
+export function searchRun(runId: string, opts: SearchRunOpts): { matches: SearchMatch[]; truncated: boolean } {
+  const cap = searchCap(opts), ci = !opts.case_sensitive;
+  const needle = ci ? opts.pattern.toLowerCase() : opts.pattern;
+  const matches: SearchMatch[] = [], limits = { truncated: false };
+  for (const source of searchTexts(runId, opts, opts.pattern, limits)) {
+    const hay = ci ? source.text.toLowerCase() : source.text;
+    for (let found = 0, from = 0; found < PER_PAYLOAD_CAP; found++) {
+      const idx = hay.indexOf(needle, from);
+      if (idx === -1) break;
+      matches.push(searchMatch(source, idx, idx + needle.length, opts));
+      if (matches.length >= cap) return { matches, truncated: true };
+      from = idx + Math.max(1, needle.length);
+    }
   }
+  return { matches, truncated: limits.truncated };
+}
 
-  const likeNeedle = opts.regex ? longestLiteral(opts.pattern) : opts.pattern;
-  const usePrefilter = likeNeedle.length >= 2;
-  const likePat = usePrefilter ? `%${escapeLike(ci ? likeNeedle.toLowerCase() : likeNeedle)}%` : null;
+export async function searchRunPattern(runId: string, opts: SearchRunOpts): Promise<{ matches: SearchMatch[]; truncated: boolean }> {
+  assertSafePattern(opts.pattern);
+  const cap = searchCap(opts), limits = { truncated: false };
+  const sources = [...searchTexts(runId, opts, requiredLiteral(opts.pattern), limits)];
+  const found = await matchPattern({ source: opts.pattern, flags: opts.case_sensitive ? "g" : "gi", texts: sources.map(source => source.text), perText: PER_PAYLOAD_CAP, total: cap });
+  return { matches: found.map(([index, start, end]) => searchMatch(sources[index], start, end, opts)), truncated: limits.truncated || found.length >= cap };
+}
 
-  const matches: SearchMatch[] = [];
-  let truncated = false;
+/** Every text of a run that the scopes select. Rows without `literal` can be left out, because nothing in them can match. */
+function* searchTexts(runId: string, opts: SearchRunOpts, literal: string, limits: { truncated: boolean }): Generator<SearchText> {
+  const scopes = new Set(opts.scope ?? ["span_input", "span_output", "span_attributes", "live_event"]);
+  const usePrefilter = literal.length >= 2;
+  const likePat = usePrefilter ? `%${escapeLike(opts.case_sensitive ? literal : literal.toLowerCase())}%` : null;
 
   // Span scopes
   const spanWhere: string[] = ["run_id = ?"];
@@ -2134,7 +2115,7 @@ export function searchRun(runId: string, opts: SearchRunOpts): { matches: Search
         FROM spans WHERE ${where} ORDER BY start_time_ms ASC`).all(...spanParams) as any[];
     });
 
-    outer: for (const r of rows) {
+    for (const r of rows) {
       for (const [scope, col] of [
         ["span_input", "input_payload"],
         ["span_output", "output_payload"],
@@ -2152,15 +2133,7 @@ export function searchRun(runId: string, opts: SearchRunOpts): { matches: Search
           }
         }
         if (!text) continue;
-        for (const [s, e] of matcher(text)) {
-          matches.push({
-            span_id: r.id, span_name: r.name, scope,
-            match_range: [s, e],
-            snippet: buildSnippet(text, s, e, ctx),
-            payload_total_chars: text.length,
-          });
-          if (matches.length >= cap) { truncated = true; break outer; }
-        }
+        yield { text, scope, spanName: r.name, spanIdAt: () => r.id };
       }
     }
   }
@@ -2169,7 +2142,7 @@ export function searchRun(runId: string, opts: SearchRunOpts): { matches: Search
   // A span_type filter selects spans by their type, and a live event has none —
   // so the filter was silently dropped for this scope and a narrowed search
   // returned events it had been asked to exclude.
-  if (scopes.has("live_event") && !opts.span_type && matches.length < cap) {
+  if (scopes.has("live_event") && !opts.span_type) {
     // Searched as one continuous transcript, not event by event.
     //
     // A streamed reply arrives as many small deltas, so a phrase the user can
@@ -2187,27 +2160,15 @@ export function searchRun(runId: string, opts: SearchRunOpts): { matches: Search
     for (const r of rows) {
       const text = r.content ?? "";
       if (!text) continue;
-      if (joined.length >= LIVE_EVENT_SEARCH_CHAR_CAP) { truncated = true; break; }
+      if (joined.length >= LIVE_EVENT_SEARCH_CHAR_CAP) { limits.truncated = true; break; }
       segments.push({ start: joined.length, end: joined.length + text.length, span_id: r.span_id ?? null });
       joined += text;
     }
 
-    if (joined) {
-      for (const [s, e] of matcher(joined)) {
-        // Attribute the match to the event its first character falls in.
-        const segment = segments.find((seg) => s >= seg.start && s < seg.end);
-        matches.push({
-          span_id: segment?.span_id ?? null, span_name: null, scope: "live_event",
-          match_range: [s, e],
-          snippet: buildSnippet(joined, s, e, ctx),
-          payload_total_chars: joined.length,
-        });
-        if (matches.length >= cap) { truncated = true; break; }
-      }
-    }
+    // A match belongs to the event that its first character falls in.
+    if (joined) yield { text: joined, scope: "live_event", spanName: null,
+      spanIdAt: offset => segments.find(seg => offset >= seg.start && offset < seg.end)?.span_id ?? null };
   }
-
-  return { matches, truncated };
 }
 
 function spanRowToContextSkeleton(s: any) {
