@@ -3,13 +3,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { DatasetRevision, Experiment, Rule, Snapshot } from "../src/evaluations/protocol";
 import type { EvaluationReport } from "../src/evaluations/report";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 let directory: string, base: string, daemon: ChildProcess;
 let traceNumber = 0;
@@ -17,10 +17,7 @@ const pause = () => new Promise<void>(resolve => setTimeout(resolve, 25));
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 async function startDaemon() {
-  const reservation = createServer();
-  reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.startsWith("RUNPHANTOM_") && key !== "ANTHROPIC_API_KEY" && key !== "OPENAI_API_KEY"));

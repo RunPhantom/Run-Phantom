@@ -3,7 +3,6 @@ import { Database } from "bun:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -11,6 +10,7 @@ import { agentDefinition, definitionTrace, definitionInput, definitionOutput, de
 import type { DatasetRevision, Experiment } from "../src/evaluations/protocol";
 import { duplicateDefinitionReceipt } from "./fixtures/agent-definition-receipts";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-definition-http-"));
 const owned: ChildProcess[] = [], closed = new Map<ChildProcess, Promise<unknown>>();
@@ -21,8 +21,7 @@ function proof(name: string, value: unknown) {
 }
 async function launch(profile: string) {
   mkdirSync(profile, { recursive: true });
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].includes(key)));
   const proc = spawn("bun", ["src/index.ts", "serve"], { cwd: path.resolve(import.meta.dir, ".."), stdio: "ignore", env: { ...inherited,
     HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: path.join(profile, "capture.db"), RUNPHANTOM_SECRET_STORE_PATH: path.join(profile, "secrets.json"),

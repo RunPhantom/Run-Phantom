@@ -1,12 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
-import { createServer } from "node:net";
 import path from "node:path";
+import { freePort } from "./free-port";
 
 export async function browserDaemon(profile: string, environment: Record<string, string> = {}) {
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].includes(key)));
   const proc = spawn(process.execPath, ["--no-env-file", path.resolve(import.meta.dir, "../../src/index.ts"), "serve"], { env: { ...env,
     RUNPHANTOM_PORT: String(port), RUNPHANTOM_DB_PATH: path.join(profile, "runs.db"), RUNPHANTOM_BROWSER_ARTIFACTS: path.join(profile, "artifacts"),

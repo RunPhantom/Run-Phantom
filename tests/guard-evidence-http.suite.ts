@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -11,12 +10,12 @@ import { normalizeStoredSpan } from "../src/spans/normalize";
 import { guardEvent, guardHarmless, guardOutput, guardRequest, guardSecrets, guardSpanId, guardTraceId } from "./fixtures/guard-evidence";
 import { encodeFidelityRequest } from "./fixtures/otlp-evidence";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-guard-http-")), dbPath = path.join(directory, "capture.db");
 let daemon: ChildProcess, url: string;
 async function start() {
-  const socket = createServer(); await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
-  const port = (socket.address() as { port: number }).port; await new Promise<void>(resolve => socket.close(() => resolve()));
+  const port = await freePort();
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && key !== "OPENAI_API_KEY" && key !== "ANTHROPIC_API_KEY"));
   daemon = spawn("bun", ["src/index.ts", "serve"], { cwd: path.resolve(import.meta.dir, ".."), stdio: "ignore", env: { ...inherited,
     HOME: directory, USERPROFILE: directory, RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_DB_PATH: dbPath,

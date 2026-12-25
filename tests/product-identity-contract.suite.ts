@@ -35,13 +35,19 @@ function hashIdentity(value: string): string {
   return createHash("sha256").update(value.toLowerCase()).digest("hex");
 }
 
+/** The same words stand in the source many times over, so each is hashed once. */
+const judgedWords = new Map<string, boolean>();
+function isForbidden(word: string): boolean {
+  const known = judgedWords.get(word);
+  if (known !== undefined) return known;
+  const forbidden = FORBIDDEN_IDENTITY_HASHES.has(hashIdentity(word));
+  judgedWords.set(word, forbidden);
+  return forbidden;
+}
+
 function lineContainsForbiddenIdentity(line: string): boolean {
   const candidates = line.toLowerCase().match(/[a-z][a-z0-9._-]*/g) ?? [];
-  return candidates.some((candidate) => {
-    const namespace = candidate.split("_")[0] ?? candidate;
-    return FORBIDDEN_IDENTITY_HASHES.has(hashIdentity(candidate)) ||
-      FORBIDDEN_IDENTITY_HASHES.has(hashIdentity(namespace));
-  });
+  return candidates.some((candidate) => isForbidden(candidate) || isForbidden(candidate.split("_")[0] ?? candidate));
 }
 
 function readJson<T>(relativePath: string): T {

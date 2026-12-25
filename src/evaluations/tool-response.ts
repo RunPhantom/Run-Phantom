@@ -172,8 +172,12 @@ function fieldsOf(item: Entry): Fields {
   for (const [key, value] of Object.entries(item)) if (value !== null && !fields.has(plain(key))) fields.set(plain(key), value);
   return fields;
 }
-const pick = (fields: Fields, keys: readonly string[]) => keys.map(key => fields.get(key)).filter(value => value !== undefined);
-const kindOf = (fields: Fields) => firstText(...pick(fields, KIND_KEYS)) ?? "";
+/** The first of these fields that holds text. */
+function textIn(fields: Fields, keys: readonly string[]): string | null {
+  for (const key of keys) { const value = fields.get(key); if (typeof value === "string" && value) return value; }
+  return null;
+}
+const kindOf = (fields: Fields) => textIn(fields, KIND_KEYS) ?? "";
 /** Nothing that could name a call: no value, or only counters. */
 function isEmpty(value: unknown): boolean {
   if (value === null || value === undefined || typeof value !== "object") return typeof value !== "string" || /^(?:none|null|undefined|false)?$/i.test(value.trim());
@@ -196,8 +200,8 @@ function readCall(item: Entry, expected = false): { request: ToolRequest; result
   const has = (keys: readonly string[]) => keys.some(key => fields.has(key));
   // AI SDK messages carry the name in the type: `tool-issue_refund`.
   const typed = fields.has("toolcallid") && !CALLISH.test(type) ? /^tool-(.+)$/.exec(kind)?.[1] : undefined;
-  const named = firstText(...pick(definition, ["name"]), typed, ...pick(fields, NAME_KEYS)), hosted = HOSTED.exec(kind)?.[1];
-  const request = { id: identity(...pick(fields, ID_KEYS)), name: identity(named ?? hosted) };
+  const named = firstText(definition.get("name"), typed, textIn(fields, NAME_KEYS)), hosted = HOSTED.exec(kind)?.[1];
+  const request = { id: identity(textIn(fields, ID_KEYS)), name: identity(named ?? hosted) };
   const result = RESULT.test(type) && TOOLISH.test(type) || /call_output$/.test(kind) || ["output", "result", "response"].some(key => fields.has(key));
   const isCall = expected || typed !== undefined || hosted !== undefined || (CALLISH.test(type) || type === "mcpcall" || type === "customtoolcall") && !/^mcplist/.test(type)
     || inner !== undefined && !isDefinition(item) && (definition.has("name") && (has(ID_KEYS) || ARGUMENT_KEYS.some(key => definition.has(key))))

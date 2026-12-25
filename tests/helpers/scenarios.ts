@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { compiledSources } from "./compiled-sources";
 import { limit } from "./limit";
 import { childWaitMs } from "./state-wait";
 
@@ -9,7 +10,7 @@ const root = path.resolve(import.meta.dir, "../..");
 async function play(fixture: string, scenario: string) {
   const home = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-scenario-"));
   const child = Bun.spawn([process.execPath, "--no-env-file", path.join(root, `tests/fixtures/${fixture}.ts`), scenario], { cwd: root, stdout: "pipe", stderr: "pipe", timeout: childWaitMs(55_000), killSignal: "SIGKILL", env: {
-    HOME: home, USERPROFILE: home, PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), RUNPHANTOM_DB_PATH: path.join(home, "db", "fixture.db"), RUNPHANTOM_SECRET_STORE_PATH: path.join(home, "secrets.json"),
+    HOME: home, USERPROFILE: home, PATH: process.env.PATH!, ...compiledSources(), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), RUNPHANTOM_DB_PATH: path.join(home, "db", "fixture.db"), RUNPHANTOM_SECRET_STORE_PATH: path.join(home, "secrets.json"),
     RUNPHANTOM_CLAUDE_CLI_CHAT: "0", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", ...(process.env.RUNPHANTOM_TEST_BINARY ? { RUNPHANTOM_TEST_BINARY: process.env.RUNPHANTOM_TEST_BINARY } : {}) } });
   try {
     const [code, output, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);

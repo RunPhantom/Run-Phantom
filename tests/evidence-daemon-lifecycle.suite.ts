@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EVIDENCE_IMPORT_CONTENT_TYPE, EVIDENCE_READER_IDENTITY } from "../src/evaluations/evidence-import";
 import { evidenceDigest } from "../src/evaluations/evidence-validation";
+import { freePort } from "./helpers/free-port";
 
 const entry = resolve(import.meta.dir, "../src/index.ts");
 const small = Buffer.from('<testsuite tests="1"><testcase name="restart control"/></testsuite>');
@@ -24,8 +24,7 @@ function gone(pid: number) { try { process.kill(pid, 0); return false; } catch {
 async function qualify(command: string[]) {
   const directory = mkdtempSync(join(tmpdir(), "runphantom-f04-daemon-")), cwd = join(directory, "empty-cwd"), profile = join(directory, "private-profile"), database = join(profile, "actual.db");
   mkdirSync(cwd); mkdirSync(profile);
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port; await new Promise<void>(done => reservation.close(() => done()));
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const env: Record<string, string> = { HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: database, RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", LANG: "C.UTF-8", TZ: "UTC" };
   let child: ReturnType<typeof Bun.spawn> | undefined;
@@ -109,8 +108,7 @@ test.skipIf(process.platform === "win32" || !process.env.RUNPHANTOM_F04_TEST_BIN
 
 test.skipIf(process.platform === "win32")("an actual uncaught exception preserves failure exit while shutting down a live upload", async () => {
   const directory = mkdtempSync(join(tmpdir(), "runphantom-f04-fatal-")), marker = join(directory, "throw-now"), database = join(directory, "actual.db");
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening"); const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(done => reservation.close(() => done()));
+  const port = await freePort();
   // This private launcher injects an actual exception after admission; there is no application fault endpoint.
   const script = `import {existsSync} from "node:fs"; process.argv=[process.execPath,${JSON.stringify(entry)},"serve"]; setInterval(()=>{if(existsSync(${JSON.stringify(marker)}))throw Error("synthetic fatal lifecycle fixture")},10); await import(${JSON.stringify(entry)});`;
   const child = Bun.spawn([process.execPath, "--no-env-file", "--no-install", "-e", script], { cwd: directory, env: { HOME: directory, RUNPHANTOM_DB_PATH: database, RUNPHANTOM_PORT: String(port), LANG: "C.UTF-8", TZ: "UTC" }, stdout: "ignore", stderr: "ignore" });

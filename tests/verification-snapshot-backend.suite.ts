@@ -16,6 +16,7 @@ import { tree } from "./fixtures/semantic-tree";
 import type { AppCommand } from "../src/verification/protocol";
 import type { PortableSnapshots, SavedSemanticSnapshot } from "../src/verification/snapshot-contract";
 import { snapshotDigests } from "../src/verification/snapshot-diff";
+import { freePort } from "./helpers/free-port";
 
 const coverage = { network: true, console: true, dom: true, state: true, signal: true, route: true };
 const origin = "http://localhost:4312";
@@ -171,7 +172,7 @@ test("stored corruption is unavailable on read/export and origin mismatch refuse
 });
 
 async function sourceDaemon(dbPath: string) {
-  const reservation = http.createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening"); const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const sourceRoot = path.resolve(import.meta.dir, "..");
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && key !== "ANTHROPIC_API_KEY" && key !== "OPENAI_API_KEY"));
   const child = spawn(process.execPath, ["--no-env-file", path.join(sourceRoot, "src/index.ts"), "serve"], { cwd: directory, env: { ...inherited, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", RUNPHANTOM_CLAUDE_CLI_CHAT: "0", RUNPHANTOM_DB_PATH: dbPath, RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "isolated-secrets.json"), RUNPHANTOM_ALLOWED_HOSTS: "", RUNPHANTOM_ALLOWED_SOURCE_IPS: "", RUNPHANTOM_ALLOWED_ORIGINS: "" }, stdio: ["ignore", "pipe", "pipe"] });

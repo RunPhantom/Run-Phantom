@@ -20,7 +20,7 @@ const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);
 function expandIndexed(attributes: Fields): Map<IndexedGroup, unknown[]> {
   const groups = new Map<IndexedGroup, unknown[]>();
   for (const [key, value] of Object.entries(attributes)) {
-    const group = INDEXED.find(prefix => key.startsWith(`${prefix}.`));
+    const group = INDEXED.find(prefix => key.startsWith(prefix) && key[prefix.length] === ".");
     if (!group) continue;
     const path = key.slice(group.length + 1).split(".");
     if (!/^\d+$/.test(path[0]) || path.some(part => UNSAFE.has(part) || /^\d+$/.test(part) && Number(part) > MAX_INDEX)) continue;

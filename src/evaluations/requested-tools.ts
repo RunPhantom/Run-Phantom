@@ -181,6 +181,11 @@ function withoutPlace(call: ToolRequest, ids: ReadonlySet<string | null>): ToolR
   return id !== null && name !== null && !ids.has(id) && id.startsWith(`${name}_`) && /^\d{1,3}$/.test(id.slice(name.length + 1)) ? { ...call, id: null } : call;
 }
 
+/** Tools through which a framework returns the final answer. Pydantic AI adds the name of the type if there are several. */
+const OUTPUT_TOOL = /^final_(?:result|answer|output)(?:_|$)/;
+/** Kept from the first reading of a span, because the end of the run is judged after its tool calls. */
+const onlyForOutput = new WeakMap<ToolEvidenceSpan, boolean>();
+
 function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
   return spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
@@ -190,6 +195,8 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
     const events = generation && span.responseWithheld && span.output !== HIDDEN && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = roleless && !!span.events?.lostAttributes;
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
+    // `unmatched` later adds names from other spans to these requests, so this cannot be asked afterwards.
+    onlyForOutput.set(span, reading.response.length > 0 && reading.response.every(({ name }) => name !== null && OUTPUT_TOOL.test(name)));
     const replies = !generation || !isReplyless(span.attributes, span.output);
     if (role === "tool") reading.called.add(span.label);
     // A step that names a tool, and is neither a model call nor a run of it, leaves open whether the tool ran.
@@ -201,12 +208,10 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
 /** Whether a model call wrote words, in whichever attribute or event its exporter keeps them. */
 export const wroteWords = ({ attributes, events, output }: ToolEvidenceSpan): boolean => holdsWords(output ?? null)
   || [...Object.entries(attributes ?? {}), ...(events?.events ?? []).flatMap(event => /^gen_ai\.(?:user|system|assistant|tool)\.message$/.test(event.name) ? [] : Object.entries(event.attributes))].some(([key, value]) => isResponseKey(key) && holdsWords(value, isReplyText(key) ? 1 : 0));
-/** Tools through which a framework returns the final answer. Pydantic AI adds the name of the type if there are several. */
-const OUTPUT_TOOL = /^final_(?:result|answer|output)(?:_|$)/;
-/** Whether every tool that this model call asked for is one of those. */
+/** Whether every tool that this model call asked for returns the final answer. */
 export function asksOnlyForOutput(span: ToolEvidenceSpan): boolean {
-  const response = readModelSpans([span], new ToolNames())[0]?.response ?? [];
-  return response.length > 0 && response.every(({ name }) => name !== null && OUTPUT_TOOL.test(name));
+  if (!onlyForOutput.has(span)) readModelSpans([span], new ToolNames());
+  return onlyForOutput.get(span) ?? false;
 }
 /** The model calls of the agents in a run, with what each of them shows about its reply. Calls inside a tool or a subagent are left out. */
 export function agentModelCalls(spans: readonly ToolEvidenceSpan[]): Array<{ id: string; /** It wrote something other than a request for a tool. */ answered: boolean }> {

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { Database } from "bun:sqlite";
 import { parseOtlpRequest } from "../src/parse";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { captureTrace, captureAttributes, captureInput, captureOutput, filterSec
 import { encodeFidelityRequest } from "./fixtures/otlp-evidence";
 import { classificationCases } from "./fixtures/capture-classification-cases";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-capture-http-"));
 const owned: ChildProcess[] = [], closed = new Map<ChildProcess, Promise<unknown>>();
@@ -21,8 +21,7 @@ function proof(name: string, value: unknown) {
   if (process.env.F16_EVIDENCE_PATH) { mkdirSync(process.env.F16_EVIDENCE_PATH, { recursive: true }); writeFileSync(path.join(process.env.F16_EVIDENCE_PATH, name), JSON.stringify(value, null, 2) + "\n"); }
 }
 async function start() {
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].includes(key)));
   const executable = process.env.F16_ARTIFACT_EXECUTABLE;
   daemon = spawn(executable ?? "bun", executable ? ["serve"] : ["src/index.ts", "serve"], {
