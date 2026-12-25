@@ -353,8 +353,8 @@ describe("full-store run search", () => {
     span("split", { id: "slow", model: "model-b", provider: "provider-b" });
     run("exact"); span("exact", { model: "model-a", provider: "provider-a", output: "private typed output" });
     const db = getDrizzleDb().$client;
-    db.query("UPDATE spans SET duration_ms=10,attributes=? WHERE run_id='split' AND id='root'").run('{"gen_ai.usage.cost_usd":0,"tags":["target"]}');
-    db.query("UPDATE spans SET duration_ms=3000,attributes=? WHERE (run_id='split' AND id='slow') OR run_id='exact'").run('{"gen_ai.usage.cost_usd":0,"tags":["target"]}');
+    db.query("UPDATE spans SET end_time_ms=4000,duration_ms=10,attributes=? WHERE run_id='split' AND id='root'").run('{"gen_ai.usage.cost_usd":0,"tags":["target"]}');
+    db.query("UPDATE spans SET end_time_ms=4000,duration_ms=3000,attributes=? WHERE (run_id='split' AND id='slow') OR run_id='exact'").run('{"gen_ai.usage.cost_usd":0,"tags":["target"]}');
     const filter = { version: 1, all: [
       { field: "duration_ms", op: "gt", value: 2000 }, { field: "captured_cost_usd", op: "eq", value: 0 },
       { field: "tag", op: "eq", value: "target" },

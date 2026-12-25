@@ -27,7 +27,7 @@ test("never-opened list and detail downgrade validated partial capture without r
   expect(listed.capture_completion).toBe("unavailable"); expect(isActive(listed)).toBe(false);
   const detail = getRunWithSpans("partial");
   expect(detail.run?.capture_completion).toBe("unavailable");
-  expect(detail.spans[0]).toMatchObject({ status: "UNSET", end_time_ms: 0, duration_ms: 0, start_time_ms: Date.UTC(2026, 9, 18, 10) });
+  expect(detail.spans[0]).toMatchObject({ status: "UNSET", end_time_ms: 0, duration_ms: null, start_time_ms: Date.UTC(2026, 9, 18, 10) });
   expect(db.query("SELECT * FROM spans").all()).toEqual(before);
 });
 test("generic live SDK runs retain activity even with matching names and unavailable end time", () => {

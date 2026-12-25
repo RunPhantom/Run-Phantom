@@ -45,6 +45,17 @@ test("errors that differ only in how long something took are one group with the 
   ]);
 });
 
+test("the message of the newest run is sent word for word only on request, and a withheld one never", async () => {
+  await failed("old", "Shop 7 answered 503\n  after 31 s", {}, live.now - 4_000);
+  await failed("new", "Shop 7 answered 503\n  after 32 s", {}, live.now - 3_000);
+  await failed("other", "Shop 7 answered 504", {}, live.now - 2_000);
+  await failed("secret", "Invalid api key: sk-test-4471", { attributes: { ...tool("issue_refund"), "error.code": "ECONNREFUSED" } }, live.now - 1_000);
+  const texts = async (more: string) => (await live.call<FailurePatterns>("GET", `/api/evaluations/failures?days=7${more}`)).body.groups.map(({ runs, message, messageUse }) => [runs, messageUse, message]);
+  expect(await texts("&messages=1")).toEqual([[2, "compared", "Shop 7 answered 503 after 32 s"], [1, "withheld", undefined], [1, "compared", "Shop 7 answered 504"]]);
+  expect((await texts("")).map(([, , message]) => message)).toEqual([undefined, undefined, undefined]);
+  expect((await live.call("GET", "/api/evaluations/failures?days=7&messages=yes")).status).toBe(400);
+});
+
 test("a secret inside an error message reaches neither the tables of this feature nor the page", async () => {
   const secret = ["sk", "proj", "Qm9vZ1kXy77LmPqRsTuVwXyZ"].join("-"), quiet = "correcthorsebatterystaple";
   await live.call("POST", "/api/evaluations/standing-checks", { name: "Clean", agent: null, enabled: true, rules: [{ kind: "errors", max: 0 }, { kind: "tools", operation: "forbidden", names: ["issue_refund"] }] });

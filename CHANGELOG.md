@@ -313,9 +313,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   could show, sort or add up 0 ms or a negative time for it. The same holds for a
   run while its outermost step has no end.
 - **Home** and **Repeated errors** count errors together that differ only in how long
-  something took, such as "timed out after 31 s" and "timed out after 32 s". The row
-  shows the message of the newest run. A mark as fixed on such an error has to be set
-  once more.
+  something took, such as "timed out after 31 s" and "timed out after 32 s". A mark
+  as fixed on such an error has to be set once more. **Home** shows the message of the
+  newest run as it was recorded. It showed a text with "[number]" and "…" in it, so two
+  different errors could look the same.
 - When an exporter sends a step at its start and again at its end, and the first copy
   arrives last, the run stays finished.
 - **Cost & usage** adds up a month with up to 50,000 steps. It refused more than

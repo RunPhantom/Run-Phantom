@@ -493,6 +493,8 @@ export interface FailureGroup {
   pattern: string | null; messageUse: "compared" | "withheld" | "absent";
   /** Set when the time in `pattern` is the one of the first example run and other runs recorded another one. */
   timeVaries?: true;
+  /** What the first example run recorded, word for word. Only sent on request, because no rule can tell every secret in it. */
+  message?: string;
   runs: number; firstSeen: number; lastSeen: number; exampleRunIds: string[]; state: "open" | "resolved" | "returned";
 }
 export interface FailureReport { days: 1 | 7 | 30; scannedRuns: number; failedRuns: number; ungrouped: number; hasMore: boolean; groups: FailureGroup[] }

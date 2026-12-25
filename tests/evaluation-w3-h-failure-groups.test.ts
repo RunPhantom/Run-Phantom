@@ -30,6 +30,11 @@ describe("failure groups on Home", () => {
     expect(groupReason(group("a", { pattern: "Request timed out after 32 s" }))).toBe("Request timed out after 32 s");
     expect(groupReason(group("a", { pattern: "Request timed out after 32 s", timeVaries: true }))).toBe("Request timed out after 32 s (times differ)");
   });
+  test("the recorded message of a run comes before the shortened pattern", () => {
+    expect(groupReason(group("a", { pattern: "Shop {number} answered {number}", message: "Shop 7 answered 503" }))).toBe("Shop 7 answered 503");
+    expect(groupReason(group("a", { pattern: "{…}", message: "lookup_order timed out after 32 s", timeVaries: true }))).toBe("lookup_order timed out after 32 s (times differ)");
+    expect(readFailureReport(report([{ ...group("a"), message: 4 } as unknown as FailureGroup]), 1)).toBeNull();
+  });
   test("a name is shown as it was given, unless it is hidden", () => {
     expect(readableName("Total reads {number} EUR")).toBe("Total reads {number} EUR");
     expect(readableName("GET /orders/{uuid}")).toBe("GET /orders/{uuid}");

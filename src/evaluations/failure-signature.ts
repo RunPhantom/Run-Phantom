@@ -287,17 +287,23 @@ function isCompleteTree(steps: readonly TraceStep[], byId: ReadonlyMap<string, T
   return true;
 }
 
-/** The first failing step with no failing step anywhere below it. Steps that tie for first, or have no start time, must all agree. */
-export function runFailureSignature(agent: string, steps: readonly TraceStep[], redactText: RedactText): FailureSignature {
-  if (steps.length > SIGNATURE_LIMITS.MAX_STEPS) return ungrouped("unclearStep");
+/** The first failing step with no failing step anywhere below it, or several that tie for first or have no start time. Null when that is unclear. */
+export function firstFailures(steps: readonly TraceStep[]): TraceStep[] | null {
+  if (steps.length > SIGNATURE_LIMITS.MAX_STEPS) return null;
   const byId = new Map(steps.map(step => [step.id, step]));
-  if (byId.size !== steps.length || !isCompleteTree(steps, byId)) return ungrouped("unclearStep");
+  if (byId.size !== steps.length || !isCompleteTree(steps, byId)) return null;
   const failed = steps.filter(step => step.failed), aboveFailure = new Set<string>();
   for (const step of failed) for (let id = step.parentId; id !== null && !aboveFailure.has(id); id = byId.get(id)?.parentId ?? null) aboveFailure.add(id);
   const leaves = failed.filter(step => !aboveFailure.has(step.id));
   const first = leaves.reduce((earliest, step) => Math.min(earliest, step.startedAt ?? Infinity), Infinity);
   const candidates = leaves.filter(step => step.startedAt === null || step.startedAt === first);
-  if (!candidates.length || candidates.length > SIGNATURE_LIMITS.MAX_FIRST_STEPS) return ungrouped("unclearStep");
+  return candidates.length && candidates.length <= SIGNATURE_LIMITS.MAX_FIRST_STEPS ? candidates : null;
+}
+
+/** Steps that tie for the first failure must all agree. */
+export function runFailureSignature(agent: string, steps: readonly TraceStep[], redactText: RedactText): FailureSignature {
+  const candidates = firstFailures(steps);
+  if (!candidates) return ungrouped("unclearStep");
   const signatures = candidates.map(({ name, errorClass, errorCode, httpStatus, message }) =>
     failureSignature({ source: "error", agent, step: name, errorClass, errorCode, httpStatus, message }, redactText));
   const [signature] = signatures;

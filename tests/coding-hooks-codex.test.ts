@@ -24,7 +24,7 @@ test("root, prompt, assistant and once-only tool IDs have truthful typed read pr
   expect(spans.map(s => s.spanId)).toEqual(parseOtlpRequest(codexSnapshotOtlp(snapshot(), "fixture-registration")).map(s => s.spanId));
   expect(spans.filter(s => !s.parentSpanId)).toHaveLength(1);
   expect(spans.every(s => s.status === "UNSET")).toBe(true);
-  expect(spans.every(s => s.endTimeMs === 0 && s.durationMs === 0)).toBe(true);
+  expect(spans.every(s => s.endTimeMs === 0 && s.durationMs === null)).toBe(true);
   for (const span of spans) {
     const view = normalizeStoredSpan({ name: span.name, span_type: span.spanType, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null, attributes: JSON.stringify(span.attributes) }).normalized;
     expect(view.capture).toMatchObject({ contract: "runphantom.codex-hook.observation/v1", coverage: "partial", producerVerified: false, runtimeVerified: false, reportedPhase: "unknown" });

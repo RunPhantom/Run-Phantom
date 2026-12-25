@@ -10,7 +10,7 @@ export const FAILURE_DAYS: Record<OverviewWindow, FailureReport["days"] | null> 
 const text = (value: unknown) => typeof value === "string", textOrNull = (value: unknown) => value === null || text(value);
 const isGroup = (group: Partial<FailureGroup> | null): group is FailureGroup => !!group && text(group.key) && text(group.agent) && text(group.step)
   && [group.pattern, group.errorClass, group.errorCode].every(textOrNull) && [group.runs, group.lastSeen].every(Number.isFinite)
-  && Array.isArray(group.exampleRunIds) && group.exampleRunIds.every(text);
+  && (group.message === undefined || text(group.message)) && Array.isArray(group.exampleRunIds) && group.exampleRunIds.every(text);
 
 /** One group this page cannot read makes the whole report unusable: leaving it out would hide failures. */
 export function readFailureReport(value: unknown, days: FailureReport["days"]): FailureReport | null {
@@ -25,7 +25,7 @@ export function useFailureReport(window: OverviewWindow) {
     queryKey: ["home", "failures", days],
     enabled: days !== null,
     retry: false,
-    queryFn: async ({ signal }) => readFailureReport(await apiJsonOrNull<unknown>(`/api/evaluations/failures?days=${days}`, { signal, cache: "no-store" }), days!),
+    queryFn: async ({ signal }) => readFailureReport(await apiJsonOrNull<unknown>(`/api/evaluations/failures?days=${days}&messages=1`, { signal, cache: "no-store" }), days!),
   });
 }
 
@@ -38,8 +38,9 @@ export function openGroups(report: FailureReport): FailureGroup[] {
 /** True only when a whole report was read and everything in it is marked resolved. Home may then say that nothing needs a look. */
 export const nothingOpen = (report: FailureReport | null | undefined): boolean => !!report && !report.hasMore && !report.ungrouped && report.groups.every(group => group.state === "resolved");
 
-/** What the runs in a group share. Withheld or missing messages are said to be so, never replaced by a guess. */
-export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "timeVaries" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {
+/** The message of the newest run, or else what the runs in a group share. Withheld or missing messages are said to be so, never replaced by a guess. */
+export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "message" | "timeVaries" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {
+  if (group.message) return `${group.message}${group.timeVaries ? " (times differ)" : ""}`;
   if (group.source === "standingCheck") return ["Live check failed", group.pattern && readable(group.pattern)].filter(Boolean).join(" · ");
   if (group.pattern && group.pattern !== HIDDEN) return `${readable(group.pattern)}${group.timeVaries ? " (times differ)" : ""}`;
   if (group.pattern) {

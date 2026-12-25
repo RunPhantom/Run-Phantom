@@ -18,10 +18,10 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 
 ## Repeated errors
 
-Failed runs with the same error pattern are counted together. Run Phantom looks at the first step that failed and has no failed step inside it, and compares the agent, the step, the error type, the code and the message. Only IDs, full timestamps and how long something took are ignored. "Timed out after 31 s" and "Timed out after 32 s" therefore belong together, and the page shows the message of the newest run. "Order 18 not found" and "Order 249 not found" stay apart. The same pattern does not prove the same cause.
+Failed runs with the same error pattern are counted together. Run Phantom looks at the first step that failed and has no failed step inside it, and compares the agent, the step, the error type, the code and the message. Only IDs, full timestamps and how long something took are ignored. "Timed out after 31 s" and "Timed out after 32 s" therefore belong together, with the time of the newest run. "Order 18 not found" and "Order 249 not found" stay apart. The same pattern does not prove the same cause.
 
 - A run whose error cannot be compared safely is **not grouped**. The page always says how many there are and why. It also mentions failed runs that arrived in the period but are dated before it. Examples are a masked message, or one that mentions a password.
-- Text that may be private is shown as "…" or "[number]". You can read the full message inside each run.
+- Text that may be private is shown as "…" or "[number]". You can read the full message inside each run. **Home** shows the message of the newest run as it was recorded, as it does for a single failed run. A message that mentions a password or a key is not shown there either.
 - **Mark as fixed** keeps a pattern closed until a run that started later, by the clock of this machine, fails in the same way. It then shows **Came back**. A run that you import counts as new, so it can also bring a pattern back.
 - A failed live check forms its own pattern. A run that fails "No step fails" is listed under its error instead, if that error has a pattern.
 - The latest 2,000 failed runs of the period are read, and the 100 most frequent patterns are shown.
@@ -38,7 +38,7 @@ All paths start with `/api/evaluations`.
 | `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`, and `expectedTag` to refuse an outdated save) or delete one |
 | `POST /standing-checks/preview` | Try a check on the last 100 runs |
 | `GET /standing-checks/:id/trend?days=7&timeZone=Europe/Berlin` | Results by day, 1 to 30 days |
-| `GET /failures?days=7` | Error patterns for 1, 7 or 30 days |
+| `GET /failures?days=7` | Error patterns for 1, 7 or 30 days. `&messages=1` adds what the newest run of each pattern recorded, word for word |
 | `POST /failures/:key/resolve`, `POST /failures/:key/reopen` | Mark a pattern as fixed, or open it again |
 
 ## Effect on capture
