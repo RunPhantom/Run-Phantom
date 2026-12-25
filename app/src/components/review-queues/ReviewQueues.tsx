@@ -9,6 +9,7 @@ import { listRunsPage } from "../../api/runs";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { ago, plural, runDisplayName, runStatus } from "../../utils/helpers";
 import { useReturnFocus } from "../../hooks/use-return-focus";
+import { useReturnFocus as useDialogFocus } from "../ui/confirm-dialog";
 import { SourcePicker } from "./SourcePicker";
 import { FailurePicker } from "./FailurePicker";
 import type { FailureCandidate } from "./failure-sources";
@@ -34,11 +35,11 @@ const NEW_DATASET = "new", MAX_DATASET_NAME = 128;
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Local review request failed";
 type Confirmation = { title: string; description: string; action: () => Promise<void> };
 function ConfirmationDialog({ value, close }: { value: Confirmation | null; close: () => void }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), focus = useDialogFocus();
   return <Dialog.Root open={!!value} onOpenChange={open => { if (!open && !busy) { close(); setError(""); } }}>
     <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-[rgb(14_18_27/0.32)] data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
-    <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-rp-line bg-rp-surface p-6 shadow-e4 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none">
+    <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-rp-line bg-rp-surface p-6 shadow-e4 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none" onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}>
     <Dialog.Title className="font-display text-[17px] font-semibold leading-6 tracking-[-0.02em] text-rp-ink">{value?.title}</Dialog.Title>
     <Dialog.Description className="mt-3 text-sm leading-6 text-rp-ink-muted">{value?.description}</Dialog.Description>{error && <p role="alert" className="mt-3 text-sm text-rp-danger">{error}</p>}<div className="mt-6 flex flex-wrap justify-end gap-2">
     <Button variant="outline" className="min-h-10" disabled={busy} onClick={() => { close(); setError(""); }}>Cancel</Button>

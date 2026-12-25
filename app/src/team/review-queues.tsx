@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { projectApi, projectPath, teamQuery, TeamApiError, type Page, type RunSummary, type SpanSummary, type RunDetail } from "../api/team";
 import type { PromotionRequest, ReviewDraft, ReviewSchema, ReviewCounts } from "../../../src/review-queues/protocol";
 import { ReviewDrafts, allowsReviewShortcut } from "../components/review-queues/drafts";
+import { useReturnFocus } from "../components/ui/confirm-dialog";
 import { QueueSchemaEditor, defaultQueueSchema } from "../components/review-queues/QueueSchemaEditor";
 import { ReviewTargetEditor } from "../components/review-queues/ReviewTargetEditor";
 import { useAccount, useProject, useTeam } from "./context";
@@ -14,8 +15,8 @@ import "./review-queues.css";
 type Retained = { count: number; inFlight: number };
 type Confirmation = { title: string; description: string; action: () => Promise<void> };
 function Confirm({ value, close }: { value: Confirmation | null; close: () => void }) {
-  const task = useTask();
-  return <Dialog.Root open={!!value} onOpenChange={open => { if (!open && !task.busy) close(); }}><Dialog.Portal><Dialog.Overlay className="team-review-overlay" /><Dialog.Content className="team-review-dialog"><Dialog.Title>{value?.title}</Dialog.Title><Dialog.Description>{value?.description}</Dialog.Description><ErrorNotice error={task.error} /><div className="team-inline"><Action disabled={task.busy} onClick={close}>Cancel</Action><Action danger primary disabled={task.busy} onClick={() => { if (value) void task.run(value.action, close); }}>Confirm</Action></div></Dialog.Content></Dialog.Portal></Dialog.Root>;
+  const task = useTask(), focus = useReturnFocus();
+  return <Dialog.Root open={!!value} onOpenChange={open => { if (!open && !task.busy) close(); }}><Dialog.Portal><Dialog.Overlay className="team-review-overlay" /><Dialog.Content className="team-review-dialog" onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}><Dialog.Title>{value?.title}</Dialog.Title><Dialog.Description>{value?.description}</Dialog.Description><ErrorNotice error={task.error} /><div className="team-inline"><Action disabled={task.busy} onClick={close}>Cancel</Action><Action danger primary disabled={task.busy} onClick={() => { if (value) void task.run(value.action, close); }}>Confirm</Action></div></Dialog.Content></Dialog.Portal></Dialog.Root>;
 }
 export function TeamReviewQueuesPage() {
   const project = useProject(), account = useAccount(), { client, permissionRevisions } = useTeam();
@@ -27,7 +28,7 @@ function ReviewPage({ api, canEdit, canDelete }: { api: TeamReviewApi; canEdit: 
   const [queues, setQueues] = useState<Array<TeamReviewQueue & { counts: ReviewCounts }>>([]), [selected, setSelected] = useState(""), [name, setName] = useState("");
   const [schema, setSchema] = useState<ReviewSchema>(defaultQueueSchema), [loading, setLoading] = useState(true), [error, setError] = useState<unknown>(null);
   const [retained, setRetained] = useState<Retained>({ count: 0, inFlight: 0 }), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const blocker = useBlocker(retained.count > 0 || retained.inFlight > 0);
+  const blocker = useBlocker(retained.count > 0 || retained.inFlight > 0), focus = useReturnFocus();
   const refresh = useCallback(async () => { setQueues(await api.queues()); }, [api]);
   useEffect(() => { let active = true; api.queues().then(rows => { if (active) setQueues(rows); }).catch(cause => { if (active) setError(cause); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [api]);
   const queue = queues.find(row => row.id === selected);
@@ -40,7 +41,7 @@ function ReviewPage({ api, canEdit, canDelete }: { api: TeamReviewApi; canEdit: 
     {queue && <section className="team-review-panel" aria-label="Review retention"><h2>Retained in this project until deleted</h2><p className="team-muted">Frozen sources, drafts and receipts are shared with current project members. Limits: 100 queues, 10,000 items per queue, 50,000 items and 256 MiB of logical review content per project, within its 512 MiB retention quota. Retention stops at the limit. Deleting a source trace removes its queued items; promoted dataset revisions keep their frozen examples.</p>{canDelete && <Action danger disabled={locked || task.busy} onClick={() => setConfirmation({ title: "Delete this project queue?", description: "Its sources, drafts and promotion receipts will be deleted for all project members. Frozen dataset revisions remain.", action: async () => { await api.deleteQueue(queue.id); setSelected(""); await refresh(); } })}>Delete queue</Action>}</section>}
     <p className="team-muted">Project: {project.name} · Approval records a project account and role, rather than a machine evaluation result.</p>
     <Confirm value={confirmation} close={() => setConfirmation(null)} />
-    <Dialog.Root open={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}><Dialog.Portal><Dialog.Overlay className="team-review-overlay" /><Dialog.Content className="team-review-dialog"><Dialog.Title>Retained drafts on this page</Dialog.Title><Dialog.Description>Stay to save, retry or discard your drafts. Leaving discards local drafts; acknowledged server edits remain. Wait for current acknowledgments before leaving.</Dialog.Description><div className="team-inline"><Action onClick={() => { if (blocker.state === "blocked") blocker.reset(); }}>Stay on this page</Action><Action danger primary disabled={retained.inFlight > 0} onClick={() => { if (blocker.state === "blocked") blocker.proceed(); }}>Discard local drafts and leave</Action></div></Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}><Dialog.Portal><Dialog.Overlay className="team-review-overlay" /><Dialog.Content className="team-review-dialog" onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}><Dialog.Title>Retained drafts on this page</Dialog.Title><Dialog.Description>Stay to save, retry or discard your drafts. Leaving discards local drafts; acknowledged server edits remain. Wait for current acknowledgments before leaving.</Dialog.Description><div className="team-inline"><Action onClick={() => { if (blocker.state === "blocked") blocker.reset(); }}>Stay on this page</Action><Action danger primary disabled={retained.inFlight > 0} onClick={() => { if (blocker.state === "blocked") blocker.proceed(); }}>Discard local drafts and leave</Action></div></Dialog.Content></Dialog.Portal></Dialog.Root>
   </div>;
 }
 
