@@ -145,7 +145,7 @@ test("typing shortcuts and SPA navigation retain in-flight drafts until acknowle
   await expect(page.getByRole("dialog",{ name:"Retained drafts on this page",exact:true })).toBeVisible();
   await expect(page.getByRole("button",{ name:"Discard local drafts and leave",exact:true })).toBeDisabled();
   await page.getByRole("dialog").press("Control+Enter"); expect((await current()).state).toBe("draft");
-  await page.getByRole("button",{ name:"Stay on this page",exact:true }).click(); await expect(note).toHaveValue("Retained while acknowledgment is delayed");
+  await page.getByRole("button",{ name:"Stay on this page",exact:true }).click(); await expect(nav).toBeFocused(); await expect(note).toHaveValue("Retained while acknowledgment is delayed");
   await expect(page.getByRole("region",{ name:"Unsaved drafts",exact:true })).toHaveCount(0);
   await nav.focus(); await nav.press("Enter"); await expect(page.getByRole("heading",{ name:"Evaluations",exact:true })).toBeVisible();
 });
