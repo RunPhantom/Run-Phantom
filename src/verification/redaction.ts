@@ -389,11 +389,29 @@ export function scrubKnownSecrets(text: string): string {
   return out + source.slice(position);
 }
 
-/** A JSON field with a text value, also with its quotes escaped once, and `NAME=value` as in a shell. Each stops where its value starts. */
-const FIELD = /(\\?["'])([A-Za-z][A-Za-z0-9_.-]{0,63})\1\s{0,8}:\s{0,8}\1|(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,63})=(\\?["']|)/g;
+/** The start of a text field, as in JSON or Python, also with quotes that were escaped again, and of `NAME=value`, as in a shell. */
+const FIELD = /(\\{0,7}["'])([A-Za-z_][A-Za-z0-9_.-]{0,63})\1\s{0,8}:\s{0,8}(\\{0,7}["'])|(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]{0,63})=(?!=)(\\{0,7}["']|)/g;
 const BARE_VALUE = /[^\s,;&"'<>\\]*/y;
-const quotedValue = (quote: string): RegExp => new RegExp(`(?:(?!${quote.replace('\\', '\\\\')})(?:\\\\["'\\\\]|[^\\r\\n]))*`, 'y');
-const QUOTED_VALUES: Readonly<Record<string, RegExp>> = Object.fromEntries(['"', "'", '\\"', "\\'"].map((quote) => [quote, quotedValue(quote)]));
+const REST_OF_LINE = /[^\r\n]*/y;
+const QUOTED_VALUE_LENGTH = 4096;
+const namesCredential = (key: string): boolean => defaultIsSensitiveKey(key) || /[-_]pass$/i.test(key);
+const isCount = (key: string, value: string): boolean => /tokens$|tokens?[-_]count$/i.test(key) && /^\d+$/.test(value);
+
+/**
+ * Where a quoted value ends. Its own quotes carry `escapes` backslashes, and one inside it carries more: `"` holds `\"`, and `\"` holds
+ * `\\\"`. A value that does not end soon was cut, and then the rest of its line belongs to it.
+ */
+function quotedValueEnd(text: string, start: number, delimiter: string): number {
+  const quote = delimiter.slice(-1);
+  const escapes = delimiter.length - 1;
+  for (let at = text.indexOf(quote, start); at !== -1 && at - start <= QUOTED_VALUE_LENGTH; at = text.indexOf(quote, at + 1)) {
+    let before = at;
+    while (before > start && text[before - 1] === '\\') before--;
+    if ((at - before) % (2 * (escapes + 1)) === escapes) return at - escapes;
+  }
+  REST_OF_LINE.lastIndex = start;
+  return start + (REST_OF_LINE.exec(text)?.[0].length ?? 0);
+}
 
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
 function scrubNamedFields(text: string): string {
@@ -401,22 +419,27 @@ function scrubNamedFields(text: string): string {
   let position = 0;
   FIELD.lastIndex = 0;
   for (let field = FIELD.exec(text); field !== null; field = FIELD.exec(text)) {
-    const [whole, quote, quotedKey, assignedKey, assignedQuote] = field;
+    const [whole, , quotedKey, valueQuote, assignedKey, assignedQuote] = field;
     const key = quotedKey ?? assignedKey;
-    if (!defaultIsSensitiveKey(key)) continue;
-    const value = QUOTED_VALUES[quote ?? assignedQuote] ?? BARE_VALUE;
+    if (!namesCredential(key)) {
+      // The quote before the value can also be the one that opens the next key.
+      FIELD.lastIndex = Math.max(field.index + 1, FIELD.lastIndex - (valueQuote ?? assignedQuote).length);
+      continue;
+    }
     const start = field.index + whole.length;
-    value.lastIndex = start;
-    const length = value.exec(text)?.[0].length ?? 0;
-    if (length === 0 || (/tokens$/i.test(key) && /^\d+$/.test(text.slice(start, start + length)))) continue;
+    const delimiter = valueQuote ?? assignedQuote;
+    BARE_VALUE.lastIndex = start;
+    const end = delimiter ? quotedValueEnd(text, start, delimiter) : start + (BARE_VALUE.exec(text)?.[0].length ?? 0);
+    const value = text.slice(start, end);
+    if (value === '' || isCount(key, value) || (!delimiter && /^(?:null|none|true|false)$/i.test(value))) continue;
     out += text.slice(position, start) + REDACTED_VALUE;
-    position = start + length;
+    position = end;
     FIELD.lastIndex = position;
   }
   return out + text.slice(position);
 }
 /** The name and password in an address of any kind, such as that of a database. */
-const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:[^\s/@"'<>]{1,256}@/gi;
+const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:[^\s"'<>]{1,256}@/gi;
 
 /**
  * Free-text credential scrub shared by team ingest and the provider summary

@@ -1,6 +1,7 @@
 import { plural, shown } from "../checks/parsing";
 import type { Rule, Snapshot } from "../protocol";
 import { evaluateRule } from "../rules";
+import { pathOfTheWork } from "../call-subject";
 import { parseRule } from "../validation";
 import type { ReviewCheck } from "./types";
 
@@ -35,18 +36,10 @@ export const isCalled = (name: string): Candidate => ({ rule: { kind: "tools", o
 export const replyContains = (value: string): Candidate => ({ rule: { kind: "output", operation: "contains", value }, sentence: `The reply contains “${value}”`, limit: "It asks for this exact text, so change it when the right value changes." });
 export const replyLacks = (value: string): Candidate => ({ rule: { kind: "output", operation: "notContains", value }, sentence: `The reply does not contain “${value}”`, limit: "It recognises this exact text only. Another wrong value passes it." });
 
-
-function textPaths(value: unknown, path = ""): string[] {
-  if (typeof value === "string") return path && value.trim() ? [path] : [];
-  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-  const found = Object.entries(value).flatMap(([key, item]) => key && !key.includes(".") ? textPaths(item, path ? `${path}.${key}` : key) : []);
-  // A repeat with the same ID is a repeat of the same work. The ID of a person says less: they may want two different things.
-  const rank = (item: string) => !/(?:id|number|reference)$/i.test(item) ? 2 : /(?:user|member|customer|account|person|patient|student|teacher|employee|contact|client)/i.test(item) ? 1 : 0;
-  return found.sort((a, b) => rank(a) - rank(b));
-}
 export function calledOnce(name: string, args: unknown, times: number): Candidate[] {
-  const beside = isCalled(name).rule, atAll = ", and is called at all";
+  const beside = isCalled(name).rule, atAll = ", and is called at all", groupBy = pathOfTheWork(args);
   const several = args !== null && typeof args === "object" && Object.keys(args).length > 1;
-  return [...textPaths(args).map((groupBy): Candidate => ({ rule: { kind: "toolCount", name, groupBy, max: 1 }, beside, sentence: `${shown(name)} is called at most once with the same ${groupBy}${atAll}`, ...(several ? { limit: `It compares ${groupBy} only, so two calls that differ elsewhere fail it as well.` } : {}) })),
+  const byId: Candidate[] = groupBy === null ? [] : [{ rule: { kind: "toolCount", name, groupBy, max: 1 }, beside, sentence: `${shown(name)} is called at most once with the same ${groupBy}${atAll}`, ...(several ? { limit: `It compares ${groupBy} only, so two calls that differ elsewhere fail it as well.` } : {}) }];
+  return [...byId, { rule: { kind: "limit", measure: "sameCalls", tool: name, max: 1 }, beside, sentence: `${shown(name)} is called, but never twice with the same input` },
     { rule: { kind: "toolCount", name, groupBy: "", max: times - 1 }, beside, sentence: `${shown(name)} is called at most ${plural(times - 1, "time")}${atAll}`, limit: "It counts every call of this tool, whatever its input." }];
 }

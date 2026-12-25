@@ -3,6 +3,7 @@ import { repeatLine } from "../src/evaluations/cli-prove";
 import type { FixCheckRepeat } from "../src/evaluations/fix-loop-protocol";
 import { fixBrief } from "../src/evaluations/fix-brief";
 import type { CaseResult, Rule, Snapshot } from "../src/evaluations/protocol";
+import { calledOnce, checkThatFails } from "../src/evaluations/run-review/checks";
 import { evaluateRule } from "../src/evaluations/rules";
 import { suggestChecks } from "../src/evaluations/suggest-checks";
 import { jsonResult, runWith, textResult, toolCall } from "./helpers/evaluation-w3-a";
@@ -53,6 +54,37 @@ describe("the checks that are chosen for a bad run", () => {
     const retried = () => failing(lookup, refund({ error: true, result: undefined }), refund()), rules = chosen(retried(), retried());
     expect(rules).toEqual([works]);
     expect(passes(rules, retried())).toBe(true);
+  });
+  const call = (name: string, input: unknown, changes: Partial<Snapshot["tools"][number]> = {}) => toolCall(name, input, { result: jsonResult({ ok: true }), ...changes });
+  const search = () => call("web_search", { q: "refund" }), status = () => call("get_status", { orderId: "1" }), item = (sku: string) => call("add_item", { cartId: "c1", sku });
+  const failedStatus = () => call("get_status", { orderId: "1" }, { error: true, result: undefined });
+  const errors = (snapshot: Snapshot) => ({ ...snapshot, metrics: { ...snapshot.metrics, errorSpans: snapshot.tools.filter(tool => tool.error).length } });
+  test.each([
+    ["never called the tool that failed", errors(runWith([lookup, call("delete_account", { id: "1" }, { error: true, result: undefined }), refund()])), good],
+    ["never called the tool that was repeated", runWith([lookup, search(), search(), refund()]), good],
+    ["called another item under the same ID", runWith([item("A"), item("A"), item("B")]), runWith([item("A"), item("B")])],
+    ["repeated the call less often", runWith([status(), status(), status()]), runWith([status(), status()])],
+    ["never called the tool that returned an error", runWith([lookup, call("notify", { id: "1" }, { result: jsonResult({ success: false }) }), refund(), refund()]), good],
+    ["called the tool with a result that says nothing", runWith([lookup, refund(), refund()]), runWith([lookup, refund({ result: textResult("Refund could not be confirmed yet") })])],
+    ["needed fewer second tries", errors(runWith([failedStatus(), failedStatus(), status()])), errors(runWith([failedStatus(), status()]))],
+  ])("no chosen check fails a good run that %s", (_name, run, compared) => {
+    const rules = chosen(run, compared);
+    expect(passes(rules, compared)).toBe(true);
+    expect(passes(rules, run)).toBe(false);
+  });
+  test("an ID that holds two different calls is a place, also without a good run", () => {
+    const post = (text: string) => call("post", { spaceId: "s1", text });
+    expect(chosen(runWith([post("a"), post("a"), post("b")]))[0]).toEqual({ kind: "limit", measure: "sameCalls", tool: "post", max: 1 });
+  });
+  test("a name with a dot cannot be a path, so the whole input is compared", () => {
+    const dotted = call("issue_refund", { "order.id": "1" }), rules = chosen(runWith([dotted, dotted]));
+    expect(passes(rules, runWith([dotted]))).toBe(true);
+    expect(passes(rules, runWith([dotted, dotted]))).toBe(false);
+  });
+  test("a run review offers the same limits", () => {
+    const pay = (order: number) => call("issue_refund", { orderId: order, currency: "EUR" }), found = checkThatFails(calledOnce("issue_refund", { orderId: 1, currency: "EUR" }, 2), runWith([pay(1), pay(1)])).check!;
+    expect(passes(found.rules, runWith([pay(1), pay(2)]))).toBe(true);
+    for (const wrong of [[pay(2), pay(2)], [lookup]]) expect(passes(found.rules, runWith(wrong))).toBe(false);
   });
   test("the check on the mistake comes first, because it names the case", () => {
     expect(chosen(runWith([lookup, refund(), refund()]))).toEqual([{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }, works]);

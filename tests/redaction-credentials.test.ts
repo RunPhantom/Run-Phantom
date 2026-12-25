@@ -14,6 +14,8 @@ describe("a credential inside a sentence", () => {
     ["a private key", `Use ${key("")} now`, BODY], ["an RSA key in escaped lines", `{"pem":"${key("RSA ", "\\n")}"}`, BODY], ["a private key that was cut", `Use ${key("").slice(0, 60)}`, BODY.slice(0, 20)],
     ["a JSON field", `Login with {"user":"ada","password":"${PASSWORD}"} please`, PASSWORD], ["a JSON field with escaped quotes", `body "{\\"password\\": \\"${PASSWORD}\\"}"`, PASSWORD],
     ["a field inside the value of another one", `sent {"body":"{\\"password\\":\\"${PASSWORD}\\"}"}`, PASSWORD], ["a value that holds a quote", `sent {"password":"a\\"${PASSWORD}"}`, PASSWORD],
+    ["an escaped value that holds a quote", `sent {\\"password\\": \\"a\\\\\\"${PASSWORD}\\", \\"id\\": 1}`, PASSWORD], ["a field that was escaped twice", `x \\\\\\"password\\\\\\":\\\\\\"${PASSWORD}\\\\\\" y`, PASSWORD],
+    ["a Python dict", `sent {'user': 'ada', 'password': "it's ${PASSWORD}"}`, PASSWORD], ["a value over two lines", `sent {"password":"a\n${PASSWORD}"}`, PASSWORD], ["a short name", `DB_PASS=${PASSWORD}`, PASSWORD], ["a private name", `_password=${PASSWORD}`, PASSWORD],
     ["a shell variable", `export AWS_SECRET_ACCESS_KEY=${PASSWORD}`, PASSWORD], ["a shell variable in quotes", `DB_PASSWORD="x ${PASSWORD}" run`, PASSWORD],
     ["a database address", `connect ${DATABASE}`, PASSWORD],
   ])("%s is removed before a shared trace is stored and from a search result", (_name, text, secret) => {
@@ -25,7 +27,7 @@ describe("a credential inside a sentence", () => {
   test("the text around it stays readable", () => {
     expect(scrubSecretText(`Login with {"user":"ada","password":"${PASSWORD}"} please`)).toBe('Login with {"user":"ada","password":"[REDACTED]"} please');
     expect(scrubSecretText(`connect ${DATABASE}`)).toBe("connect postgres://[REDACTED]@db.internal/app");
-    for (const plain of ['{"orderId":"4471","status":"paid"}', "max_tokens=256 and input_tokens=12", "see http://localhost:5947/runs and a:b@c", "The password was reset.", "ratio=3, key=order"]) expect(scrubSecretText(plain)).toBe(plain);
+    for (const plain of ['{"orderId":"4471","status":"paid"}', "max_tokens=256 and input_tokens=12", "max_tokens=null, token_count=9, if (token==null)", "see http://localhost:5947/runs and a:b@c", "The password was reset.", "ratio=3, key=order"]) expect(scrubSecretText(plain)).toBe(plain);
   });
 });
 
@@ -40,7 +42,7 @@ test("keys of more providers are known", () => {
 });
 
 test("time grows in step with the length of the text", () => {
-  for (const text of ['"password":"a'.repeat(80_000), '\\"a\\":\\"'.repeat(150_000), "password=".repeat(100_000), "a://b:".repeat(150_000), BEGIN("").repeat(30_000)]) {
+  for (const text of ['"password":"a'.repeat(80_000), '\\"a\\":\\"'.repeat(150_000), "password=".repeat(100_000), `"password":"${"\\\\".repeat(300_000)}`, `"password":"a\\"`.repeat(80_000), "a://b:".repeat(150_000), BEGIN("").repeat(30_000)]) {
     const startedAt = performance.now();
     scrubSecretText(text);
     expect(performance.now() - startedAt).toBeLessThan(2_000);

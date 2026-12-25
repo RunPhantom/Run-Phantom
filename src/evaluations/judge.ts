@@ -33,7 +33,7 @@ const encoder = new TextEncoder();
 const responseLimits = readerLimits({ maxDepth: 12 });
 export class JudgeFailure extends Error {}
 /** Says where a judge failed that did not say it itself. Nothing it sent is repeated. */
-const unexplained = (answered: boolean) => answered ? "The model judge's answer was cut off or was not plain JSON, without other text around it" : "The connection to the model judge failed before it answered";
+const unexplained = (answered: boolean) => answered ? "The model judge's answer was cut off or was not plain JSON, without other text around it" : "The connection to the model judge failed before its answer was complete";
 
 type HostedRule = RubricRule & { provider: JudgeUsage["provider"] };
 function validRule(rule: RubricRule): rule is HostedRule {

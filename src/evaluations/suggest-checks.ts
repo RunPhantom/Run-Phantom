@@ -1,7 +1,11 @@
 import { toolInventory, evidenceLoss, type TimedCall } from "./checks/tool-evidence";
 import { callOutcome } from "./checks/call-outcome";
+import { limitCheck } from "./checks/limit";
 import { plural, shown } from "./checks/parsing";
 import { EVALUATION_LIMITS as L, type Rule, type Snapshot } from "./protocol";
+import { pathOfTheWork } from "./call-subject";
+import { selectPath } from "../verification/state-select";
+import { countAttempts } from "./tool-policy";
 import { parseRule } from "./validation";
 
 /** `selected` marks checks that describe what went wrong. The others are only worth offering. */
@@ -11,28 +15,7 @@ const MAX_VALUES = 2, MAX_PAIRS = 2, MAX_PLAIN_TOOLS = 3, ALLOWANCE = 1.2, LOOP 
 const names = (calls: readonly TimedCall[]) => [...new Set(calls.map(call => call.name))];
 const uses = (calls: readonly TimedCall[], name: string) => calls.filter(call => call.name === name).length;
 
-/** These name a person, who may want two things, or one request, which is new for each repeat. Neither says what the work was about. */
-const NOT_THE_WORK = /(?:user|member|customer|account|person|patient|student|teacher|employee|contact|client|tenant|org|organization|request|call|trace|session|correlation|conversation|message|idempotency)[._]?id$/i;
-/**
- * The path of the one ID of the work, or of the only value. Null when there are several, or when it is not text, which a count for each
- * value cannot group by.
- */
-function pathOfTheWork(input: unknown): string | null {
-  const ids: Array<{ path: string; text: boolean }> = [], all: typeof ids = [];
-  const visit = (value: unknown, path: string): void => {
-    if (typeof value === "object" && value !== null) {
-      for (const [key, item] of Object.entries(value)) visit(item, path ? `${path}.${key}` : key);
-      return;
-    }
-    const leaf = { path, text: path !== "" && typeof value === "string" && value.trim() !== "" };
-    all.push(leaf);
-    if (/(?:^|[._])id$|Id$|ID$/.test(path) && !NOT_THE_WORK.test(path)) ids.push(leaf);
-  };
-  visit(input, "");
-  const [only, ...more] = all.length === 1 ? all : ids;
-  return only?.text && !more.length ? only.path : null;
-}
-interface Repeat { name: string; groupBy: string | null; times: number }
+interface Repeat { name: string; input: unknown; times: number }
 function repeats(calls: readonly TimedCall[]): Repeat[] {
   const groups = new Map<string, TimedCall[]>();
   for (const call of calls) {
@@ -40,7 +23,17 @@ function repeats(calls: readonly TimedCall[]): Repeat[] {
     const key = JSON.stringify([call.name, call.arguments!.value]);
     groups.set(key, [...groups.get(key) ?? [], call]);
   }
-  return [...groups.values()].filter(group => group.length > 1).map(group => ({ name: group[0].name, times: group.length, groupBy: pathOfTheWork(group[0].arguments!.value) }));
+  return [...groups.values()].filter(group => group.length > 1).map(group => ({ name: group[0].name, input: group[0].arguments!.value, times: group.length }));
+}
+type CountRule = Extract<Rule, { kind: "toolCount" | "limit" }>;
+const statusOf = (rule: CountRule, snapshot: Snapshot) => (rule.kind === "toolCount" ? countAttempts(rule, snapshot) : limitCheck.evaluate(rule, snapshot)).status;
+/** From the strictest to the loosest that this run still breaks. */
+function repeatLimits({ name, input, times }: Repeat, calls: readonly TimedCall[]): CountRule[] {
+  const groupBy = pathOfTheWork(input), valueOf = (given: unknown) => groupBy === null ? null : selectPath(given, groupBy).value;
+  // Two different calls with one ID show that it names a place, such as a cart, and not the work.
+  const place = groupBy !== null && calls.some(({ name: other, arguments: given }) => other === name && valueOf(given?.value) === valueOf(input) && JSON.stringify(given?.value) !== JSON.stringify(input));
+  return [...groupBy === null || place ? [] : [{ kind: "toolCount" as const, name, groupBy, max: 1 }],
+    ...Array.from({ length: times - 1 }, (_, index) => ({ kind: "limit" as const, measure: "sameCalls" as const, tool: name, max: index + 1 }))];
 }
 
 /** Amounts, order numbers and other figures that the good reply states and this one does not. */
@@ -66,11 +59,13 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
 
   if (calls) {
     const covered = new Set<string>();
-    for (const { name, groupBy, times } of repeats(calls)) {
+    for (const repeat of repeats(calls)) {
+      const { name, times } = repeat;
       if (goodCalls && repeats(goodCalls).some(item => item.name === name && item.times >= times)) continue;
+      const limit = repeatLimits(repeat, calls).find(rule => !good || statusOf(rule, good) !== "fail");
+      if (!limit) continue;
       covered.add(name); blamed.add(name);
-      // Without one ID for the work, a limit for each value could forbid a call about something else, such as a second order.
-      add(groupBy === null ? { kind: "limit", measure: "sameCalls", tool: name, max: 1 } : { kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
+      add(limit, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
     }
     if (repeats(calls).some(({ times }) => times >= LOOP)) add({ kind: "limit", measure: "sameCalls", max: 2 }, false, "This finds a loop with any tool.");
     for (const name of goodCalls ? names(calls) : []) {
@@ -84,22 +79,26 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
   const failedSteps = run.metrics.errorSpans;
   if (failedSteps) {
     const failed = run.tools.filter(tool => tool.error), list = [...new Set(failed.map(tool => tool.name))].slice(0, 3).map(shown).join(", ");
-    // A good run that needed the same second try would fail this check.
-    add({ kind: "errors", max: 0 }, !(good && (good.metrics.errorSpans ?? 0) >= failedSteps), list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
+    const tolerated = good?.metrics.errorSpans ?? 0, why = list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`;
+    // A good run that needed second tries as well would fail a stricter check.
+    if (tolerated < failedSteps) add({ kind: "errors", max: tolerated }, true, why);
+    else add({ kind: "errors", max: 0 }, false, why);
     for (const { name } of failed) blamed.add(name);
     const recovered = calls && failed.length === failedSteps && failed.every(tool => calls.some(call => call.name === tool.name && !call.error && call.startedAt > (tool.startedAt ?? Infinity)));
     if (recovered) add({ kind: "errors", max: failedSteps }, false, `${list} failed and then worked. Use this instead to allow it.`);
   }
+  const goodOutcomes = goodCalls?.map(call => ({ name: call.name, state: callOutcome(call, good!).state })) ?? null;
+  const worksInGood = (name: string) => !goodOutcomes || goodOutcomes.some(item => item.name === name && item.state === "worked");
   const outcomes = (calls ?? []).map(call => ({ call, outcome: callOutcome(call, run) }));
   // A tool that failed and then worked did what it was asked for.
   const broken = [...new Set(outcomes.filter(({ outcome }) => outcome.state === "failed").map(({ call }) => call.name))].filter(name => outcomes.every(({ call, outcome }) => call.name !== name || outcome.state === "failed"));
   for (const name of broken.slice(0, MAX_PLAIN_TOOLS)) {
     const marked = run.tools.some(tool => tool.name === name && tool.error);
-    add({ kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] }, !marked, marked ? `${shown(name)} failed. This allows a retry that works.` : `${shown(name)} returned an error, although its step did not fail.`);
+    add({ kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] }, !marked && worksInGood(name), marked ? `${shown(name)} failed. This allows a retry that works.` : `${shown(name)} returned an error, although its step did not fail.`);
   }
-  for (const name of [...blamed].filter(name => outcomes.some(({ call }) => call.name === name)).slice(0, MAX_PLAIN_TOOLS)) {
+  for (const name of [...blamed].filter(name => outcomes.some(({ call }) => call.name === name) && (!goodCalls || uses(goodCalls, name))).slice(0, MAX_PLAIN_TOOLS)) {
     // A result that does not say whether the call worked would leave a check on it undecided in every good run as well.
-    const worked = outcomes.some(({ call, outcome }) => call.name === name && outcome.state === "worked");
+    const worked = outcomes.some(({ call, outcome }) => call.name === name && outcome.state === "worked") && worksInGood(name);
     add(worked ? { kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] } : { kind: "tools", operation: "required", names: [name] }, true, `Without this, an agent that never calls ${shown(name)} would pass.`);
   }
 

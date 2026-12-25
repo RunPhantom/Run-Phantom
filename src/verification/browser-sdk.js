@@ -186,8 +186,6 @@ function scrubKnownSecrets(text) {
   }
   return out + source.slice(position);
 }
-var quotedValue = (quote) => new RegExp(`(?:(?!${quote.replace("\\", "\\\\")})(?:\\\\["'\\\\]|[^\\r\\n]))*`, "y");
-var QUOTED_VALUES = Object.fromEntries(['"', "'", "\\\"", "\\'"].map((quote) => [quote, quotedValue(quote)]));
 
 // src/verification/serialization.ts
 var TRANSPORT_LIMITS = {

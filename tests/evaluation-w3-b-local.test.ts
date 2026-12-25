@@ -43,7 +43,7 @@ ownerTest("a judge that breaks off, or wraps its JSON in other text, says which 
   handle = (_body, response) => { response.end("<html>Welcome</html>"); };
   expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The local judge did not answer in the OpenAI chat format" });
   handle = (_body, response) => { response.destroy(); };
-  expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The connection to the model judge failed before it answered" });
+  expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The connection to the model judge failed before its answer was complete" });
 });
 ownerTest("no file, or one that is turned off, means no local judge", async () => {
   expect(readLocalJudge().status).toEqual({ available: false, reason: "No local judge is set up", model: null });
