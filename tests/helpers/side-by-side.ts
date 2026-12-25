@@ -11,17 +11,34 @@ import { limit } from "./limit";
 export const suites = {
   /** They compute, or start many processes. Nothing in them has to happen within a second or two. */
   busy: [
-    "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result",
-    "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
-    "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli", "evaluation-w3-f-standing-checks", "agent-definition-search",
-    "evaluation-execution-store", "evaluation-w3-g-false-passes",
+    "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "daemon-start-errors", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli",
+    "evaluation-own-steps", "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store",
+    "evaluation-w3-c-invariants", "verification-source-vite", "uninstall-daemon", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
+    "database-start-wait", "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon",
+    "replay-attribution", "evaluation-backend", "finding-api", "evaluation-w3-c-baselines", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema",
+    "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli",
+    "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
   /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other. */
   timed: [
-    "evidence-delete-anchors", "verification-change-context-backend", "otlp-evidence", "verification-backend", "verification-source-backend", "verification-business-backend", "verification-tauri",
-    "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron",
+    "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "native-fixture-process", "otlp-evidence", "verification-backend",
+    "verification-source-backend", "pattern-search", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner",
+    "verification-electron", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http",
+    "evaluation-protected-boundaries", "capture-visibility-http",
   ],
 };
+/**
+ * These run exactly as `bun test` runs a file itself: with its limit for each test, and without `--no-orphans`. With that flag
+ * Bun adopts abandoned processes, and some of these files test what becomes of such a process.
+ */
+const plain = new Set([
+  "daemon-start-errors", "evaluation-play-cli", "evaluation-own-steps", "uninstall-daemon", "database-start-wait", "evaluation-execution-daemon", "replay-attribution", "evaluation-backend",
+  "finding-api", "evaluation-w3-c-baselines", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator",
+  "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade",
+  "native-fixture-boundary", "evaluation-w3-e-conversations", "native-fixture-process", "pattern-search", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator",
+  "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
+]);
+const command = (suite: string) => !plain.has(suite) ? ["--no-orphans", "test", "--timeout", "20000"] : process.platform === "win32" ? ["test", "--timeout", "20000"] : ["test"];
 /** Each of these starts many daemons at once, and each daemon has a time limit. All such files together come too close to it, and one after another they take a minute longer. */
 const crowded = new Set(["evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-x-exec-prove", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-d-cli"]);
 
@@ -42,7 +59,7 @@ export function assertPassed(suite: string, code: number, signal: string | null,
 }
 
 async function run(suite: string): Promise<void> {
-  const child = Bun.spawn([process.execPath, "--no-orphans", "test", "--timeout", "20000", `./tests/${suite}.suite.ts`], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
+  const child = Bun.spawn([process.execPath, ...command(suite), `./tests/${suite}.suite.ts`], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
   const [code, output, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   // Printed as a whole, so that the lines of two files never mix.
   console.log(output + errors);
