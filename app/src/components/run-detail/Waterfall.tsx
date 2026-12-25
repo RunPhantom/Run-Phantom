@@ -21,6 +21,7 @@ import {
   TRACE_KIND_LABEL,
   type TraceKind,
   type TraceRow,
+  stepDuration, stepIsOpen,
 } from "./trace-model";
 import "./run-detail.css";
 
@@ -588,7 +589,7 @@ function WaterfallRow({
   const chipModel = roomForChip && !showModel && span.model && !span.name.includes(shortModelName(span.model)) ? shortModelName(span.model) : "";
   const chipParts = roomForChip ? [chipModel, !showUsage && tokens ? tokenText : "", !showUsage && costText ? costText : ""].filter(Boolean) : [];
   const chipTitle = [span.model, tokenTitle, !showUsage && costText ? `${costText} (${costTitle})` : ""].filter(Boolean).join(" · ");
-  const label = `${TRACE_KIND_LABEL[kind]} ${span.name}${isErr ? ", failed" : ""}, ${fmt(span.duration_ms)}`;
+  const label = `${TRACE_KIND_LABEL[kind]} ${span.name}${isErr ? ", failed" : ""}, ${stepIsOpen(span) ? "no recorded end" : fmt(span.duration_ms)}`;
 
   return (
     <div>
@@ -675,7 +676,7 @@ function WaterfallRow({
         {showUsage && <div className="flex w-[84px] shrink-0 items-center justify-end px-2 text-12 tabular-nums text-rp-ink-subtle" title={tokenTitle}>{tokenText}</div>}
         {showUsage && <div className="flex w-[68px] shrink-0 items-center justify-end px-2 text-12 tabular-nums text-rp-ink-subtle" title={costTitle}>{costText}</div>}
         <div className="flex w-[64px] shrink-0 items-center justify-end pr-3">
-          <span data-span-duration className={cn("font-mono text-12 tabular-nums", isSlowest ? "font-semibold text-rp-ink" : "text-rp-ink-subtle")}>{fmt(span.duration_ms)}</span>
+          <span data-span-duration className={cn("font-mono text-12 tabular-nums", isSlowest ? "font-semibold text-rp-ink" : "text-rp-ink-subtle")} title={stepIsOpen(span) ? "The end of this step was not recorded" : undefined}>{stepDuration(span)}</span>
         </div>
       </div>
       {after}

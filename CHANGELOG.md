@@ -303,6 +303,19 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A run that crashed counts as a failed run. **Home** could say that no run failed
+  while a crashed run was there, and `runphantom runs --failed` and `last-failed`
+  did not find it. A long list of failed steps now always ends with the last one.
+- A step that was sent without its end is open. It was shown as a success, and a
+  run whose agent never recorded its end as complete.
+- **Cost & usage** adds up a month with up to 50,000 steps. It refused more than
+  10,000, which a month of daily use can pass.
+- The release report says **Unknown** for must-pass cases when a case has no run.
+  It said that all of them passed, although the gate was blocked.
+- Starting Run Phantom with another `RUNPHANTOM_DB_PATH` while it runs is refused.
+  It used the database that was already open, without a word.
+- `runphantom reset` asks before it stops anything. Without an answer, it and
+  `runphantom uninstall` say that nothing was deleted and end with exit code 1.
 - A run that never recorded its end, for example because the agent crashed, now
   shows the tokens and the cost of its model calls in **Runs**, on **Home** and in
   **Cost & usage**. They were called unknown, although every call had recorded them.

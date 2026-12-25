@@ -201,6 +201,10 @@ export function distinctModels(spans: readonly Span[]): string[] {
   return models;
 }
 
+/** A step without a recorded end is stored with an end and a duration of 0, which is not how long it took. */
+export const stepIsOpen = (span: Pick<Span, "status" | "end_time_ms">): boolean => !span.end_time_ms && span.status !== "OK";
+export const stepDuration = (span: Pick<Span, "status" | "end_time_ms" | "duration_ms">): string => stepIsOpen(span) ? "–" : fmt(span.duration_ms);
+
 /** The longest non-root step, which is where a run's time actually went. */
 export function slowestStep(model: TraceModel): TraceRow | null {
   let best: TraceRow | null = null;

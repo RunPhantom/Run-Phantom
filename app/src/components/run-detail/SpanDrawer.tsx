@@ -14,7 +14,7 @@ import { fmtCost } from "../../utils/costs";
 import { CopyButton } from "./CopyButton";
 import { useSpanActions, type SpanAction } from "./span-actions";
 import { availableTools, looksLikeMarkdown, payloadShape, previewValue, providerOptions, stepAsJson, stepLink } from "./span-details";
-import { readableError, spanErrorText, traceKind, TRACE_KIND_LABEL, type TraceKind } from "./trace-model";
+import { readableError, spanErrorText, stepDuration, stepIsOpen, traceKind, TRACE_KIND_LABEL, type TraceKind } from "./trace-model";
 
 const RENDER_MODE_KEY = "runphantom:span-drawer:render";
 type RenderMode = "pretty" | "raw";
@@ -225,7 +225,7 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
   const offset = span.start_time_ms - traceStart;
 
   const metaParts: ReactNode[] = [
-    <span key="dur" className="font-mono tabular-nums">{fmt(span.duration_ms)}</span>,
+    <span key="dur" className="font-mono tabular-nums">{stepIsOpen(span) ? "no recorded end" : stepDuration(span)}</span>,
     <span key="offset" className="font-mono tabular-nums" title="Start, relative to the start of the run">+{fmt(Math.max(0, offset))}</span>,
   ];
   if (span.model) metaParts.push(<span key="model" className="truncate font-mono">{span.model}</span>);
@@ -355,7 +355,7 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
       <Section id={`span-timing-${span.id}`} title="Timing and usage">
         <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-1.5 font-mono text-12 tabular-nums">
           <div className="text-rp-ink-subtle">duration</div>
-          <div className="text-rp-ink">{fmt(span.duration_ms)}</div>
+          <div className="text-rp-ink">{stepDuration(span)}</div>
           <div className="text-rp-ink-subtle">starts at</div>
           <div className="text-rp-ink">+{fmt(Math.max(0, offset))}</div>
           {span.model && <><div className="text-rp-ink-subtle">model</div><div className="break-words text-rp-ink">{span.model}</div></>}
@@ -370,7 +370,7 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
           <div className="text-rp-ink-subtle">start</div>
           <div className="break-words text-rp-ink">{isoTimestamp(span.start_time_ms)}</div>
           <div className="text-rp-ink-subtle">end</div>
-          <div className="break-words text-rp-ink">{isoTimestamp(span.end_time_ms)}</div>
+          <div className="break-words text-rp-ink">{stepIsOpen(span) ? "not recorded" : isoTimestamp(span.end_time_ms)}</div>
           <div className="self-center text-rp-ink-subtle">span id</div>
           <SpanIdCopy id={span.id} />
           {span.parent_span_id && <><div className="text-rp-ink-subtle">parent id</div><div className="truncate text-rp-ink" title={span.parent_span_id}>{span.parent_span_id}</div></>}

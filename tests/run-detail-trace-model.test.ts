@@ -10,6 +10,7 @@ import {
   failureSentence,
   readableError,
   slowestStep,
+  stepDuration,
   traceKind,
   visibleTrace,
   TRACE_KINDS,
@@ -95,6 +96,11 @@ describe("trace model", () => {
     expect(distinctModels(trace)).toEqual(["claude-sonnet-4-5"]);
   });
 
+  test("a step without a recorded end has no duration, and a very short one still does", () => {
+    expect(stepDuration(span("open", { status: "UNSET", start_time_ms: 5, end_time_ms: 0, duration_ms: 0 }))).toBe("–");
+    expect(stepDuration(span("short", { start_time_ms: 5, duration_ms: 0 }))).toBe("<1ms");
+    expect(stepDuration(span("ended", { duration_ms: 1300 }))).toBe("1.3s");
+  });
   test("the slowest step skips the root", () => {
     expect(slowestStep(buildTraceModel(trace))!.span.id).toBe("summary");
   });
