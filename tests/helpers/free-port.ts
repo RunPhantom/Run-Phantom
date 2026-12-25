@@ -2,7 +2,8 @@ import { createServer } from "node:net";
 
 /** Set by `side-by-side.ts`, with another number for each of its processes. */
 export const PORT_BLOCK = "RUNPHANTOM_TEST_PORT_BLOCK";
-const FIRST = 20_000, SIZE = 100;
+/** Linux takes its own ports from 32768 on, so there is room for 69 blocks. */
+const FIRST = 30_000, SIZE = 40;
 let next = 0;
 
 /** Opens and closes a port. 0 lets the system choose one. */

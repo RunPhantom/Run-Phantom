@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { capabilityOwnerKey } from "../src/coding-hooks/capability";
 import { cursorHook } from "./fixtures/coding-hooks-cursor";
+import { freePort } from "./helpers/free-port";
 
 test.skipIf(process.platform === "win32")("fresh actual source daemon and public Cursor CLI use a default private HOME profile", async () => {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "f13-default-process-"))), home = path.join(directory, "private home"), workspace = path.join(directory, "actual workspace"); mkdirSync(home); mkdirSync(workspace);
-  const port = await new Promise<number>((resolve, reject) => { const server = createServer(); server.once("error", reject); server.listen(0, "127.0.0.1", () => { const value = server.address(); if (!value || typeof value === "string") { server.close(); reject(new Error("port unavailable")); return; } server.close(error => error ? reject(error) : resolve(value.port)); }); });
+  const port = await freePort();
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TMPDIR: directory, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_CLAUDE_CLI_CHAT: "0", RUNPHANTOM_CODEX_CLI_CHAT: "0" };
   expect(Object.hasOwn(env, "RUNPHANTOM_DB_PATH")).toBe(false);
   const owned = new Map<ChildProcess, Promise<void>>();

@@ -1,6 +1,5 @@
 import { beforeAll, afterAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createServer } from "node:net";
 import { request as httpRequest } from "node:http";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +7,7 @@ import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createTeamServer } from "../src/team/server";
 import type { SessionResponse } from "../src/team/protocol";
+import { freePort } from "./helpers/free-port";
 interface Identity { cookie: string; csrf: string; accountId: string }
 let profile: string, url: string, handle: Awaited<ReturnType<typeof createTeamServer>>, project: string;
 let owner: Identity, editor: Identity, viewer: Identity;
@@ -19,7 +19,7 @@ async function call(method: string, path: string, body?: unknown, identity?: Ide
 function identity(response: Response, session: SessionResponse): Identity { if (!session.authenticated) throw new Error("Actual authentication failed"); const cookie=response.headers.get("set-cookie");if(!cookie)throw new Error("Actual session cookie absent");return { cookie: cookie.split(";")[0], csrf: session.csrfToken, accountId: session.user.id }; }
 beforeAll(async () => {
   profile=mkdtempSync(join(realpathSync(tmpdir()),"f30-real-team-http-red-"));
-  const socket=createServer(); await new Promise<void>(resolve=>socket.listen(0,"127.0.0.1",resolve));const address=socket.address();if(!address||typeof address==='string')throw new Error("Port unavailable");const port=address.port;await new Promise<void>(resolve=>socket.close(()=>resolve()));url=`http://127.0.0.1:${port}`;
+  const port=await freePort();url=`http://127.0.0.1:${port}`;
   const bootstrapCode=randomBytes(32).toString("base64url");
   handle=await createTeamServer({ port,bindHost:"127.0.0.1",publicOrigin:url,trustedProxyIps:[],dataDir:join(profile,"team"),bootstrapCode },{uiDir:profile});
   await new Promise<void>(resolve=>handle.server.listen(port,"127.0.0.1",resolve));
