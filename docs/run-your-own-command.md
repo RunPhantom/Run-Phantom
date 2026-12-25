@@ -64,6 +64,34 @@ stopped before the next run. On Linux and Windows this includes services that de
 themselves. On macOS, a process that starts a session of its own cannot be found and
 keeps running. So does anything that another service starts for you, such as Docker.
 
+## Agents that are built with a framework
+
+Most libraries record the question and the reply by themselves, and nothing is missing.
+Agents of LangChain and LangGraph that are traced with OpenInference are read this way too.
+Some runs do not show them clearly: several agents hand a conversation over, as in the
+OpenAI Agents SDK, or a library sends more than one trace for one run. The result then says
+that it is not clear what the run was asked, or that more than one trace arrived.
+
+Put one step of your own around the agent. Everything inside it becomes one run, with
+one question and one reply:
+
+```python
+import sys
+from opentelemetry import trace
+
+question = sys.stdin.read()
+with trace.get_tracer("my-agent").start_as_current_span("support-agent", attributes={
+    "gen_ai.operation.name": "invoke_agent",
+    "runphantom.input": question,
+}) as step:
+    answer = run_my_agent(question)  # build the agent in here as well
+    step.set_attribute("runphantom.output", answer)
+trace.get_tracer_provider().shutdown()
+```
+
+This helps outside of `eval exec` too, for example when you make a case from such a run.
+Leave the name of the agent out of this step, because the agents inside have their own.
+
 ## What counts as a pass
 
 A case passes only when its own trace arrived, every check passed and your

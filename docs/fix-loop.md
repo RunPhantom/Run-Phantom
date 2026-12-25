@@ -14,7 +14,7 @@ A run must also say which agent made it. Set the attribute `runphantom.event.nam
 
 ## Check it
 
-1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. A run that completed with only a tool error does not show the button. Save it as a case, grade the case in an experiment, and open the failed case there.
+1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. The button also appears on a run that completed with a tool error.
 2. Choose what must pass: the checks of a case that failed on this run, or **Other checks** that you write here. The panel shows what they say about the original run.
 3. Choose how many times to run it, from 1 to 10, and start. This runs your real agent. It may cost money and change data.
 

@@ -35,6 +35,7 @@ export type CaseSource =
 /** `saved` is the check as it was opened. */
 interface Check { id: string; rule: Rule; saved?: Rule }
 const NEW_DATASET = "new";
+const ONE_STEP_GUIDE = "https://github.com/RunPhantom/Run-Phantom/blob/main/docs/run-your-own-command.md#agents-that-are-built-with-a-framework";
 /** Changing any of these in the address opens another case. "case" is what a sheet closes. */
 const BELONGS_TO = ["runId", "toolSpanId", "version", "case"] as const;
 
@@ -51,7 +52,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const [datasetChoice, setDatasetChoice] = useState<string | null>(null), [newName, setNewName] = useState<string | null>(null), [naming, setNaming] = useState(false);
   const [pane, setPane] = useState<"checks" | "run">("checks"), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<{ text: string; conflict?: CaseConflict } | null>(null), [announcement, setAnnouncement] = useState("");
-  const nextId = useRef(0), unanswered = useRef<Unanswered>(new Map()), unansweredDataset = useRef<ReadonlySet<string> | null>(null), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
+  const nextId = useRef(0), unanswered = useRef<Unanswered>(new Map()), unansweredDataset = useRef<ReadonlySet<string> | null>(null), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), inputField = useRef<HTMLTextAreaElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
   const cache = useQueryClient(), runs = useRuns();
 
   const evidence = useQuery({ queryKey: ["evaluations", "case-source", runId, spanId], enabled: !!runId, retry: false, staleTime: 0, gcTime: 0,
@@ -62,6 +63,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const goodQuery = (id: string) => ({ queryKey: ["evaluations", "case-source", id, ""], enabled: !!id && id !== runId, retry: false, gcTime: 0, queryFn: ({ signal }: { signal: AbortSignal }) => evaluationsApi.snapshot(id, undefined, signal) });
   const goodSnapshot = useQuery(goodQuery(goodId)), secondGood = useQuery(goodQuery(secondId));
   const compared = goodSnapshot.data ?? null;
+  // Without an input no run can ever be compared with the case, so it would block every release.
+  const inputLost = !saved && !!runId && snapshot?.input === null, writesInput = ownInput || inputLost;
 
   const linkedStep = linked?.toolSpanId && runId === linked.runId ? snapshot?.tools.filter(tool => tool.spanId === linked.toolSpanId) ?? null : null;
   const linkedTool = linkedStep?.length === 1 && linkedStep[0].name !== "Unavailable" ? linkedStep[0].name : null;
@@ -86,7 +89,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const suggestedName = !saved && ready.length ? caseNameFor(ready[0], failedTools).slice(0, L.MAX_NAME) : "", caseName = name ?? suggestedName;
 
   const savedTags = saved?.tags ?? [], tagList = tags === null ? savedTags : splitTags(tags, savedTags);
-  const draft = (rules: Rule[]): DatasetCaseDraft => ({ name: caseName.trim(), ...(runId ? { sourceRunId: runId } : {}), ...(runId && spanId ? { sourceSpanId: spanId } : {}), ...(ownInput ? { input } : {}), tags: tagList, rules, ...(saved || answer ? { expectedAnswer: answer } : {}) });
+  const draft = (rules: Rule[]): DatasetCaseDraft => ({ name: caseName.trim(), ...(runId ? { sourceRunId: runId } : {}), ...(runId && spanId ? { sourceSpanId: spanId } : {}), ...(writesInput ? { input } : {}), tags: tagList, rules, ...(saved || answer ? { expectedAnswer: answer } : {}) });
   const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(new Set());
   const reportUnfinished = useCallback((id: string, on: boolean) => setUnfinished(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; }), []);
   const changed = unfinished.size > 0 || (saved ? JSON.stringify([caseName, runId, spanId, ownInput, ownInput ? input : "", tagList, answer, checks.map(check => check.rule)])
@@ -131,7 +134,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
-    if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
+    if (writesInput && (!runId || inputLost) && !input.trim()) return stop(inputLost ? "Write what the agent was asked. This run does not show it, and no run can be compared with a case that has no input." : "Write the input that the agent gets.", () => inputField.current?.focus());
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
     if (findingAgent) return stop("The agent of this run is still being looked up. Save again in a moment.");
     if (!checks.length) return stop("Add at least one check. A case without checks cannot fail.");
@@ -229,9 +232,10 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     </div>
 
     <fieldset disabled={busy || readOnly} className="case-more">
-      <details open={ownInput && !saved || undefined}><summary>Input{ownInput ? "" : " · from the run"}</summary><div className="space-y-3">
-        {!!runId && <label className="check-toggle"><input type="checkbox" checked={ownInput} onChange={event => { setOwnInput(event.target.checked); if (event.target.checked && !input) setInput(snapshot?.input ?? ""); }} />Use my own input instead of the run’s input</label>}
-        {ownInput && <Field label="Input" hint="An experiment only grades runs with exactly this input. Line endings do not matter."><textarea className="check-textarea" rows={3} value={input} onChange={event => { setInput(event.target.value); setProblem(null); }} /></Field>}
+      <details open={writesInput && !saved || undefined}><summary>Input{writesInput ? "" : " · from the run"}</summary><div className="space-y-3">
+        {inputLost ? <p className="evaluation-hint">It is not clear what this run was asked, for example because several agents took part. Write it here. <a href={ONE_STEP_GUIDE} target="_blank" rel="noopener noreferrer">How to record it so that new runs can be checked</a></p>
+          : !!runId && <label className="check-toggle"><input type="checkbox" checked={ownInput} onChange={event => { setOwnInput(event.target.checked); if (event.target.checked && !input) setInput(snapshot?.input ?? ""); }} />Use my own input instead of the run’s input</label>}
+        {writesInput && <Field label="Input" hint="An experiment only grades runs with exactly this input. Line endings do not matter."><textarea ref={inputField} className="check-textarea" rows={3} value={input} aria-invalid={asked && inputLost && !input.trim()} onChange={event => { setInput(event.target.value); setProblem(null); }} /></Field>}
       </div></details>
       <details><summary>Tags, expected answer and response step</summary><div className="case-basics">
         <Field label="Tags" hint={`Up to ${L.MAX_TAGS}, separated by commas.`}><Input value={tags ?? savedTags.join(", ")} onChange={event => setTags(event.target.value)} placeholder="refunds, must-pass" /></Field>

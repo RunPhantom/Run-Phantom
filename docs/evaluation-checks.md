@@ -19,6 +19,10 @@ the same code as an experiment, saves nothing and never asks a model. A case
 made from a bad run should have at least one failed check. If every check
 passes, the case would not have caught the problem.
 
+If the run does not show what it was asked, for example because several agents took
+part, write the input yourself. A case without an input could never be checked. See
+[Agents that are built with a framework](run-your-own-command.md#agents-that-are-built-with-a-framework).
+
 Saving adds one revision to the dataset. If someone else changed that case in
 the meantime, you choose which version to keep.
 
@@ -152,7 +156,8 @@ reports, none of them can be decided.
 
 ## In a dataset file or through MCP
 
-The same checks work in dataset files and in the `eval_dataset` MCP tool. The
-tool's description lists every kind with its fields. The case editor saves a new
+The same checks work in dataset files and in the `eval_dataset` MCP tool. To see how
+a check is written, make it in the app and download the dataset file. The schema of
+the MCP tool holds every kind with its fields. The case editor saves a new
 check as an older kind when that kind can express it. A saved check stays as it is
 until someone edits it.
