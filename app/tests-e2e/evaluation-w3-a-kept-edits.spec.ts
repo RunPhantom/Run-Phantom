@@ -86,6 +86,7 @@ test("text that is not part of a check yet stops the save and stays", async ({ p
   await path.getByRole("textbox", { name: "Another call" }).fill("lookup_order");
   await save(page).click();
   await expect(alert).toHaveText("Add the call “lookup_order” or clear it.");
+  await expect(path.getByRole("textbox", { name: "Another call" })).toBeFocused();
   await page.keyboard.press("Enter");
   await open(page, 1);
   await field.first().fill("status");
