@@ -111,21 +111,21 @@ export class FailurePatternReader {
   /** Every group in the period, most runs first, with the counts that say what is not in them. */
   #read(from: number): { groups: FailurePattern[]; scanned: number; total: number; ungrouped: UngroupedRun[] } {
     return this.db.transaction(() => {
-      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), ungrouped: UngroupedRun[] = [];
-      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "timeVaries" | "message" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">) => {
+      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), times = new Map<string, string>(), ungrouped: UngroupedRun[] = [];
+      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "timeVaries" | "message" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">, time = "") => {
         const group = groups.get(key);
         newest.set(key, Math.max(newest.get(key) ?? -Infinity, run.startedBy));
-        if (!group) { groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
+        if (!group) { times.set(key, time); groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
         group.runs++;
-        if (group.pattern !== fields.pattern) group.timeVaries = true;
+        if (times.get(key) !== time) group.timeVaries = true;
         group.firstSeen = Math.min(group.firstSeen, run.startedAt);
         group.lastSeen = Math.max(group.lastSeen, run.startedAt);
         if (group.exampleRunIds.length < F.MAX_EXAMPLES) group.exampleRunIds.push(run.id);
       };
       for (const { run, signature, checks } of runs) {
         if (signature?.grouped) {
-          const { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse, key } = signature;
-          add(run, key, { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse });
+          const { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse, key, times: time } = signature;
+          add(run, key, { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse }, time);
         }
         const counted = new Set<string>();
         for (const check of checks) {

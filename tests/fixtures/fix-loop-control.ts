@@ -288,7 +288,7 @@ await run({
     assert.deepEqual([...summary(fixed), sent.length, fixed.judgeSpend?.calls], ["fixed", "Fixed 2 of 2", 3, 3]);
     assert.deepEqual(fixed.checks[0].requirements, [{ id: "asks", met: "no", note: "Read no" }, { id: "polite", met: "yes", note: "Read yes" }]);
     const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
-    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /^Allow at least \$0\.\d{4} for the model judge\. It reads the original run first, and grading a new run can cost up to/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /^Allow at least \$0\.\d{4} for the model judge\. It reads the original run first, and grading a new run needs at least/);
     assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
   },
   async requirements() {

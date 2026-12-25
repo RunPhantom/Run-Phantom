@@ -288,7 +288,7 @@ export class FixCheckRunner {
     const calls = original.judge.perRun * request.runs + original.judge.original;
     if (request.judgeConsent && request.judgeConsent.maxCalls < calls) throw new EvaluationError(`This check needs up to ${calls} judge calls, and the limit allows ${request.judgeConsent.maxCalls}.`);
     const minimum = original.minimumUsd;
-    if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`Allow at least ${price(minimum)} for the model judge. ${original.judge.original ? "It reads the original run first, and grading" : "Grading"} a new run can cost up to ${price(original.runUsd)}.`);
+    if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`Allow at least ${price(minimum)} for the model judge. ${original.judge.original ? "It reads the original run first, and grading" : "Grading"} a new run needs at least ${price(original.runUsd)}.`);
     const judge = original.result.case.rules.some(isRubric) ? this.#context.evaluations.chooseJudge(id, [original.result.case], request) : null;
     const { result } = original, before = this.#failedBefore(result);
     const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
@@ -320,7 +320,7 @@ export class FixCheckRunner {
     const spentUp = (): string | null => {
       if (!judgeConsent || !original.runUsd) return null;
       const { chargedMicrousd, heldMicrousd } = this.#context.spend.operation(job.id), left = judgeConsent.maxCostUsd - (chargedMicrousd + heldMicrousd) / 1_000_000;
-      return left < original.runUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and grading another run can cost up to ${price(original.runUsd)}.` : null;
+      return left < original.runUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and grading another run needs at least ${price(original.runUsd)}.` : null;
     };
     const current = () => { signal.throwIfAborted(); this.#context.authority.assertCurrent(generation); };
     const save = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "running", change); };

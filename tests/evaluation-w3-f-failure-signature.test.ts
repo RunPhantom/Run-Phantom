@@ -291,12 +291,16 @@ describe("how long something took does not make another failure", () => {
   test.each([
     ["timed out after 31 s", "timed out after 32 s"], ["timed out after 900 ms", "timed out after 1.2 seconds"], ["Timeout of 30000ms exceeded", "Timeout of 5000ms exceeded"], ["Request timed out (31 s).", "Request timed out (45.25 s)."],
     ["Please try again in 6.2s.", "Please try again in 850ms."], ["Deadline exceeded after 1m31.5s", "Deadline exceeded after 59s"], ["Gave up after 1 min 5 s", "Gave up after 48 s"], ["Tool took 31,5 s, over the 30 s limit", "Tool took 40 s, over the 30 s limit"],
-    ["No answer within 2 hours", "No answer within 45 minutes"], ["Aborted: 5000 ms timeout exceeded", "Aborted: 8000 ms timeout exceeded"], ["Timed out after 503s", "Timed out after 120s"],
+    ["No answer within 2 hours", "No answer within 45 minutes"], ["Aborted: 5000 ms timeout exceeded", "Aborted: 8000 ms timeout exceeded"], ["Timed out after 503s", "Timed out after 120s"], ["Cannot connect: timed out in 31 s", "Cannot connect: timed out in 32 s"], ["Connection failed after 3 s", "Connection failed after 4 s"],
   ])("%s | %s", (one, other) => expect(key(one)).toBe(key(other)));
   test.each([
     ["Request failed after status 503", "Request failed after status 504"], ["No handler for 503s", "No handler for 429s"], ["Gave up after 3 attempts", "Gave up after 5 attempts"], ["Gave up after 3 attempts in 31 s", "Gave up after 5 attempts in 31 s"],
     ["Refund of 31 USD failed after 2 s", "Refund of 32 USD failed after 2 s"], ["Order 31 timed out after 9 s", "Order 32 timed out after 9 s"], ["lookup_a timed out after 9 s", "lookup_b timed out after 9 s"], ["Clip 30 s was rejected", "Clip 45 s was rejected"],
-    ['Invalid value "30s"', 'Invalid value "31s"'], ["Timeout of 0 ms exceeded", "Timeout of 30000 ms exceeded"], ["Returned after 30 days", "Returned after 14 days"], ["Stopped after 5 m", "Stopped after 6 m"], ["Failed after 5 s.mp4", "Failed after 6 s.mp4"],
+    ['Invalid value "30s"', 'Invalid value "31s"'], ["Timeout of 0 ms exceeded", "Timeout of 30000 ms exceeded"], ["Returned after 30 days", "Returned after 14 days"],
+    ["Cannot charge for 3 hours", "Cannot charge for 30 hours"], ["Booking of 2 hours was rejected", "Booking of 3 hours was rejected"], ["Refund only within 24 hours of order", "Refund only within 48 hours of order"], ["No refund after 24 hours", "No refund after 48 hours"],
+    ["Invalid duration: 30 minutes", "Invalid duration: 90 minutes"], ["Invalid timeout: 30 minutes", "Invalid timeout: 90 minutes"], ["Timeout of 5 min is not allowed", "Timeout of 6 min is not allowed"], ["Timezone offset of 5h30m not supported", "Timezone offset of 2h0m not supported"],
+    ["Value must be over 5 min", "Value must be over 6 min"], ["Order quantity of 5 min required", "Order quantity of 9 min required"], ["Quota for 500 us customers reached", "Quota for 900 us customers reached"], ["Speed limit 50 h", "Speed limit 60 h"],
+    ["waited for 503s", "waited for 429s"], ["timed out after 503s and 429s", "timed out after 504s and 429s"], ["Stopped after 5 m", "Stopped after 6 m"], ["Failed after 5 s.mp4", "Failed after 6 s.mp4"],
     ["Timed out after 31 s", "Timed out after 31"], ["Timed out after 31 s", "Timed out"], ["Timed out after {duration}", "Timed out after 31 s"],
   ])("but %s | %s", (one, other) => expect(key(one)).not.toBe(key(other)));
   test("the shown text is what a run said, and only the time itself is let through", () => {

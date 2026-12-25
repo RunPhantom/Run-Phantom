@@ -312,7 +312,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const endMs = otlpNanosToMs(s.endTimeUnixNano);
         // Some exporters send a step when it starts, without an end or with 0. It is open, not a success, and it keeps
         // the end of 0, by which every reader knows it. See step-time.ts.
-        const open = endMs === 0 && startMs > 0;
+        const open = endMs === 0;
         // Resource and scope attributes were discarded, so `service.name`,
         // `deployment.environment` and the instrumentation scope never reached
         // the span — the fields you need to tell two services apart in one trace.

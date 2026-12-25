@@ -45,13 +45,20 @@ test("errors that differ only in how long something took are one group with the 
   ]);
 });
 
+test("a group says that its times differ although the shown text stops before them", async () => {
+  for (const seconds of [31, 32]) await failed(`t${seconds}`, `lookup_order timed out after ${seconds} s`);
+  for (const name of ["a", "b"]) await failed(name, "lookup_stock timed out after 5 s", {}, live.now - 1_000);
+  const { groups } = await failures();
+  expect(groups.map(({ pattern, runs, timeVaries }) => [pattern, runs, timeVaries])).toEqual([["{…}", 2, true], ["{…}", 2, undefined]]);
+});
+
 test("the message of the newest run is sent word for word only on request, and a withheld one never", async () => {
-  await failed("old", "Shop 7 answered 503\n  after 31 s", {}, live.now - 4_000);
-  await failed("new", "Shop 7 answered 503\n  after 32 s", {}, live.now - 3_000);
+  await failed("old", "Shop 7 gave up\n  after 31 s", {}, live.now - 4_000);
+  await failed("new", "Shop 7 gave up\n  after 32 s", {}, live.now - 3_000);
   await failed("other", "Shop 7 answered 504", {}, live.now - 2_000);
   await failed("secret", "Invalid api key: sk-test-4471", { attributes: { ...tool("issue_refund"), "error.code": "ECONNREFUSED" } }, live.now - 1_000);
   const texts = async (more: string) => (await live.call<FailurePatterns>("GET", `/api/evaluations/failures?days=7${more}`)).body.groups.map(({ runs, message, messageUse }) => [runs, messageUse, message]);
-  expect(await texts("&messages=1")).toEqual([[2, "compared", "Shop 7 answered 503 after 32 s"], [1, "withheld", undefined], [1, "compared", "Shop 7 answered 504"]]);
+  expect(await texts("&messages=1")).toEqual([[2, "compared", "Shop 7 gave up after 32 s"], [1, "withheld", undefined], [1, "compared", "Shop 7 answered 504"]]);
   expect((await texts("")).map(([, , message]) => message)).toEqual([undefined, undefined, undefined]);
   expect((await live.call("GET", "/api/evaluations/failures?days=7&messages=yes")).status).toBe(400);
 });

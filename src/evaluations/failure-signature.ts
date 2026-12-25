@@ -5,7 +5,7 @@
  * - Compared: agent, step, error class, error code, HTTP status and message text, exactly as given. In the message, only version 4
  *   and 7 UUIDs, hex of an ID's length and the digits of full ISO timestamps are replaced first. How such an ID was written (time
  *   zone, fraction, capitals) is still compared, since the format can be the failure. A time that a message says something took or
- *   was allowed ("timed out after 31 s") is left out, since it is measured anew in every run. See DURATION. Fields are never read
+ *   timed out after ("timed out after 31 s") is left out, since it is measured anew in every run. See DURATION. Fields are never read
  *   out of a message.
  * - Shown: only words on the fixed SHOWN_WORDS list, and such a time as this run recorded it. Numbers become {number}, and the message stops at the first thing not on the
  *   list, which becomes {…}. So a secret with an unknown label, or none, is not shown: no rule has to recognise it. Names, classes
@@ -13,7 +13,8 @@
  *
  * What this will NOT group, on purpose:
  * - Messages that differ in a number, amount, path, line number, name, email, URL, short ID, capitals, spacing or wording
- *   ("Order 249 not found" and "Order 18 not found"), or in a time of 0 or one without a word such as "after" beside it. An email stays because "postgresql@main.service" looks like one.
+ *   ("Order 249 not found" and "Order 18 not found"), in a time of 0, or in one that is
+ *   not clearly how long something took ("Refund only within 24 hours"). An email stays because "postgresql@main.service" looks like one.
  * - Messages that differ in another kind of UUID, a UUID in braces, hex that reads as text, or a time that is not strict ISO.
  * - Failures with no message, or with one that mentions a credential or that the given redaction changes, unless the error code is on
  *   the short SPECIFIC_CODES list. Then no text is shown and the fields alone decide, so the hidden messages can differ. `messageUse`
@@ -56,6 +57,8 @@ export interface GroupedFailure {
   errorClass: string | null; errorCode: string | null; httpStatus: number | null;
   /** "withheld" and "absent" groups share only the fields above. */
   messageUse: "compared" | "withheld" | "absent";
+  /** The times that were left out of the comparison, as this run recorded them. Left out when there are none. */
+  times?: string;
   /** For display only, never for comparing. Null unless `messageUse` is "compared". */
   pattern: string | null;
 }
@@ -121,19 +124,23 @@ function splitIdentifiers(text: string): Part[] {
 const AMOUNT = String.raw`\d{1,9}(?:[.,]\d{1,9})?`;
 // "5 m" may be metres and "3 days" a rule of the business, so both are compared as text. "1m30s" can only be a time.
 const TIMED = String.raw`(?:\d{1,4}h(?:\d{1,2}m)?(?:\d{1,2}(?:\.\d{1,9})?s)?|\d{1,4}m\d{1,2}(?:\.\d{1,9})?s|${AMOUNT} ?(?:ns|us|µs|μs|ms|s|secs?|min|mins|h|hrs?|nanoseconds?|microseconds?|milliseconds?|millis|seconds?|minutes?|hours?))`;
-const DURATION = new RegExp(String.raw`(?<![\w.,:#$€£+/-])${TIMED}(?:,? (?:and )?${TIMED})*(?![\w/-]|[.,]\w)`, "g");
-const TIME_BEFORE = /\b(?:after|in|within|for|of|than|over|about|around|approximately|took|taken|waited|waiting|exceeded|exceeds|elapsed|timed out|time-?out|deadline|limit|duration|latency|delay)[\s:=(~]{1,3}$/i;
-const TIME_AFTER = /^\s?(?:elapsed|passed|ago|time-?out|deadline|limit|delay)\b/i;
-/** "503s" are several answers with the status 503, unless something waited that long. */
-const STATUS_PLURAL = /^[1-5]\d\ds$/, WAITED = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|waited(?: for)?|took)[\s:=(~]{1,3}$/i;
+const DURATION = new RegExp(String.raw`(?<![\w.,:#$€£+/-])${TIMED}(?:,? ${TIMED})*(?![\w/-]|[.,]\w)`, "g");
+/** Only words that say how long something really took, or a timeout. "for 3 hours" and "within 24 hours" can be what the error is about. */
+const TIME_BEFORE = /\b(?:timed out(?: after| in)?|time-?out(?: of| after| was)?|took|taken|waited(?: for)?|waiting(?: for)?|elapsed|deadline exceeded(?: after)?|(?:gave|giving) up after|(?:failed|aborted|killed) after|no (?:answer|reply|response) (?:after|in|within)|(?:try again|retry|retrying) (?:in|after))(?: about| around| approximately| more than)?[\s:=(~]{1,3}$/i;
+const TIME_AFTER = /^\s?(?:elapsed|time-?out)\b/i;
+/** The message is about the value itself, so another value is another error. */
+const ABOUT_VALUE = /\b(?:invalid|unsupported|not (?:supported|allowed|valid)|must|at (?:least|most)|out of range)\b/i;
+/** "503s" are several answers with the status 503, unless something timed out after that long. */
+const STATUS_PLURAL = /\b[1-5]\d\ds$/, TIMED_OUT = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|took)[\s:=(~]{1,3}$/i, LISTED = /^(?:,| and| or|\/)/;
 /** Takes out each time that says how long something took or could take. A time of 0 stays, because it is a wrong setting and not a slow run. */
 function splitDurations(text: string): Part[] {
+  if (ABOUT_VALUE.test(text)) return [text];
   const parts: Part[] = [];
   let end = 0;
   for (const match of text.matchAll(DURATION)) {
-    const [found] = match, before = text.slice(Math.max(end, match.index - 40), match.index);
+    const [found] = match, before = text.slice(Math.max(end, match.index - 60), match.index).replace(/\s+/g, " ");
     if (!/[1-9]/.test(found) || !TIME_BEFORE.test(before) && !TIME_AFTER.test(text.slice(match.index + found.length, match.index + found.length + 20))) continue;
-    if (STATUS_PLURAL.test(found) && !WAITED.test(before)) continue;
+    if (STATUS_PLURAL.test(found) && (!TIMED_OUT.test(before) || LISTED.test(text.slice(match.index + found.length)))) continue;
     parts.push(text.slice(end, match.index), { kind: "duration", text: found });
     end = match.index + found.length;
   }
@@ -258,6 +265,7 @@ export function failureSignature(failure: Failure, redactText: RedactText): Fail
   if (![errorClass, errorCode].every(field => field === null || isWhole(field, redactText))) return ungrouped("unclearField");
   const message = readMessage(failure.message, redactText);
   if (message.use === "refused") return ungrouped(message.reason);
+  const times = message.use === "compared" ? message.compared.flatMap(part => typeof part !== "string" && part.kind === "duration" ? [part.text] : []).join(" ") : "";
   const compared = message.use === "compared" ? message.compared.map(part => typeof part !== "string" && part.kind === "duration" ? { kind: part.kind } : part) : null;
   // BadRequestError with 400 covers "context is too long" and "unsupported parameter", so without text only a specific code will do.
   if (compared === null && (errorCode === null || !SPECIFIC_CODES.has(errorCode))) return ungrouped("tooFewFields");
@@ -265,6 +273,7 @@ export function failureSignature(failure: Failure, redactText: RedactText): Fail
   return {
     grouped: true, key, signatureVersion: SIGNATURE_VERSION, source, agent: shownName(agent), step: shownName(step), httpStatus, messageUse: message.use,
     errorClass: errorClass && shownClass(errorClass), errorCode: errorCode && shownCode(errorCode), pattern: message.use === "compared" ? message.pattern : null,
+    ...(times ? { times } : {}),
   };
 }
 

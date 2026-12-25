@@ -491,7 +491,7 @@ export interface FailureGroup {
   agent: string; step: string; errorClass: string | null; errorCode: string | null; httpStatus: number | null;
   /** Null when the messages were withheld or absent. Those runs share only the listed fields. */
   pattern: string | null; messageUse: "compared" | "withheld" | "absent";
-  /** Set when the time in `pattern` is the one of the first example run and other runs recorded another one. */
+  /** Set when the runs recorded different times, such as "after 31 s" and "after 32 s". `pattern` and `message` have the one of the first example run. */
   timeVaries?: true;
   /** What the first example run recorded, word for word. Only sent on request, because no rule can tell every secret in it. */
   message?: string;

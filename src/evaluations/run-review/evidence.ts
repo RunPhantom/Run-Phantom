@@ -78,7 +78,7 @@ interface Row {
   start_time_ms: number | null; end_time_ms: number | null; input_payload: string | null; output_payload: string | null; attributes: string | null; lost: number;
 }
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
-const byStart = (a: Row, b: Row) => (a.start_time_ms ?? Infinity) - (b.start_time_ms ?? Infinity) || (a.end_time_ms ?? Infinity) - (b.end_time_ms ?? Infinity);
+const byStart = (a: Row, b: Row) => (a.start_time_ms ?? Infinity) - (b.start_time_ms ?? Infinity) || (recordedEnd(a) ?? Infinity) - (recordedEnd(b) ?? Infinity);
 
 function attributesOf(row: Row): Record<string, unknown> {
   const parsed = parseJsonOrRaw(row.attributes ?? undefined);
