@@ -12,7 +12,7 @@ const failed = (name: string, error: string, changes: Partial<Step> = {}, start 
 
 /** The expected group of each message. A letter alone in the table must stay alone, and null must not be grouped at all. */
 const MESSAGES: Array<[string | null, string]> = [
-  ["timeout", "Request timed out"], ["timeout", "Request timed out"], ["timeout-ms", "Request timed out after 30000 ms"], ["timeout-ms-2", "Request timed out after 5000 ms"],
+  ["timeout", "Request timed out"], ["timeout", "Request timed out"], ["timeout-ms", "Request timed out after 30000 ms"], ["timeout-ms", "Request timed out after 5000 ms"],
   ["order", "Order 6f1c2b7e-3d4a-4e5f-8a9b-0c1d2e3f4a5b not found"], ["order", "Order 0b9f8e7d-6c5b-4a39-9281-706f5e4d3c2b not found"], ["order-upper", "Order 0B9F8E7D-6C5B-4A39-9281-706F5E4D3C2B not found"],
   ["order-short", "Order 249 not found"], ["order-short-2", "Order 18 not found"],
   ["deadline", "Pool exhausted at 2026-12-01T10:00:00Z"], ["deadline", "Pool exhausted at 2026-12-04T22:15:09Z"], ["deadline-zone", "Pool exhausted at 2026-12-04T22:15:09+01:00"],
@@ -32,6 +32,17 @@ test("messages group as the table says, and doubtful ones stay out", async () =>
   expect(partition(actual)).toEqual(partition(expected));
   expect(report).toMatchObject({ days: 7, scannedRuns: MESSAGES.length, failedRuns: MESSAGES.length, ungrouped: 4, hasMore: false });
   expect(report.ungroupedExamples).toHaveLength(4);
+});
+
+test("errors that differ only in how long something took are one group with the message of its newest run", async () => {
+  await failed("one", "Gateway timed out after 31 s", {}, live.now - 3_000);
+  await failed("two", "Gateway timed out after 32 s", {}, live.now - 2_000);
+  await failed("other", "Gateway timed out after 3 attempts", {}, live.now - 1_000);
+  const { groups } = await failures();
+  expect(groups.map(({ pattern, runs, timeVaries, exampleRunIds }) => ({ pattern, runs, timeVaries, exampleRunIds }))).toEqual([
+    { pattern: "Gateway timed out after 32 s", runs: 2, timeVaries: true, exampleRunIds: [runId("two"), runId("one")] },
+    { pattern: "Gateway timed out after {number} attempts", runs: 1, timeVaries: undefined, exampleRunIds: [runId("other")] },
+  ]);
 });
 
 test("a secret inside an error message reaches neither the tables of this feature nor the page", async () => {

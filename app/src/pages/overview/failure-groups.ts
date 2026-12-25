@@ -39,9 +39,9 @@ export function openGroups(report: FailureReport): FailureGroup[] {
 export const nothingOpen = (report: FailureReport | null | undefined): boolean => !!report && !report.hasMore && !report.ungrouped && report.groups.every(group => group.state === "resolved");
 
 /** What the runs in a group share. Withheld or missing messages are said to be so, never replaced by a guess. */
-export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {
+export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "timeVaries" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {
   if (group.source === "standingCheck") return ["Live check failed", group.pattern && readable(group.pattern)].filter(Boolean).join(" · ");
-  if (group.pattern && group.pattern !== HIDDEN) return readable(group.pattern);
+  if (group.pattern && group.pattern !== HIDDEN) return `${readable(group.pattern)}${group.timeVaries ? " (times differ)" : ""}`;
   if (group.pattern) {
     const known = [group.errorCode, group.errorClass].find(value => value && value !== HIDDEN);
     return known ? readable(known) : group.httpStatus ? `HTTP ${group.httpStatus}` : "Error with a hidden message";

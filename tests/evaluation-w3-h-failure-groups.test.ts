@@ -26,6 +26,10 @@ describe("failure groups on Home", () => {
     expect(groupReason(group("a", { pattern: "{…}", errorClass: "{…}", httpStatus: 504 }))).toBe("HTTP 504");
     expect(groupReason(group("a", { pattern: null, messageUse: "withheld", errorClass: "Error{number}" }))).toBe("Error[number]. Error messages were withheld");
   });
+  test("a group whose runs took different times shows one of them and says so", () => {
+    expect(groupReason(group("a", { pattern: "Request timed out after 32 s" }))).toBe("Request timed out after 32 s");
+    expect(groupReason(group("a", { pattern: "Request timed out after 32 s", timeVaries: true }))).toBe("Request timed out after 32 s (times differ)");
+  });
   test("a name is shown as it was given, unless it is hidden", () => {
     expect(readableName("Total reads {number} EUR")).toBe("Total reads {number} EUR");
     expect(readableName("GET /orders/{uuid}")).toBe("GET /orders/{uuid}");

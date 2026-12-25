@@ -18,7 +18,7 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 
 ## Repeated errors
 
-Failed runs with the same error pattern are counted together. Run Phantom looks at the first step that failed and has no failed step inside it, and compares the agent, the step, the error type, the code and the message. Only IDs and full timestamps are ignored. "Order 18 not found" and "Order 249 not found" therefore stay apart. The same pattern does not prove the same cause.
+Failed runs with the same error pattern are counted together. Run Phantom looks at the first step that failed and has no failed step inside it, and compares the agent, the step, the error type, the code and the message. Only IDs, full timestamps and how long something took are ignored. "Timed out after 31 s" and "Timed out after 32 s" therefore belong together, and the page shows the message of the newest run. "Order 18 not found" and "Order 249 not found" stay apart. The same pattern does not prove the same cause.
 
 - A run whose error cannot be compared safely is **not grouped**. The page always says how many there are and why. It also mentions failed runs that arrived in the period but are dated before it. Examples are a masked message, or one that mentions a password.
 - Text that may be private is shown as "…" or "[number]". You can read the full message inside each run.

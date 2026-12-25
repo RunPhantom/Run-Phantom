@@ -491,6 +491,8 @@ export interface FailureGroup {
   agent: string; step: string; errorClass: string | null; errorCode: string | null; httpStatus: number | null;
   /** Null when the messages were withheld or absent. Those runs share only the listed fields. */
   pattern: string | null; messageUse: "compared" | "withheld" | "absent";
+  /** Set when the time in `pattern` is the one of the first example run and other runs recorded another one. */
+  timeVaries?: true;
   runs: number; firstSeen: number; lastSeen: number; exampleRunIds: string[]; state: "open" | "resolved" | "returned";
 }
 export interface FailureReport { days: 1 | 7 | 30; scannedRuns: number; failedRuns: number; ungrouped: number; hasMore: boolean; groups: FailureGroup[] }

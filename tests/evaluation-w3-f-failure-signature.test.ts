@@ -282,13 +282,34 @@ describe("a message that may hold a credential is never shown", () => {
   });
   test("ordinary failures can still be read", () => {
     for (const [message, shown] of [["Request failed with status code 404", "Request failed with status code {number}"], ["Process exited with exit code 137", "Process exited with exit code {number}"], ["connect ECONNREFUSED 127.0.0.1:5432", `connect ECONNREFUSED ${HIDDEN}`], ["getaddrinfo ENOTFOUND api.example.com", `getaddrinfo ENOTFOUND ${HIDDEN}`], ["Account not found", "Account not found"], ["Refund failed: card declined", "Refund failed: card declined"],
-      ["MCP error -32000: Connection closed", "MCP error {number}: Connection closed"], ["getUserById is not a function", `${HIDDEN}`], ["Validation failed:\n- amount too large", "Validation failed: - amount too large"], ["Timed out after 30000ms waiting for the ledger", "Timed out after {number}ms waiting for the ledger"], [`Order '${ID[0]}' not found.`, "Order '{uuid}' not found."], [`Order ${ID[0]} not found.`, "Order {uuid} not found."], ["Request timed out.", "Request timed out."]]) expect({ message, pattern: pattern(message) }).toEqual({ message, pattern: shown });
+      ["MCP error -32000: Connection closed", "MCP error {number}: Connection closed"], ["getUserById is not a function", `${HIDDEN}`], ["Validation failed:\n- amount too large", "Validation failed: - amount too large"], ["Timed out after 30000ms waiting for the ledger", "Timed out after 30000ms waiting for the ledger"], [`Order '${ID[0]}' not found.`, "Order '{uuid}' not found."], [`Order ${ID[0]} not found.`, "Order {uuid} not found."], ["Request timed out.", "Request timed out."]]) expect({ message, pattern: pattern(message) }).toEqual({ message, pattern: shown });
+  });
+});
+
+describe("how long something took does not make another failure", () => {
+  const key = (message: string) => keyOf(sign(message));
+  test.each([
+    ["timed out after 31 s", "timed out after 32 s"], ["timed out after 900 ms", "timed out after 1.2 seconds"], ["Timeout of 30000ms exceeded", "Timeout of 5000ms exceeded"], ["Request timed out (31 s).", "Request timed out (45.25 s)."],
+    ["Please try again in 6.2s.", "Please try again in 850ms."], ["Deadline exceeded after 1m31.5s", "Deadline exceeded after 59s"], ["Gave up after 1 min 5 s", "Gave up after 48 s"], ["Tool took 31,5 s, over the 30 s limit", "Tool took 40 s, over the 30 s limit"],
+    ["No answer within 2 hours", "No answer within 45 minutes"], ["Aborted: 5000 ms timeout exceeded", "Aborted: 8000 ms timeout exceeded"], ["Timed out after 503s", "Timed out after 120s"],
+  ])("%s | %s", (one, other) => expect(key(one)).toBe(key(other)));
+  test.each([
+    ["Request failed after status 503", "Request failed after status 504"], ["No handler for 503s", "No handler for 429s"], ["Gave up after 3 attempts", "Gave up after 5 attempts"], ["Gave up after 3 attempts in 31 s", "Gave up after 5 attempts in 31 s"],
+    ["Refund of 31 USD failed after 2 s", "Refund of 32 USD failed after 2 s"], ["Order 31 timed out after 9 s", "Order 32 timed out after 9 s"], ["lookup_a timed out after 9 s", "lookup_b timed out after 9 s"], ["Clip 30 s was rejected", "Clip 45 s was rejected"],
+    ['Invalid value "30s"', 'Invalid value "31s"'], ["Timeout of 0 ms exceeded", "Timeout of 30000 ms exceeded"], ["Returned after 30 days", "Returned after 14 days"], ["Stopped after 5 m", "Stopped after 6 m"], ["Failed after 5 s.mp4", "Failed after 6 s.mp4"],
+    ["Timed out after 31 s", "Timed out after 31"], ["Timed out after 31 s", "Timed out"], ["Timed out after {duration}", "Timed out after 31 s"],
+  ])("but %s | %s", (one, other) => expect(key(one)).not.toBe(key(other)));
+  test("the shown text is what a run said, and only the time itself is let through", () => {
+    expect(pattern("Request timed out after 31 s")).toBe("Request timed out after 31 s");
+    expect(pattern("Request timed out after 1 min 5 s for order 4471")).toBe("Request timed out after 1 min 5 s for order {number}");
+    expect(pattern("swordfish timed out after 31 s")).toBe(HIDDEN);
+    expect(sign("PIN 4471 expired after 31 s", FIELDS)).toMatchObject({ messageUse: "withheld", pattern: null });
   });
 });
 
 test("hostile text finishes quickly", () => {
   const started = performance.now();
-  for (const piece of ["a", "1", "A", "/", "a.", ":", "a:", "1:", "@", "a@", "a@b.", "-", " -", "{", "[more ", "(", "<cut", "507f1f77bcf86cd799439011 ", "2026-12-22T10:00:00Z ", "http://a/", "http://", "a://", "2026-12-22T", "abc ", "aB", "aaaB", "1 ", "1a", "*", "é", "\u0301", "\ufdfa", " ", "code", "%", "f", "0a", "PASSw", "_", "a_", "...", "\n"]) for (const end of ["", "!"]) {
+  for (const piece of ["a", "5 s ", "after 5 s, ", "1h2m3s", "1m", "1.", "after (", "5 s and ", "1", "A", "/", "a.", ":", "a:", "1:", "@", "a@", "a@b.", "-", " -", "{", "[more ", "(", "<cut", "507f1f77bcf86cd799439011 ", "2026-12-22T10:00:00Z ", "http://a/", "http://", "a://", "2026-12-22T", "abc ", "aB", "aaaB", "1 ", "1a", "*", "é", "\u0301", "\ufdfa", " ", "code", "%", "f", "0a", "PASSw", "_", "a_", "...", "\n"]) for (const end of ["", "!"]) {
     const result = sign((piece.repeat(SIGNATURE_LIMITS.MAX_MESSAGE)).slice(0, SIGNATURE_LIMITS.MAX_MESSAGE - end.length) + end, FIELDS);
     if (result.grouped) expect((result.pattern ?? "").length).toBeLessThanOrEqual(SIGNATURE_LIMITS.MAX_PATTERN);
   }

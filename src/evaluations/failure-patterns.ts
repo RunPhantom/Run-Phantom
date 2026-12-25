@@ -107,11 +107,12 @@ export class FailurePatternReader {
   #read(from: number): { groups: FailurePattern[]; scanned: number; total: number; ungrouped: UngroupedRun[] } {
     return this.db.transaction(() => {
       const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), ungrouped: UngroupedRun[] = [];
-      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">) => {
+      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "timeVaries" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">) => {
         const group = groups.get(key);
         newest.set(key, Math.max(newest.get(key) ?? -Infinity, run.startedBy));
         if (!group) { groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
         group.runs++;
+        if (group.pattern !== fields.pattern) group.timeVaries = true;
         group.firstSeen = Math.min(group.firstSeen, run.startedAt);
         group.lastSeen = Math.max(group.lastSeen, run.startedAt);
         if (group.exampleRunIds.length < F.MAX_EXAMPLES) group.exampleRunIds.push(run.id);

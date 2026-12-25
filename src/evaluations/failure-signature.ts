@@ -4,14 +4,16 @@
  * Comparing and showing are separate.
  * - Compared: agent, step, error class, error code, HTTP status and message text, exactly as given. In the message, only version 4
  *   and 7 UUIDs, hex of an ID's length and the digits of full ISO timestamps are replaced first. How such an ID was written (time
- *   zone, fraction, capitals) is still compared, since the format can be the failure. Fields are never read out of a message.
- * - Shown: only words on the fixed SHOWN_WORDS list. Numbers become {number}, and the message stops at the first thing not on the
+ *   zone, fraction, capitals) is still compared, since the format can be the failure. A time that a message says something took or
+ *   was allowed ("timed out after 31 s") is left out, since it is measured anew in every run. See DURATION. Fields are never read
+ *   out of a message.
+ * - Shown: only words on the fixed SHOWN_WORDS list, and such a time as this run recorded it. Numbers become {number}, and the message stops at the first thing not on the
  *   list, which becomes {…}. So a secret with an unknown label, or none, is not shown: no rule has to recognise it. Names, classes
  *   and codes that could carry a value also become {…}. Groups can therefore look alike on the page; link to an example run.
  *
  * What this will NOT group, on purpose:
- * - Messages that differ in a number, amount, duration, path, line number, name, email, URL, short ID, capitals, spacing or wording
- *   ("Order 249 not found" and "Order 18 not found"). An email stays because "postgresql@main.service" looks like one.
+ * - Messages that differ in a number, amount, path, line number, name, email, URL, short ID, capitals, spacing or wording
+ *   ("Order 249 not found" and "Order 18 not found"), or in a time of 0 or one without a word such as "after" beside it. An email stays because "postgresql@main.service" looks like one.
  * - Messages that differ in another kind of UUID, a UUID in braces, hex that reads as text, or a time that is not strict ISO.
  * - Failures with no message, or with one that mentions a credential or that the given redaction changes, unless the error code is on
  *   the short SPECIFIC_CODES list. Then no text is shown and the fields alone decide, so the hidden messages can differ. `messageUse`
@@ -30,7 +32,10 @@
 import { createHash } from "node:crypto";
 import { UNAVAILABLE_EVIDENCE, type FailureGroup } from "./protocol";
 
-/** Raise this with any change that could move a failure to another group. Marks such as "resolved" belong to a key. */
+/**
+ * Marks such as "resolved" belong to a key. Raise this when a key could come to stand for other failures than before, because it
+ * drops every mark. A change that only gives some failures new keys keeps the version, so that the marks of all others stay.
+ */
 export const SIGNATURE_VERSION = 1;
 export const SIGNATURE_LIMITS = { MAX_MESSAGE: 16 * 1024, MAX_PATTERN: 512, MAX_NAME: 128, MAX_STEPS: 5000, MAX_FIRST_STEPS: 20 } as const;
 export type UngroupedReason = "tooFewFields" | "tooLong" | "cutShort" | "unreadable" | "unclearStep" | "unclearField";
@@ -89,7 +94,7 @@ function hexReadsAsText(hex: string): boolean {
 }
 
 /** Text as it is, or an identifier with only its form kept. As separate parts, a message that really says "{uuid}" cannot match one. */
-type Part = string | { kind: "uuid" | "time" | "hex"; form: string };
+type Part = string | { kind: "uuid" | "time" | "hex"; form: string } | { kind: "duration"; text: string };
 /** Null when the match may name something or be the reason itself. It is then compared as text. */
 function identifier(match: RegExpMatchArray, before: string): Part | null {
   const { uuid, version, clock, year, month, day, zone, hex } = match.groups!;
@@ -109,6 +114,28 @@ function splitIdentifiers(text: string): Part[] {
     if (part === null) continue;
     parts.push(text.slice(end, match.index), part);
     end = match.index + match[0].length;
+  }
+  return [...parts, text.slice(end)];
+}
+
+const AMOUNT = String.raw`\d{1,9}(?:[.,]\d{1,9})?`;
+// "5 m" may be metres and "3 days" a rule of the business, so both are compared as text. "1m30s" can only be a time.
+const TIMED = String.raw`(?:\d{1,4}h(?:\d{1,2}m)?(?:\d{1,2}(?:\.\d{1,9})?s)?|\d{1,4}m\d{1,2}(?:\.\d{1,9})?s|${AMOUNT} ?(?:ns|us|µs|μs|ms|s|secs?|min|mins|h|hrs?|nanoseconds?|microseconds?|milliseconds?|millis|seconds?|minutes?|hours?))`;
+const DURATION = new RegExp(String.raw`(?<![\w.,:#$€£+/-])${TIMED}(?:,? (?:and )?${TIMED})*(?![\w/-]|[.,]\w)`, "g");
+const TIME_BEFORE = /\b(?:after|in|within|for|of|than|over|about|around|approximately|took|taken|waited|waiting|exceeded|exceeds|elapsed|timed out|time-?out|deadline|limit|duration|latency|delay)[\s:=(~]{1,3}$/i;
+const TIME_AFTER = /^\s?(?:elapsed|passed|ago|time-?out|deadline|limit|delay)\b/i;
+/** "503s" are several answers with the status 503, unless something waited that long. */
+const STATUS_PLURAL = /^[1-5]\d\ds$/, WAITED = /\b(?:timed out (?:after|in)|time-?out (?:of|after)|waited(?: for)?|took)[\s:=(~]{1,3}$/i;
+/** Takes out each time that says how long something took or could take. A time of 0 stays, because it is a wrong setting and not a slow run. */
+function splitDurations(text: string): Part[] {
+  const parts: Part[] = [];
+  let end = 0;
+  for (const match of text.matchAll(DURATION)) {
+    const [found] = match, before = text.slice(Math.max(end, match.index - 40), match.index);
+    if (!/[1-9]/.test(found) || !TIME_BEFORE.test(before) && !TIME_AFTER.test(text.slice(match.index + found.length, match.index + found.length + 20))) continue;
+    if (STATUS_PLURAL.test(found) && !WAITED.test(before)) continue;
+    parts.push(text.slice(end, match.index), { kind: "duration", text: found });
+    end = match.index + found.length;
   }
   return [...parts, text.slice(end)];
 }
@@ -139,7 +166,7 @@ const TOKEN = /^([("'`[]{0,2})(?:([A-Za-z]+(?:_[A-Za-z]+)?(?:'t)?)|[-+]?\d[\d.,]
 function shownPattern(parts: readonly Part[]): string {
   let shown = "";
   for (const part of parts) {
-    for (const [piece] of typeof part === "string" ? part.matchAll(/\s+|\S+/g) : [[`{${part.kind}}`]]) {
+    for (const [piece] of typeof part === "string" ? part.matchAll(/\s+|\S+/g) : [[part.kind === "duration" ? part.text : `{${part.kind}}`]]) {
       const token = TOKEN.exec(piece);
       let next: string | null = null;
       if (typeof part !== "string") next = piece;
@@ -197,7 +224,7 @@ function readMessage(message: string | null, redactText: RedactText): MessageRea
   if (mentionsCredential(message) || redactText(message) !== message || /:\/\/[^\s/]*@/.test(message)) return { use: "withheld" };
   if (isUnreadable(message)) return { use: "refused", reason: "unreadable" };
   if (isCut(message)) return { use: "refused", reason: "cutShort" };
-  const compared = splitIdentifiers(message);
+  const compared = splitIdentifiers(message).flatMap(part => typeof part === "string" ? splitDurations(part) : [part]);
   // A message that is only an ID or a time says nothing about the failure. A bare "51" is compared, because it may be the reason.
   if (!compared.some(part => typeof part === "string" && /[\p{L}\p{N}]/u.test(part))) return { use: "absent" };
   return { use: "compared", compared, pattern: shownPattern(compared) };
@@ -231,7 +258,7 @@ export function failureSignature(failure: Failure, redactText: RedactText): Fail
   if (![errorClass, errorCode].every(field => field === null || isWhole(field, redactText))) return ungrouped("unclearField");
   const message = readMessage(failure.message, redactText);
   if (message.use === "refused") return ungrouped(message.reason);
-  const compared = message.use === "compared" ? message.compared : null;
+  const compared = message.use === "compared" ? message.compared.map(part => typeof part !== "string" && part.kind === "duration" ? { kind: part.kind } : part) : null;
   // BadRequestError with 400 covers "context is too long" and "unsupported parameter", so without text only a specific code will do.
   if (compared === null && (errorCode === null || !SPECIFIC_CODES.has(errorCode))) return ungrouped("tooFewFields");
   const key = createHash("sha256").update(JSON.stringify([`failure-signature:${SIGNATURE_VERSION}`, source, agent, step, errorClass, errorCode, httpStatus, message.use, compared])).digest("hex");
