@@ -22,8 +22,9 @@ function sayChanges(from: BaselineFile, to: BaselineFile): void {
 
 async function save(flags: Flags, daemon: Daemon): Promise<number> {
   const path = baselinePath(flags.file), dataset = await readFileCases(flags.file), before = await baselineBytes(path);
-  let old: BaselineFile | null = null, damage = "";
-  try { old = before && decodeBaseline(before); } catch (cause) { if (!(cause instanceof EvaluationError)) throw cause; damage = cause.message; }
+  let old: BaselineFile | null = null;
+  // It may hold a newer approval, or something else entirely, so only a person can give it up.
+  try { old = before && decodeBaseline(before); } catch (cause) { if (cause instanceof EvaluationError) stop(`${path} was not replaced. ${cause.message}`); throw cause; }
   await daemon.connect();
   const { datasetId } = await daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset });
   if (!datasetId) return stop(`This machine has no dataset with the key ${dataset.key}, so it has no approved baseline for it. Run the file here and approve the result in the app first.`);
@@ -36,7 +37,7 @@ async function save(flags: Flags, daemon: Daemon): Promise<number> {
   if (old && Date.parse(old.approvedAt) > Date.parse(next.approvedAt)) stop(`${path} holds a newer approval (${old.approvedAt}) than this machine (${next.approvedAt}). Nothing was written. To replace it, approve the result in the app again.`);
   say(`This machine: ${describe(next)}.`);
   if (old?.digest === next.digest) { say(`${path} already holds this baseline.`); return 0; }
-  if (old) { say(`${path}: ${describe(old)}.`); sayChanges(old, next); } else say(before ? `${path} cannot be used now. ${damage}` : `${path} does not exist yet.`);
+  if (old) { say(`${path}: ${describe(old)}.`); sayChanges(old, next); } else say(`${path} does not exist yet.`);
   if (!flags.on.has("--apply")) { say("Nothing was written. Add --apply to write the file."); return 0; }
   await writeBaseline(path, next, before);
   say(`Saved ${path}. Commit it beside ${flags.file}.`);

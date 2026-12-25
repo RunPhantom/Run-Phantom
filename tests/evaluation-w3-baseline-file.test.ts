@@ -46,7 +46,7 @@ describe("the baseline file", () => {
         { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
       ],
       "runs": [
-        { "durationMs": 1200.5, "totalTokens": 340, "costUsd": 0.0123 }
+        { "run": "${file.cases[0].runs[0].run}", "durationMs": 1200.5, "totalTokens": 340, "costUsd": 0.0123 }
       ]
     },
     {
@@ -57,7 +57,7 @@ describe("the baseline file", () => {
         { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
       ],
       "runs": [
-        { "durationMs": 1200.5, "costUsd": 1e-7 }
+        { "run": "${file.cases[1].runs[0].run}", "durationMs": 1200.5, "costUsd": 1e-7 }
       ]
     }
   ],
@@ -71,8 +71,8 @@ describe("the baseline file", () => {
     expect(readBaselineFile(JSON.stringify(JSON.parse(text)))).toEqual(file);
   });
   test("neither the order nor the name of a case changes the file, and one changed verdict changes few lines", () => {
-    const moved = [{ ...items[1], name: "Other" }, items[0]];
-    expect(formatBaselineFile(save(PASSED, moved))).toBe(formatBaselineFile(save()));
+    const moved = [{ ...items[1], name: "Other" }, items[0]], ownRun = (result: CaseResult) => ({ ...result, runId: `run of ${result.caseId}` });
+    expect(formatBaselineFile(save(PASSED, moved, ownRun))).toBe(formatBaselineFile(save(PASSED, items, ownRun)));
     const before = formatBaselineFile(save()).split("\n"), after = formatBaselineFile(save([["pass", "pass"], ["fail", "pass"]])).split("\n");
     expect(before.filter((line, index) => line !== after[index])).toHaveLength(3);
   });
@@ -94,6 +94,7 @@ describe("the baseline file", () => {
     expect(() => readBaselineFile(text.replace("  \"approvedBy\"", "<<<<<<< HEAD\n  \"approvedBy\""))).toThrow("is not valid JSON");
     expect(() => readBaselineFile(text.replace("baseline/v1", "baseline/v0"))).toThrow(/has the format runphantom-baseline\/v0/);
     expect(() => readBaselineFile(text.replace("baseline/v1", "baseline/v2"))).toThrow(/Use the version that saved it/);
+    expect(() => readBaselineFile(JSON.stringify({ format: "runphantom-baseline/\u001b[31mPassed.\n" }))).toThrow("This is not a baseline file");
     for (const value of [null, [], "x", {}, { format: DATASET_FILE_FORMAT }]) expect(() => parseBaselineFile(value)).toThrow("This is not a baseline file");
   });
 
@@ -129,15 +130,23 @@ test("the gate decides with the file exactly as with the approved experiment its
   const approved = lists.filter(list => all(list) !== "inconclusive"), seen = { passes: 0, blocked: 0, noDecision: 0 };
   for (const old of approved) for (const rate of [0, .5, 1]) for (const tags of [[], ["t"]]) {
     const tagged = items.map((item, index) => ({ ...item, tags: index ? [] : ["t"] })), base = graded("base", tagged, [old, PASSED[1]]);
-    const file = readBaselineFile(formatBaselineFile(baselineFileOf(base, datasetOf(tagged), revisionOf(tagged), APPROVED))), local = side(base), fromFile = baselineSide(file, { ...revision, cases: tagged });
+    const file = readBaselineFile(formatBaselineFile(baselineFileOf(base, datasetOf(tagged), revisionOf(tagged), APPROVED))), local = side(base);
     for (const now of lists) for (const second of [["pass", "pass"], ["fail", "pass"]] as Status[][]) for (const passes of [1, 2]) {
       const candidate = side(...Array.from({ length: passes }, (_, index) => graded(`now-${index}`, tagged, [index ? ["pass", "pass"] : now, second], undefined, { gate: { minPassRate: rate, mustPassTags: tags }, ...(passes > 1 ? { batch: { id: "b", pass: index + 1, passes, minPassing: 1 } } : {}) })));
-      const [a, b] = [local, fromFile].map(baseline => gateEvidence(candidate, baseline, measure));
+      const [a, b] = [local, baselineSide(file, { ...revision, cases: tagged }, candidate)].map(baseline => gateEvidence(candidate, baseline, measure));
       expect({ ...b, baselineId: null }).toEqual({ ...a, baselineId: null });
       const decided = decideGate(b); expect(decided).toEqual(decideGate(a)); seen[decided.decision]++;
     }
   }
   expect(seen.passes).toBeGreaterThan(20); expect(seen.blocked).toBeGreaterThan(20); expect(seen.noDecision).toBe(0);
+});
+
+test("a captured run on both sides proves no change, also when the approval is long gone", () => {
+  const old: Status[][] = [["fail", "pass"], ["pass", "pass"]], base = graded("base", items, old), file = baselineFileOf(base, datasetOf(items), revisionOf(items), APPROVED);
+  const again = side(graded("again", items, old, (result, index) => index ? result : { ...result, runId: "base-0" }, { gate: { minPassRate: .5, mustPassTags: [] } }));
+  const evidence = gateEvidence(again, baselineSide(file, revisionOf(items), again), measure);
+  expect(evidence.cases.map(item => item.sameRun)).toEqual([true, false]);
+  expect(decideGate(evidence)).toEqual(decideGate(gateEvidence(again, side(base), measure))); expect(decideGate(evidence).decision).toBe("blocked");
 });
 
 describe("the file on disk", () => {
@@ -169,5 +178,6 @@ describe("the file on disk", () => {
     const real = path.join(folder, "real.json"); writeFileSync(real, "real"); symlinkSync(real, target);
     expect(await refusal(writeBaseline(target, failing, await baselineBytes(target)))).toContain("is a link");
     expect(readFileSync(real, "utf8")).toBe("real");
+    rmSync(real); expect(await refusal(writeBaseline(target, failing, await baselineBytes(target)))).toContain("is a link");
   }));
 });

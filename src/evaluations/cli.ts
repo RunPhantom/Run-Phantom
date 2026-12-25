@@ -417,9 +417,9 @@ export async function cmdEval(args: string[], defaultUrl: string): Promise<numbe
   if (verb === "prove") return (await import("./cli-prove")).proveFromTerminal(rest, defaultUrl);
   // Everything after -- belongs to the person's own command, also a --help.
   if (verb === "exec") return (await import("./command-cli")).cmdExec(rest, defaultUrl);
-  if (verb === "baseline") return (await import("./cli-baseline")).cmdBaseline(rest, defaultUrl);
   if (verb === "play") return (await import("./play-cli")).cmdPlay(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
+  if (verb === "baseline") return (await import("./cli-baseline")).cmdBaseline(rest, defaultUrl);
   const abort = new AbortController(), cancel = () => abort.abort();
   const signals: NodeJS.EventEmitter = process;
   signals.once("SIGINT", cancel).once("SIGTERM", cancel);

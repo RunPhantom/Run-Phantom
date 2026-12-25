@@ -269,6 +269,11 @@ describe("the approved baseline as a file", () => {
     // The experiment that the file was made from is no evidence against itself.
     expect((await ask(before.id, { baselineFile: file })).body.error).toContain("is the approved baseline");
     expect((await ask((await grade(revision, ["c"])).id, { baselineFile: file })).body.gate.pass).toBe(false);
+    // Neither is another experiment of the same run, nor the first one after its approval has ended.
+    const again = await grade(revision, ["a"]);
+    expect((await ask(again.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "blocked" });
+    await api(`/datasets/${datasetId}/baselines/current`, undefined, "DELETE");
+    expect((await ask(before.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "blocked" });
     for (const body of [{}, { baselineFile: file, extra: 1 }, { baselineFile: { ...file, note: "x" } }, { baselineFile: "approved" }]) expect((await ask(after.id, body)).status).toBeGreaterThanOrEqual(400);
     edit(revision, cases => cases.map(item => ({ ...item, tags: ["money"] })));
     expect((await ask(after.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "noDecision" });

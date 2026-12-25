@@ -181,6 +181,12 @@ await play({
     await expectCode(0, [...SAVE, "--apply"], /Saved/); const newer = readFileSync(kept, "utf8");
     ageApproval(); await expectCode(2, [...SAVE, "--apply"], /holds a newer approval/); assert.equal(readFileSync(kept, "utf8"), newer);
 
+    // Whatever cannot be read may be worth keeping, so only a person removes it.
+    for (const other of [JSON.stringify(value), "my notes", newer.replace("baseline/v1", "baseline/v2"), `<<<<<<< HEAD\n${newer}`]) {
+      writeFileSync(kept, other); await expectCode(2, [...SAVE, "--apply"], /was not replaced/); assert.equal(readFileSync(kept, "utf8"), other);
+    }
+    writeFileSync(kept, newer); await expectCode(0, ["baseline", "--help"], /--approved-by/);
+
     // Without a baseline that fits, nothing is sent.
     const sent = calls.length;
     for (const [change, words] of [

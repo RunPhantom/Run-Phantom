@@ -20,7 +20,7 @@ export const decodeBaseline = (bytes: Uint8Array): BaselineFile => readBaselineF
 
 /** The baseline for this dataset file, or a refusal. Read before anything is sent, because a run without it could not decide. */
 export async function requireBaseline(datasetPath: string, dataset: DatasetFileV2): Promise<BaselineFile> {
-  const path = baselinePath(datasetPath), bytes = await baselineBytes(path) ?? refuse(`There is no baseline file at ${path}. On the machine with the approved baseline, run: runphantom eval baseline ${datasetPath} --apply`);
+  const path = baselinePath(datasetPath), bytes = await baselineBytes(path) ?? refuse(`There is no baseline file at ${path}. On the machine with the approved baseline, run runphantom eval baseline with this dataset file and --apply.`);
   const file = decodeBaseline(bytes), problem = baselineFileProblem(file, dataset);
   return problem ? refuse(problem) : file;
 }
@@ -29,8 +29,8 @@ export async function requireBaseline(datasetPath: string, dataset: DatasetFileV
 export async function writeBaseline(path: string, file: BaselineFile, before: Buffer | null): Promise<void> {
   const text = formatBaselineFile(file), changed = () => refuse(`${path} changed while this command ran. Nothing was written. Run it again.`);
   const failed = (cause: NodeJS.ErrnoException) => refuse(`Could not write ${path} (${cause.code ?? "unknown error"}).`);
+  if (await lstat(path).then(found => found.isSymbolicLink(), () => false)) refuse(`${path} is a link. Nothing was written. Replace the link with a file first.`);
   if (!before) { await writeFile(path, text, { flag: "wx" }).catch((cause: NodeJS.ErrnoException) => cause.code === "EEXIST" ? changed() : failed(cause)); return; }
-  if ((await lstat(path).catch(changed)).isSymbolicLink()) refuse(`${path} is a link. Nothing was written. Replace the link with a file first.`);
   // A stop in the middle leaves the old file whole.
   const draft = `${path}.${randomUUID()}.tmp`;
   try {

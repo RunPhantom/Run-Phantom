@@ -30,11 +30,13 @@ export interface BaselineFileCase {
   key: string; verdict: "pass" | "fail";
   /** In the order of the checks of the case. */
   checks: Array<{ kind: string; version: string; runs: Status[] }>;
-  runs: Array<Partial<Record<typeof METRICS[number], number>>>;
+  /** `run` is a one-way fingerprint of the captured run. It only shows that the same run stands on both sides. */
+  runs: Array<{ run: string } & Partial<Record<typeof METRICS[number], number>>>;
 }
 type Definitions = Pick<DatasetFileV2, "key" | "cases">;
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const runMark = (runId: string) => sha256(`runphantom-run:${runId}`).slice(0, 16);
 const byKey = <T extends { key: string }>(items: readonly T[]) => [...items].sort((a, b) => a.key < b.key ? -1 : 1);
 /** The name and the place of a case change no answer, so neither makes a baseline out of date. */
 export const definitionsOf = (cases: readonly FileCase[]): string => sha256(JSON.stringify(byKey(cases).map(item => ({ ...canonicalCase(item), name: undefined }))));
@@ -42,11 +44,11 @@ const digestOf = ({ digest: _digest, ...rest }: Omit<BaselineFile, "digest"> & {
 const verdictOf = (checks: BaselineFileCase["checks"]): Status => checks.some(({ runs }) => runs[0] === "fail") ? "fail" : checks.every(({ runs }) => runs[0] === "pass") ? "pass" : "inconclusive";
 const refuse = (message: string): never => { throw new EvaluationError(message, 409); };
 
-const RESTORE = "Restore it from your repository, or save the approved baseline again.";
+const RESTORE = "Restore it from your repository, or delete it and save the approved baseline again.";
 const AGAIN = "Run the dataset, approve the result and save it again.";
 export const singleLine = (value: unknown, label: string): string => {
   const text = boundedText(value, label, MAX_NAME);
-  return /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) ? refuse(`${label} must be a single line`) : text;
+  return /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(text) ? refuse(`${label} must be a single line without control characters`) : text;
 };
 
 function parseCase(value: unknown): BaselineFileCase {
@@ -58,8 +60,9 @@ function parseCase(value: unknown): BaselineFileCase {
     return { kind: boundedText(check.kind, "check kind", 64), version: boundedText(check.version, "check version", 64), runs };
   });
   const runs = array(item.runs, "runs", RUNS, RUNS).map(raw => {
-    const run = object(raw, "run"); fields(run, METRICS, "run");
-    return Object.fromEntries(METRICS.flatMap(metric => Object.hasOwn(run, metric) ? [[metric, number(run[metric], metric, metric === "totalTokens")]] : []));
+    const run = object(raw, "run"); fields(run, ["run", ...METRICS], "run");
+    const mark = typeof run.run === "string" && /^[0-9a-f]{16}$/.test(run.run) ? run.run : refuse("a run has no fingerprint");
+    return { run: mark, ...Object.fromEntries(METRICS.flatMap(metric => Object.hasOwn(run, metric) ? [[metric, number(run[metric], metric, metric === "totalTokens")]] : [])) };
   });
   const verdict = verdictOf(checks);
   return verdict !== "inconclusive" && item.verdict === verdict ? { key: item.key, verdict, checks, runs } : refuse("the verdict of a case does not follow from its checks");
@@ -67,7 +70,7 @@ function parseCase(value: unknown): BaselineFileCase {
 /** Accepts only what `formatBaselineFile` can have written. Anything else could be a result that nobody approved. */
 export function parseBaselineFile(value: unknown): BaselineFile {
   const format = typeof value === "object" && value !== null ? (value as { format?: unknown }).format : undefined;
-  if (typeof format === "string" && format !== BASELINE_FILE_FORMAT && format.startsWith("runphantom-baseline/")) return refuse(`The baseline file has the format ${format.slice(0, 64)}, and this copy of Run Phantom reads ${BASELINE_FILE_FORMAT}. Use the version that saved it, or save the approved baseline again.`);
+  if (typeof format === "string" && format !== BASELINE_FILE_FORMAT && /^runphantom-baseline\/\w{1,16}$/.test(format)) return refuse(`The baseline file has the format ${format}, and this copy of Run Phantom reads ${BASELINE_FILE_FORMAT}. Use the version that saved it, or delete the file and save the approved baseline again.`);
   if (format !== BASELINE_FILE_FORMAT) return refuse(`This is not a baseline file. ${RESTORE}`);
   try {
     const file = object(value, "file");
@@ -122,12 +125,12 @@ export function baselineFileOf(experiment: Experiment, dataset: Definitions, rev
   if (graded.length !== dataset.cases.length || definitionsOf(graded) !== definitionsOf(dataset.cases)) refuse("The dataset has changed since this baseline was approved. Run it or regrade the baseline on the latest revision, approve the result and save that.");
   const records = new Map(foldPasses([experiment]).cases.map(item => [item.caseId, item.runs[0]]));
   const cases = byKey(dataset.cases).map(({ key, name, rules }): BaselineFileCase => {
-    const { caseId, checks, snapshot: { metrics } } = results.get(key)!, record = records.get(caseId);
+    const { caseId, runId, checks, snapshot: { metrics } } = results.get(key)!, record = records.get(caseId);
     // Such a run decides nothing here either: every comparison with it counts the case as not compared.
     if (!Array.isArray(record)) return refuse(`The approved run of ${name} has no complete evidence, so nothing can be compared with it. Run the dataset again and approve that result.`);
     const saved = checks.map(({ evaluatorVersion: version }, index) => ({ kind: rules[index].kind, version, runs: [record[index]] })), verdict = verdictOf(saved);
     if (verdict === "inconclusive") return refuse(`The approved run of ${name} could not be checked. Run the dataset again and approve that result.`);
-    return { key, verdict, checks: saved, runs: [Object.fromEntries(METRICS.flatMap(metric => { const value = metrics[metric]; return value !== null && Number.isFinite(value) && value >= 0 ? [[metric, value]] : []; }))] };
+    return { key, verdict, checks: saved, runs: [{ run: runMark(runId), ...Object.fromEntries(METRICS.flatMap(metric => { const value = metrics[metric]; return value !== null && Number.isFinite(value) && value >= 0 ? [[metric, value]] : []; })) }] };
   });
   const file = { format: BASELINE_FILE_FORMAT, dataset: dataset.key, definitions: definitionsOf(dataset.cases), approvedAt: new Date(approvedAt).toISOString(), ...(approvedBy ? { approvedBy } : {}), ...(note.trim() ? { note } : {}),
     evaluationVersion: experiment.evaluationVersion, snapshotVersion: experiment.snapshotVersion, cases } as const;
@@ -139,12 +142,14 @@ export function baselineFileOf(experiment: Experiment, dataset: Definitions, rev
 
 /**
  * Turns the file back into the experiment it was taken from, with everything that the gate reads and nothing else.
- * Every rule for a saved baseline then holds for a file too, because the same code applies it. Check `baselineFileProblem` first.
+ * Every rule for a saved baseline then holds for a file too, because the same code applies it. A run of the candidate that is
+ * also in the file keeps its ID, so it proves no change. Check `baselineFileProblem` first.
  */
-export function baselineSide(file: BaselineFile, revision: DatasetRevision): ComparisonSide {
+export function baselineSide(file: BaselineFile, revision: DatasetRevision, candidate: ComparisonSide): ComparisonSide {
   const saved = new Map(file.cases.map(item => [item.key, item])), id = `file:${file.digest.slice(0, 16)}`;
+  const candidateRuns = new Map(candidate.passes.flatMap(({ results }) => results.map(({ runId }) => [runMark(runId), runId])));
   const results = revision.cases.map((item): CaseResult => {
-    const { key, verdict, checks, runs: [metrics] } = saved.get(item.key ?? "") ?? refuse("The baseline file does not cover this dataset."), runId = `${id}:${key}`;
+    const { key, verdict, checks, runs: [metrics] } = saved.get(item.key ?? "") ?? refuse("The baseline file does not cover this dataset."), runId = candidateRuns.get(metrics.run) ?? `${id}:${key}`;
     const snapshot: Snapshot = { version: SNAPSHOT_VERSION, runId, runName: "", capturedAt: 0, complete: true, warnings: [], input: null, output: { value: null, spanId: null, source: "unavailable", complete: false }, tools: [], toolsComplete: false,
       metrics: { inputTokens: null, outputTokens: null, toolCalls: null, errorSpans: null, durationMs: metrics.durationMs ?? null, totalTokens: metrics.totalTokens ?? null, costUsd: metrics.costUsd ?? null }, models: [], redacted: false, truncated: false };
     return { caseId: item.id, caseName: item.name, runId, inputMatch: "match", status: verdict, case: item, snapshot, checks: checks.map(({ kind, version, runs }) => ({ status: runs[0], source: kind === "rubric" ? "llm" : "code",

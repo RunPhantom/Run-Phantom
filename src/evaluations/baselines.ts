@@ -93,11 +93,11 @@ export function exportBaseline(datasetId: string, approvedBy?: unknown): SavedBa
 
 /** The report of an experiment against the baseline file of a repository. Saves nothing. */
 export function reportWithFile(service: EvaluationService, id: string, value: unknown): EvaluationReport {
-  const file = parseBaselineFile(value), { datasetId, datasetVersion } = store.getExperiment(parseId(id)), { approvedAt, approvedBy, digest } = file;
+  const file = parseBaselineFile(value), candidate = store.getExperiment(parseId(id)), { datasetId, datasetVersion } = candidate, { approvedAt, approvedBy, digest } = file;
   if (currentBaseline(datasetId)?.experimentId === id) throw new EvaluationError(OWN_BASELINE, 409);
   const problem = baselineFileProblem(file, exportFile(datasetId, datasetVersion));
   if (problem) throw new EvaluationError(problem, 409);
-  return { ...service.reportWith(id, baselineSide(file, store.getRevision(datasetId, datasetVersion))), baselineFile: { approvedAt, ...(approvedBy ? { approvedBy } : {}), digest } };
+  return { ...service.reportWith(id, baselineSide(file, store.getRevision(datasetId, datasetVersion), sideOf(candidate))), baselineFile: { approvedAt, ...(approvedBy ? { approvedBy } : {}), digest } };
 }
 
 export function endBaseline(datasetId: string): void {

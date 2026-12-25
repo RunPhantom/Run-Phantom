@@ -135,13 +135,14 @@ another name. It has one line for each check:
     { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
   ],
   "runs": [
-    { "durationMs": 1240, "totalTokens": 890, "costUsd": 0.0021 }
+    { "run": "9f2c41d07ab3e658", "durationMs": 1240, "totalTokens": 890, "costUsd": 0.0021 }
   ]
 }
 ```
 
 It also holds the date of the approval, your note, the name you typed for who
-approved it, and a fingerprint of the cases and checks. Names of cases, inputs,
+approved it, and a fingerprint of the cases and checks. `run` is a fingerprint too: a run
+that is on both sides proves no change. Names of cases, inputs,
 replies, tool values, paths and IDs stay out. Time, tokens and cost are left out
 when they are unknown.
 
@@ -158,9 +159,13 @@ when they are unknown.
   the approved baseline is enough.
 - **`runphantom eval baseline` shows each changed verdict first.** It writes only
   with `--apply`, and never over a newer approval or over a file that changed
-  meanwhile. Add `--approved-by NAME` to say who approved it.
+  meanwhile. A file that it cannot read stays as it is, until you restore or delete
+  it. Add `--approved-by NAME` to say who approved it.
 
-The fingerprint finds mistakes. It does not prove who approved the file, and an
+**End approval** in the app does not change the file. Remove it from your repository
+to withdraw it.
+
+The file also has a digest, which finds mistakes. It does not prove who approved the file, and an
 older approval of the same cases still fits. Your repository shows both, so protect
 the file with a review.
 
