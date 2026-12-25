@@ -14,7 +14,7 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
-import { askedCalls, asksFor, framedInput, handoffTool } from "./framework-tools";
+import { askedCalls, asksFor, framedInput, handoffTool, isGraphState } from "./framework-tools";
 import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
@@ -300,9 +300,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return out;
   }
   const ancestry = new Map(views.map((view) => [view.row.id, ancestors(view)]));
-  if (!structureComplete) warn("Trace ancestry is missing, duplicated, orphaned or cyclic.");
+  if (!structureComplete) warn("A step above the recorded steps is missing, or steps point to each other in a way that cannot be right.");
   const complete = structureComplete && views.length > 0 && views.every((view) => view.complete);
-  if (!complete) warn("Captured trace evidence is incomplete; finished-run checks cannot be certified.");
+  if (!complete) warn("A step is missing or never ended. Such a run can fail a check but never pass one.");
   const generations = views.filter((view) => view.row.span_type === "LLM_GENERATION");
   const agentRoots = views.filter((view) => view.row.span_type === "AGENT_ROOT"
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
@@ -343,7 +343,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   const agentsWith = (text: "input" | "output") => {
     // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
-    const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
+    const own = agentRoots.filter((view) => view[text] !== null && !isGraphState(view.attrs, view[text]) && (agentRoots.length === 1 || !onlyInMessages(view, text)));
     return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
   };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
@@ -360,9 +360,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const rootOutputs = agentsWith("output").filter((view) => view.complete);
     if (rootOutputs.length === 1 && askedAgain(rootOutputs[0], agentRoots, mainGenerations, ancestry)) {
       overtaken = rootOutputs[0];
-      warn("A second agent was asked the same question and its reply is not recorded; select the intended response span.");
+      warn("A second agent was asked the same question and its reply is not recorded. Choose the response step.");
     } else if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
-    else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
+    else if (rootOutputs.length > 1) warn("Several agents in this run recorded a reply, so it is not clear which one counts. Choose the response step.");
     else if (generationProvenanceKnown) {
       const mainAncestors = new Set(mainGenerations.flatMap((view) => ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id)));
       // A label or a picture that comes last is not what the agent answered.
@@ -376,22 +376,22 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       if (terminal.length === 1 && terminal[0].output !== null) {
         const author = authorOf(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
         if (author) { selected = author; source = "terminalGeneration"; }
-        else warn("The result of the run holds the texts of two model calls, and either can be the reply; select the response span.");
+        else warn("The result of the run holds the texts of two model calls, and either can be the reply. Choose the response step.");
       }
-      else warn("No unambiguous terminal main-agent response is captured; select the response span.");
-    } else warn("Missing attributes prevent proving which generation belongs to the main agent; select the response span.");
+      else warn("It is not clear which step holds the reply of the agent. Choose the response step.");
+    } else warn("Details of some steps are missing, so it is not clear which model call belongs to the main agent. Choose the response step.");
   }
   const safeOutput = sanitizeSnapshotText(selected?.output);
   redacted ||= safeOutput.redacted; truncated ||= safeOutput.truncated;
-  if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("Selected response is redacted, truncated or unavailable.");
+  if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("The response was hidden, shortened or not recorded.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
   const rootInputs = agentsWith("input");
   if (rootInputs.length === 1) {
-    if (hasNonTextPrompt(rootInputs[0].input)) warn("Captured input contains unsupported non-text content; input matching is unavailable.");
+    if (hasNonTextPrompt(rootInputs[0].input)) warn("The input holds more than text, such as an image, so it cannot be compared with the input of a case.");
     else input = text(rootInputs[0].input);
   }
-  else if (rootInputs.length > 1) warn("Multiple agent roots contain input; candidate input is ambiguous.");
+  else if (rootInputs.length > 1) warn("Several agents in this run recorded an input, so it is not clear which one was the question.");
   else if (generationProvenanceKnown) {
     const earliest = mainGenerations.every((view) => view.started !== null) ? Math.min(...mainGenerations.map((view) => view.started!)) : null;
     const firstGenerations = mainGenerations.filter((view) => earliest !== null && view.started === earliest);
@@ -400,11 +400,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       const normalized = firstGeneration.normalized;
       const user = normalized.kind === "llm" ? normalized.messages.filter((message) => message.role === "user").at(-1) : undefined;
       if (hasLossyUserInput(firstGeneration)) {
-        warn("Captured input contains unsupported non-text content; input matching is unavailable.");
+        warn("The input holds more than text, such as an image, so it cannot be compared with the input of a case.");
       } else input = text(user ? user.content : firstGeneration.input);
     }
   }
-  if (input === null) warn("The captured candidate input is unavailable.");
+  if (input === null) warn("It is not clear what this run was asked.");
   // LangChain states the response ID only deep inside the recorded output. A call right below it names the ID to look for.
   const answerOf = (view: SpanView): string | undefined => responseIdOf(view.attrs) ?? generations.filter((other) => other.row.parent_span_id === view.row.id).flatMap((other) => responseIdOf(other.attrs) ?? [])
     .find((id) => typeof view.attrs["output.value"] === "string" && ['"id": ', '"id":'].some((key) => (view.attrs["output.value"] as string).includes(`${key}${JSON.stringify(id)}`)));

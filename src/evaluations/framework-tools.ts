@@ -80,3 +80,13 @@ export function handoffTool(attributes: Fields, step: string): string | null {
   return attributes["otel.scope.name"] === "openinference.instrumentation.openai_agents" && attributes["tool.name"] === undefined && typeof target === "string" && target !== "" && step === `handoff to ${target}`
     ? `transfer_to_${target.replace(/[^a-zA-Z0-9_]/gu, "_").toLowerCase()}` : null;
 }
+
+/**
+ * Whether an agent step holds the whole state of a LangGraph graph. OpenInference writes that state as the input and the output of
+ * every graph and node it takes for an agent. The question and the reply are single messages in it, and the model calls state them.
+ */
+export function isGraphState(attributes: Fields, text: string | null): boolean {
+  if (attributes["otel.scope.name"] !== OPENINFERENCE || text === null) return false;
+  const state = parse(text);
+  return isObject(state) && Array.isArray(state.messages);
+}

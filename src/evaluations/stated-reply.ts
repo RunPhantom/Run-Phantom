@@ -6,10 +6,11 @@ const isFields = (value: unknown): value is Fields => !!value && typeof value ==
 const filled = (value: unknown): boolean => Array.isArray(value) ? value.length > 0 : isFields(value) && Object.keys(value).length > 0;
 
 interface Message { byAgent: boolean; text: string; asks: boolean }
-/** A message in the form of a provider, or in one of the two forms that LangChain writes. */
+/** A message in the form of a provider, or in one of the three forms that LangChain writes. */
 function messageOf(value: unknown): Message | null {
   if (!isFields(value)) return null;
-  const item: Fields = isFields(value.kwargs) && Array.isArray(value.id) ? { type: value.id.at(-1), ...value.kwargs } : value, content = item.content ?? item.parts;
+  const item: Fields = isFields(value.kwargs) && Array.isArray(value.id) ? { type: value.id.at(-1), ...value.kwargs }
+    : isFields(value.data) && typeof value.type === "string" && Object.keys(value).length === 2 ? { ...value.data, type: value.type } : value, content = item.content ?? item.parts;
   if (content === undefined || typeof item.role !== "string" && !/^(?:ai|human|system|tool|function|developer|chat)$|Message(?:Chunk)?$/i.test(String(item.type))) return null;
   const parts = Array.isArray(content) ? content : [content], text = parts.map((part) => typeof part === "string" ? part : isFields(part) ? part.text ?? (part.type === "text" ? part.content : "") : "").filter((part) => typeof part === "string").join("");
   return { byAgent: /^(?:ai|assistant|model|AIMessage(?:Chunk)?)$/i.test(String(item.role ?? item.type)), text: text.trim(),

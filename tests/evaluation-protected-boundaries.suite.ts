@@ -112,7 +112,7 @@ test("R01/R02: actual OTLP graphs and repeated tool intervals retain unknown den
       inconclusive: Number(verdict === "inconclusive"), passRate: Number(verdict === "pass") });
     expect(exported.gate.pass).toBe(verdict === "pass");
     if (runId === incomplete) {
-      expect(done.results[0].snapshot.warnings).toContain("Trace ancestry is missing, duplicated, orphaned or cyclic.");
+      expect(done.results[0].snapshot.warnings).toContain("A step above the recorded steps is missing, or steps point to each other in a way that cannot be right.");
       expect(done.results[0].checks.every(check => check.status === "inconclusive" && check.score === null)).toBe(true);
     }
     if (runId === overlap) expect(done.results[0].checks[1].reason).toContain("overlap");
