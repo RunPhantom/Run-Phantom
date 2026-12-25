@@ -524,23 +524,27 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     readable: view.attrsAvailable && !view.row.unavailable?.input })), input, toolStarts.length ? Math.min(...toolStarts) : null, sanitizeSnapshotText);
   const evidenceLimit = L.MAX_SNAPSHOT - (context ? CONTEXT_MARK_BYTES : 0);
   // Absent argument evidence stays unavailable; preserve established identity/timing evidence first.
-  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > evidenceLimit; i--) {
+  let size = bytes(JSON.stringify(snapshot));
+  for (let i = snapshot.tools.length - 1; i >= 0 && size > evidenceLimit; i--) {
     delete snapshot.tools[i].arguments;
     snapshot.truncated = true;
     warn("Tool argument evidence was shortened to the snapshot storage limit.");
+    size = bytes(JSON.stringify(snapshot));
   }
-  if (snapshot.mentionedNames && bytes(JSON.stringify(snapshot)) > evidenceLimit) {
+  if (snapshot.mentionedNames && size > evidenceLimit) {
     delete snapshot.mentionedNames; delete snapshot.unrecordedTools;
     snapshot.toolsComplete = false; snapshot.metrics.toolCalls = null; snapshot.truncated = true;
     warn("Names in the responses were left out at the snapshot storage limit. Checks that depend on an absent tool are inconclusive.");
+    size = bytes(JSON.stringify(snapshot));
   }
-  while (bytes(JSON.stringify(snapshot)) > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
+  while (size > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
     if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; }
     else snapshot.models.pop();
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
+    size = bytes(JSON.stringify(snapshot));
   }
-  if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
+  if (size > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
   addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
     ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.

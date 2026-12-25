@@ -16,7 +16,7 @@ export function hasDuplicateJsonKeys(text: string): boolean {
       while (next < text.length && text.charCodeAt(next) !== COLON && SPACE.test(text[next])) next++;
       if (text.charCodeAt(next) === COLON) {
         const keys = stack[stack.length - 1];
-        const key = JSON.parse(text.slice(start, index + 1)) as string;
+        const written = text.slice(start + 1, index), key = written.includes("\\") ? JSON.parse(`"${written}"`) as string : written;
         if (keys?.has(key)) return true;
         keys?.add(key);
       }
