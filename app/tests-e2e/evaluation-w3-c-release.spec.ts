@@ -257,6 +257,17 @@ for (const width of [1440, 390]) test(`a result from before a check was added is
   expect(await page.evaluate(noSidewaysScroll)).toBe(true);
 });
 
+test("the gate column keeps a word whole on a narrow window", async ({ page, request, runPhantom: { url } }) => {
+  await page.setViewportSize({ width: 1080, height: 900 });
+  const dataset = await createDataset(request, url, "Parcel agent", [{ name: "Parcel", input: "Where is my parcel?", rules: [says("Friday")] }]);
+  for (const name of ["Careful prompt", "Careless prompt"]) await gradeRuns(request, url, dataset, [await captureRun(request, url, { input: "Where is my parcel?", reply: "It arrives on Friday.", tools: ["lookup_order"] })], name);
+  await page.goto(`${url}/evaluations`);
+  const gate = page.getByRole("region", { name: "Dataset list" }).getByText("No baseline", { exact: true });
+  await expect(gate).toBeVisible();
+  expect(await gate.evaluate(element => { const word = document.createRange(), text = element.firstChild!; word.setStart(text, 3); word.setEnd(text, 11); return word.getClientRects().length; })).toBe(1);
+  expect(await page.evaluate(noSidewaysScroll)).toBe(true);
+});
+
 test("a list row says how many cases could not be compared, instead of only two zeros", async ({ page, request, runPhantom: { url } }) => {
   const { dataset, oldRuns } = await seedShop(request, url);
   await gradeRuns(request, url, dataset, oldRuns, "same runs again");

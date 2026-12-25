@@ -144,6 +144,7 @@
 .evaluation-dataset-table { min-width: 544px; }
 .evaluation-dataset-table tbody th { width: 35%; }
 .evaluation-dataset-table td:nth-child(3) { min-width: 144px; }
+.evaluation-dataset-table td:nth-child(5) .evaluation-meta { overflow-wrap: break-word; }
 .evaluation-numeric-head { text-align: right !important; }
 .evaluation-dataset-table td.evaluation-numeric { text-align: right; }
 .evaluation-dataset-scroll { container: dataset-list / inline-size; }

@@ -49,7 +49,7 @@ describe("team runtime authority boundary", () => {
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     expect(tree.statements.filter(ts.isImportDeclaration)).toHaveLength(0);
     expect(source).toContain('process.argv[2] === "team"');
-    expect(runtimeImports(file).sort()).toEqual(["./coding-hooks/callback", "./coding-hooks/codex-callback", "./coding-hooks/cursor", "./evaluations/evidence-worker", "./evaluations/evidence-worker-environment", "./local-cli", "./team/cli", "./verification/browser-worker"]);
+    expect(runtimeImports(file).sort()).toEqual(["./coding-hooks/callback", "./coding-hooks/codex-callback", "./coding-hooks/cursor", "./evaluations/evidence-worker", "./evaluations/evidence-worker-environment", "./local-cli", "./pattern-matcher", "./team/cli", "./verification/browser-worker"]);
     const dispatch = tree.statements.find(ts.isIfStatement)!;
     expect(dispatch.expression.getText(tree)).toBe('process.argv[2] === "--internal-browser-worker"');
     expect(runtimeImports(file, dispatch.thenStatement)).toEqual(["./verification/browser-worker"]);
