@@ -77,9 +77,12 @@ const unspaced = (text: string) => text.replace(/\s+/g, "");
 export function authorInGraph<T>(stated: string | null, last: T, calls: readonly T[], textOf: (call: T) => string | null): T | null {
   const whole = stated?.trim() ?? "", own = textOf(last)?.trim() ?? "";
   if (!whole || whole.length > MAX_STATED) return null;
+  const writtenAs = (text: string) => calls.filter((call) => { const own = textOf(call); return !!own?.trim() && unspaced(own) === unspaced(text); });
+  // A step around the graph can state the reply itself.
+  const plain = writtenAs(whole).at(-1);
+  if (plain) return plain;
   const state = read(parsed(whole), { last: [], texts: [], keys: [] }), [end] = state.last;
   if (state.last.length > 1 || end?.byAgent && (end.asks || !end.text)) return null;
-  const writtenAs = (text: string) => calls.filter((call) => { const own = textOf(call); return !!own?.trim() && unspaced(own) === unspaced(text); });
   if (end?.byAgent) {
     const author = writtenAs(end.text).at(-1);
     // Another text of the last call beside the messages, such as a structured answer, can be the reply as well.

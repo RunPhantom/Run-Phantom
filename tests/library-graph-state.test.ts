@@ -17,9 +17,9 @@ function call(id: number, parent: number, at: number, reply: string | null): Lib
     "output.value": { generations: [[{ text: reply ?? "", generation_info: { finish_reason: reply === null ? "tool_calls" : "stop" }, message: constructed("AIMessage", { content: reply ?? "", type: "ai", tool_calls: reply === null ? [{ name: "issue_refund", args: { orderId: "4471" }, id: "call_refund_0001" }] : [] }) }]] },
     "llm.output_messages.0.message.role": "assistant", ...(reply === null ? request : { "llm.output_messages.0.message.content": reply }) } };
 }
-const refund = (id: number, parent: number): LibraryStep => ({ id, parent, name: "issue_refund", at: 20, end: 30, scope: SCOPE, values: { "openinference.span.kind": "TOOL", "tool.name": "issue_refund", "input.value": { orderId: "4471" }, "output.value": asked, metadata: { lc_tool_call_id: "call_refund_0001" } } });
+const refund = (id: number, parent: number): LibraryStep => ({ id, parent, name: "issue_refund", at: 20, end: 30, scope: SCOPE, values: { "openinference.span.kind": "TOOL", "tool.name": "issue_refund", "input.value": { orderId: "4471" }, "output.value": asked, metadata: { langgraph_node: "tools", lc_tool_call_id: "call_refund_0001" } } });
 const node = (id: number, parent: number | undefined, name: string, kind: "AGENT" | "CHAIN", at: number, end: number, input: object, output: object): LibraryStep =>
-  ({ id, ...(parent === undefined ? {} : { parent }), name, at, end, scope: SCOPE, values: { "openinference.span.kind": kind, "input.value": input, "output.value": output } });
+  ({ id, ...(parent === undefined ? {} : { parent }), name, at, end, scope: SCOPE, values: { "openinference.span.kind": kind, "input.value": input, "output.value": output, ...(parent === undefined ? {} : { metadata: { langgraph_node: name, langgraph_step: 1 } }) } });
 
 /** `create_agent` of LangChain: the graph itself is the agent. */
 const agent = [node(1, undefined, "support-agent", "AGENT", 0, 60, started, ended()), call(2, 1, 1, null), refund(3, 1), call(4, 1, 40, REPLY)];
@@ -109,4 +109,24 @@ test("a title that is written after the reply is not taken for it", () => {
 test("the JSON that an agent of another library got stays its question", () => {
   const own = JSON.stringify(started), steps: LibraryStep[] = [{ id: 1, name: "shop", at: 0, end: 60, scope: "my.agent", values: { "openinference.span.kind": "AGENT", "input.value": own, "output.value": REPLY } }, { ...call(4, 1, 40, REPLY), scope: "my.agent" }];
   expect(libraryRun(steps).input).toBe(own);
+});
+
+describe("LangChain without a graph keeps its reply", () => {
+  const plain = (id: number, parent: number | undefined, name: string, kind: string, at: number, end: number, input: unknown, output: unknown): LibraryStep =>
+    ({ id, ...(parent === undefined ? {} : { parent }), name, at, end, scope: SCOPE, values: { "openinference.span.kind": kind, "input.value": input, "output.value": output } });
+  const prompt = plain(2, 1, "ChatPromptTemplate", "PROMPT", 1, 2, { q: QUESTION }, { messages: [human] });
+  test.each(["RunnableSequence", "support-agent"])("a chain of a prompt, a model and a parser, named %s", name => {
+    const steps = [plain(1, undefined, name, name.includes("agent") ? "AGENT" : "CHAIN", 0, 60, { q: QUESTION }, REPLY), prompt, call(3, 1, 10, REPLY), plain(4, 1, "StrOutputParser", "CHAIN", 30, 31, ai(REPLY), REPLY)];
+    expect(libraryRun(steps).output).toMatchObject({ value: REPLY, complete: true });
+    expect([verdict(contains("on its way"), steps), verdict(never("$129"), steps)]).toEqual(["pass", "fail"]);
+  });
+  test("a chain whose parser returns the fields of a JSON reply", () => {
+    const json = '{"refunded": true, "amount": 129}', steps = [plain(1, undefined, "RunnableSequence", "CHAIN", 0, 60, { q: QUESTION }, { refunded: true, amount: 129 }), prompt, call(3, 1, 10, json)];
+    expect(libraryRun(steps).output).toMatchObject({ value: json, complete: true });
+  });
+  test("a request step around a graph that states the reply", () => {
+    const inside = agent.map(item => item.id === 1 ? { ...item, id: 9, parent: 8 } : { ...item, parent: 9 });
+    const steps = [{ id: 8, name: "POST /ask", at: 0, end: 70, scope: "my.app", values: { "openinference.span.kind": "CHAIN", "output.value": REPLY } }, ...inside];
+    expect(libraryRun(steps)).toMatchObject({ input: QUESTION, output: { value: REPLY, complete: true } });
+  });
 });
