@@ -47,16 +47,18 @@ const groups: Record<string, string[]> = {
 /** Short files share a process, as they do under `bun test`, so that not each of them pays for a start. */
 export const filesOf = (suite: string): string[] => groups[suite] ?? [suite];
 export const suites = {
+  /** Computes on every core for minutes, at the lowest priority, so it only uses what the others leave. */
+  exhaustive: "evaluation-tool-evidence",
   /** They compute, or start many processes. Nothing in them has to happen within a second or two. */
   busy: [
-    "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
+    "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
     "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants",
     "verification-source-vite", "short files 1", "short files 2", "short files 3", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
     "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
     "product-identity-contract", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
     "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
-  /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other. */
+  /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other, and beside the exhaustive one. */
   timed: [
     "daemon-start-errors", "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "uninstall-daemon", "native-fixture-process",
     "short files with deadlines 1", "short files with deadlines 2", "short files with deadlines 3", "short files with deadlines 4", "otlp-evidence", "verification-backend",
@@ -105,9 +107,21 @@ async function run(suite: string): Promise<void> {
   console.log(output + errors);
   assertPassed(suite, code, child.signalCode, output + errors, filesOf(suite).length);
 }
-/** One test for each suite, at most `lanes` of them at once. */
-export function runSideBySide(names: readonly string[], lanes: number): void {
-  const inLane = limit(lanes), inCrowd = limit(2);
-  // The limit counts from the start of the file. This one also covers the wait for a lane. A crowded file waits without taking one.
-  for (const suite of names) test.concurrent(suite, () => crowded.has(suite) ? inCrowd(() => inLane(() => run(suite), true)) : inLane(() => run(suite)), 4 * LIMIT_MS);
+let exhaustive: Promise<void> | undefined;
+/** Starts the exhaustive suite, or gives its result to whoever asks later. */
+export function runExhaustive(): Promise<void> {
+  if (!exhaustive) { exhaustive = run(suites.exhaustive); exhaustive.catch(() => { /* Its own test reports it. */ }); }
+  return exhaustive;
+}
+/** The limit of a suite counts from its start. This one also covers the wait for a lane. */
+export const WITH_WAIT_MS = 4 * LIMIT_MS;
+/**
+ * One test for each suite, at most `lanes` of them at once. Hosted Windows disks stall for seconds, the longer the more files
+ * write at once, so there the plain ones run one after another.
+ */
+export function runSideBySide(names: readonly string[], lanes: number, underneath?: () => Promise<void>): void {
+  const inLane = limit(lanes), inCrowd = limit(2), alone = names.filter(suite => process.platform === "win32" && plain.has(suite));
+  // A crowded file waits without taking a lane.
+  for (const suite of names) if (!alone.includes(suite)) test.concurrent(suite, () => { void underneath?.(); return crowded.has(suite) ? inCrowd(() => inLane(() => run(suite), true)) : inLane(() => run(suite)); }, WITH_WAIT_MS);
+  for (const suite of alone) test(suite, () => run(suite), WITH_WAIT_MS);
 }
