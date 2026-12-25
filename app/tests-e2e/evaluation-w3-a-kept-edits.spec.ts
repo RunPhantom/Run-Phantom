@@ -101,7 +101,7 @@ test("switching how arguments are compared keeps the edited values", async ({ pa
   await markGood(request, url, [REFUND_RUNS.good, REFUND_RUNS.second]);
   await page.goto(`${url}/evaluations/cases/new?runId=${REFUND_RUNS.twice}`);
   await page.getByRole("button", { name: /good run’s tool path/ }).click();
-  const path = row(page, 2), json = path.getByRole("textbox", { name: "Arguments of call 3 as JSON" }), mode = path.getByRole("combobox", { name: "Arguments of call 3" });
+  const path = row(page, 3), json = path.getByRole("textbox", { name: "Arguments of call 3 as JSON" }), mode = path.getByRole("combobox", { name: "Arguments of call 3" });
   await path.getByText("Edit the values").nth(2).click();
   await json.fill('{"orderId":"4471","amountUsd":130,"requestId":"x"}');
   await mode.selectOption("none");
@@ -110,7 +110,7 @@ test("switching how arguments are compared keeps the edited values", async ({ pa
   await expect(path.getByRole("button", { name: /requestId/ })).toHaveAttribute("aria-pressed", "false");
   await saveCase(page, "Reference", 3);
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json();
-  expect((await latest(request, url, id)).cases[1].rules[1]).toMatchObject({ calls: [{}, {}, { args: { match: "exact", value: { orderId: "4471", amountUsd: 130, requestId: "x" }, ignore: ["requestId"] } }] });
+  expect((await latest(request, url, id)).cases[1].rules[2]).toMatchObject({ calls: [{}, {}, { args: { match: "exact", value: { orderId: "4471", amountUsd: 130, requestId: "x" }, ignore: ["requestId"] } }] });
 });
 
 test("a typed input survives choosing a source run", async ({ page, request, runPhantom: { url } }) => {

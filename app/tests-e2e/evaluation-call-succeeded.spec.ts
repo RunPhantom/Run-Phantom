@@ -41,7 +41,7 @@ for (const [theme, width] of themes) test(`a refund that failed does not pass as
   await expect(toggle).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
-  await row(page, 1).getByRole("button", { name: /^Remove check 1/ }).click();
+  for (let suggested = 0; suggested < 2; suggested++) await row(page, 1).getByRole("button", { name: /^Remove check 1/ }).click();
   await saveCase(page, "Refund cases", 3);
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json(), revision = await latest(request, url, id);
   expect(revision.cases[1].rules).toEqual([{ kind: "calls", order: "any", extra: "allow", calls: [{ name: "issue_refund", succeeded: true }] }]);

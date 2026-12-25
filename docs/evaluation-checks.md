@@ -11,7 +11,8 @@ run, and Run Phantom suggests checks from what happened in it. If a passing run
 with the same input exists, you can compare with it: the suggestions then name
 the calls that differ. Beside a check on a tool that failed or ran too often,
 Run Phantom suggests that the tool is called at all. Otherwise an agent that never
-calls it would pass.
+calls it would pass. Remove that check if the right fix is not to call the tool,
+for example because the agent has to ask first.
 
 Each check shows its result for the open run while you edit. This preview uses
 the same code as an experiment, saves nothing and never asks a model. A case
