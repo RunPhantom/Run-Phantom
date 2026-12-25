@@ -258,7 +258,7 @@ export class EvidenceStore {
   getJob(id: string): EvidenceJob {
     return this.#transaction(() => { this.#authorize("normalized_read", null); const job = this.#job(id); this.#authorize("normalized_read", this.#request(job).attachment); this.#generation(); return this.#jobView(job); });
   }
-  #finish(job: JobRow, status: "cancelled" | "failed", code: EvidenceJob["failureCode"]): boolean {
+  #finish(job: Pick<JobRow, "id" | "job_token">, status: "cancelled" | "failed", code: EvidenceJob["failureCode"]): boolean {
     return this.#run("UPDATE evaluation_evidence_jobs SET status=?,failure_code=?,job_token=?,reserved_raw_bytes=0,reserved_normalized_bytes=0 WHERE scope_key=? AND id=? AND job_token=? AND status IN ('queued','running')",
       status, code, randomUUID(), this.#key, job.id, job.job_token) === 1;
   }
@@ -284,6 +284,13 @@ export class EvidenceStore {
       if (job.job_token !== token || job.scope_generation !== generation || !["queued", "running"].includes(job.status)) return false;
       return this.#finish(job, "failed", code);
     });
+  }
+  /**
+   * Ends an unfinished job for the service that holds its token, when the person who started it lost the right to end it.
+   * It saves nothing and reads nothing. A job left running would hold its place and its quota until a restart.
+   */
+  release(id: string, token: string): boolean {
+    return this.#transaction(() => this.#finish({ id: evidenceText(id, "job ID"), job_token: evidenceText(token, "publication token") }, "failed", "upload_aborted"));
   }
   /** Called once by the database owner on restart, before admitting work; it never reruns reports. */
   recoverUnfinished(): number {
