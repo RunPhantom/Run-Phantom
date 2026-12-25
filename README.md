@@ -56,6 +56,17 @@ runphantom                             # starts Run Phantom and opens http://loc
 
 Stop `bun run dev` before you start `runphantom`, because both use port 5947.
 
+To update, get the new source and build it again. Your runs, cases and settings
+are kept.
+
+```bash
+runphantom stop
+git pull
+bun install --frozen-lockfile
+bun run install:local --install-dir="$HOME/.local/bin"
+runphantom
+```
+
 Without the installed command, for example on Windows, run `bun run build` once
 in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
 instead of `runphantom`, in the folder of your own agent.
