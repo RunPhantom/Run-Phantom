@@ -27,18 +27,19 @@ export function checkVariables({ variableNames }: PromptRevision, variables: Rec
 
 class Refused extends Error {}
 const refuse = (reason: string): never => { throw new Refused(reason); };
-function variableText(input: string, variable: PromptVariable): string {
+function variableText(name: string, input: string, variable: PromptVariable): string {
   if (variable.from === "text") return variable.text;
   if (variable.from === "input") return input;
   let json: unknown;
   try { json = parseUniqueJsonEvidence(input); } catch { return refuse("The input is not JSON that can be read exactly."); }
   const { found, value } = selectPath(json, variable.path);
-  if (!found || value === null || value === undefined) return refuse(`The input has no value at ${variable.path}.`);
+  if (!found || value === null || value === undefined) return refuse(`The input has no value for ${name} at the chosen field.`);
   return typeof value === "string" ? value : JSON.stringify(value);
 }
-/** What the model was told in every case. Only the parts that come from a case keep their placeholder. */
-export function sharedInstructions(prompt: PromptRevision, variables: Record<string, PromptVariable>): string {
-  return literalPromptCompilation(prompt.template, Object.fromEntries(prompt.variableNames.map(name => { const variable = variables[name]; return [name, variable.from === "text" ? variable.text : `{{${name}}}`]; })));
+/** What the model was told in every case. Only the parts that come from a case keep their placeholder. Null when they are too long or look like a password. */
+export function sharedInstructions(prompt: PromptRevision, variables: Record<string, PromptVariable>): string | null {
+  try { return literalPromptCompilation(prompt.template, Object.fromEntries(prompt.variableNames.map(name => { const variable = variables[name]; return [name, variable.from === "text" ? variable.text : `{{${name}}}`]; }))); }
+  catch (cause) { if (cause instanceof PromptRegistryError) return null; throw cause; }
 }
 export type FilledCase = { text: string; reason: null } | { text: null; reason: string };
 /** Never shortens a value. A case that does not fit is refused, so that no answer is graded against half a question. */
@@ -47,7 +48,7 @@ export function fillPrompt(prompt: PromptRevision, item: DatasetCase, variables:
     const { input } = item;
     if (input === null) return refuse("This case has no input.");
     const values = Object.fromEntries(prompt.variableNames.map(name => {
-      const text = variableText(input, variables[name]);
+      const text = variableText(name, input, variables[name]);
       if (Buffer.byteLength(text) > PROMPT_COMPILE_LIMITS.variableBytes) refuse(`The value for ${name} is longer than 4 KB.`);
       return [name, text];
     }));

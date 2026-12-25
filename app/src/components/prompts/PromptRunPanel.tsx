@@ -50,12 +50,14 @@ export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: Prom
 }
 
 function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevision; datasets: Array<{ id: string; name: string; latestVersion: number; caseCount: number }>; initial: RunForm; onStarted: (id: string) => void }) {
-  const id = useId(), client = useQueryClient(), [form, setForm] = useState(initial), [limit, setLimit] = useState("0"), [judge, setJudge] = useState({ given: "", limit: "0.25" });
+  const id = useId(), client = useQueryClient(), [form, setForm] = useState(() => ({ ...initial, datasetId: datasets.some(item => item.id === initial.datasetId) ? initial.datasetId : datasets[0].id })), [limit, setLimit] = useState("0"), [judge, setJudge] = useState({ given: "", limit: "0.25" });
   const change = (next: Partial<RunForm>) => { setForm(current => ({ ...current, ...next })); };
-  const dataset = datasets.find(item => item.id === form.datasetId) ?? datasets[0];
-  const revision = useQuery({ queryKey: ["evaluations", "revision", dataset.id, dataset.latestVersion], queryFn: () => evaluationsApi.revision(dataset.id, dataset.latestVersion) });
-  const problem = formProblem(form), hash = revision.data?.hash;
-  const request: PromptRunPreviewRequest | null = problem || !hash ? null : { promptId: source.id, revision: source.revision, datasetId: dataset.id, version: dataset.latestVersion, datasetHash: hash, target: targetOf(form.model),
+  // The list is read again while the form is open. It may bring a new revision, but never another dataset.
+  const dataset = datasets.find(item => item.id === form.datasetId);
+  useEffect(() => { if (!dataset) setLimit("0"); }, [dataset]);
+  const revision = useQuery({ queryKey: ["evaluations", "revision", dataset?.id, dataset?.latestVersion], queryFn: () => evaluationsApi.revision(dataset!.id, dataset!.latestVersion), enabled: !!dataset });
+  const problem = dataset ? formProblem(form) : "The dataset you chose was removed or has no cases any more. Choose another one.", hash = revision.data?.hash;
+  const request: PromptRunPreviewRequest | null = problem || !hash || !dataset ? null : { promptId: source.id, revision: source.revision, datasetId: dataset.id, version: dataset.latestVersion, datasetHash: hash, target: targetOf(form.model),
     options: { maxOutputTokens: Number(form.maxOutputTokens), temperature: usesTemperature(form.model) ? Number(form.temperature) : 0 }, variables: form.variables as Record<string, PromptVariable> };
   const wanted = JSON.stringify(request), settled = useSettled(wanted);
   const preview = useQuery({ queryKey: ["evaluations", "prompt-run-preview", settled], queryFn: ({ signal }) => promptRunsApi.preview(JSON.parse(settled) as PromptRunPreviewRequest, signal), enabled: settled !== "null", placeholderData: keepPreviousData, retry: false, gcTime: 0, staleTime: 0 });
@@ -84,7 +86,7 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
   return <>
   <fieldset className="prompt-run-setup" disabled={lost} aria-label="Prompt run settings">
     <div className="prompt-run-form">
-      <Field label="Dataset" htmlFor={`${id}-dataset`} hint={`${dataset.caseCount === 1 ? "1 case" : `${dataset.caseCount} cases`}, revision ${dataset.latestVersion}`}><Select id={`${id}-dataset`} value={dataset.id} onChange={event => change({ datasetId: event.target.value })}>{datasets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
+      <Field label="Dataset" htmlFor={`${id}-dataset`} hint={dataset && `${dataset.caseCount === 1 ? "1 case" : `${dataset.caseCount} cases`}, revision ${dataset.latestVersion}`}><Select id={`${id}-dataset`} value={dataset?.id ?? ""} onChange={event => change({ datasetId: event.target.value })}>{!dataset && <option value="">Choose…</option>}{datasets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
       {source.variableNames.map(name => <VariableField key={name} name={name} value={form.variables[name] ?? null} onChange={value => change({ variables: { ...form.variables, [name]: value } })} />)}
       <Field label="Model" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} onChange={event => change({ model: event.target.value })}>{COMPARISON_MODELS.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.model}</option>)}</Select></Field>
       <div className="prompt-form-row">
@@ -94,7 +96,7 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
     </div>
     <div className="prompt-run-preview" aria-label="What will be sent" role="group" aria-busy={!current && !problem}>
       <h3>What will be sent</h3>
-      {problem ? <p className="prompt-muted">{problem}</p> : revision.isError ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load the dataset. {revision.error.message}</p>
+      {problem ? <p role={dataset ? undefined : "alert"} className={dataset ? "prompt-muted" : "prompt-notice"} data-tone={dataset ? undefined : "warning"}>{problem}</p> : revision.isError ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load the dataset. {revision.error.message}</p>
         : preview.isError ? <p role="alert" className="prompt-notice" data-tone="danger">{preview.error.message}<Button size="lg" variant="outline" onClick={() => { void client.invalidateQueries({ queryKey: ["evaluations", "datasets"] }); void preview.refetch(); }}>Try again</Button></p>
         : !shown ? <p role="status" className="prompt-muted">Filling the prompt…</p> : <>
         <p className="prompt-run-total">{!current ? "Working out the calls and the cost…" : <><strong>{shown.calls === 1 ? "1 call" : `${shown.calls} calls`}</strong> to {request?.target.model}, at most <strong>{usd(shown.reservedCostUsd)}</strong></>}</p>

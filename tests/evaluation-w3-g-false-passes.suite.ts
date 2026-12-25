@@ -150,8 +150,12 @@ test("two revisions of a prompt are compared case by case", async () => {
   const first = await daemon.prompt("{{question}}"), second = await daemon.ok<typeof first>(`/api/prompts/${first.id}/revisions`, { operationKey: randomUUID(), name: first.name, template: "Be exact. {{question}}", expectedRevision: 1 });
   daemon.answer(prompt => ({ text: prompt.startsWith("Be exact.") && prompt.includes("open") ? "At nine." : "Order received." }));
   const before = await daemon.run(daemon.request(first, dataset)), after = await daemon.run(daemon.request(second, dataset));
-  expect(await daemon.ok<Comparison>(`/api/evaluations/compare?baseline=${before.experiment!.id}&candidate=${after.experiment!.id}`))
-    .toMatchObject({ summary: { regressions: 0, improvements: 1, unchanged: 1, inconclusive: 0 } });
+  const compared = await daemon.ok<Comparison>(`/api/evaluations/compare?baseline=${before.experiment!.id}&candidate=${after.experiment!.id}`);
+  expect(compared).toMatchObject({ summary: { regressions: 0, improvements: 1, unchanged: 1, inconclusive: 0 } });
+  // All answers of the second run passed, which its verdict never says. That is no contradiction, and still no decision.
+  expect(after.experiment).toMatchObject({ verdict: "inconclusive", summary: { pass: 2 } }); const again = await daemon.run(daemon.request(second, dataset));
+  const { gate } = await daemon.ok<{ gate: { decision: string; reasons: string[] } }>(`/api/evaluations/experiments/${again.experiment!.id}/report?baseline=${after.experiment!.id}`);
+  expect(gate).toMatchObject({ decision: "noDecision", reasons: ["A prompt run cannot decide a release.", "The baseline is a prompt run, which never ran your agent."] });
 });
 
 test("a Playground answer is known as a prompt too", async () => {
@@ -168,4 +172,20 @@ test("a Playground answer is known as a prompt too", async () => {
 test("the mark is also read from the steps, where the stored row was not asked", () => {
   const span = { id: "root", run_id: "run", name: "chat", span_type: "LLM_GENERATION", status: "OK", input_payload: input, output_payload: "Order", start_time_ms: 1, end_time_ms: 2 };
   expect(snapshotRun({ id: "run" }, [{ ...span, attributes: '{"runphantom.playground":true}' }]).origin).toBe("promptRun"); expect(snapshotRun({ id: "run" }, [{ ...span, attributes: "{}" }]).origin).toBeUndefined();
+});
+
+test("a marked answer without a finish reason is not known to be whole", () => {
+  const span = { id: "root", run_id: "run", name: "chat", span_type: "LLM_GENERATION", status: "OK", input_payload: input, output_payload: "Order", start_time_ms: 1, end_time_ms: 2 };
+  expect(snapshotRun({ id: "run" }, [{ ...span, attributes: '{"runphantom.playground":true}' }]).output.complete).toBe(false);
+  expect(snapshotRun({ id: "run" }, [{ ...span, attributes: '{"runphantom.playground":true,"gen_ai.response.finish_reasons":["stop"]}' }]).output.complete).toBe(true);
+});
+
+test("a renamed or deleted prompt answer is no news about an agent", async () => {
+  const { run } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Refund", input, rules: [says("Order")] }]))), agent = await agentRun(), seen: unknown[] = [];
+  const socket = new WebSocket(`${daemon.url.replace("http", "ws")}/ws`); socket.onmessage = message => { const { event, data } = JSON.parse(String(message.data)) as { event?: string; data: unknown }; if (event === "spans") seen.push(data); };
+  await new Promise(resolve => { socket.onopen = resolve; });
+  const changes = [run.cases[0].runId!, agent].flatMap(id => [["PATCH", id], ["DELETE", id]]);
+  for (const [method, id] of changes) await daemon.ok(`/api/runs/${id}`, method === "PATCH" ? { name: "Renamed" } : undefined, method);
+  await daemon.poll(async () => seen.length, count => count === 4); socket.close();
+  expect(seen).toEqual(changes.map(([, id]) => id === agent ? { runIds: [id] } : { runIds: [id], promptOnly: true }));
 });

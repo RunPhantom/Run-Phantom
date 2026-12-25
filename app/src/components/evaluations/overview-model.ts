@@ -65,11 +65,15 @@ export function experimentRows(experiments: readonly ExperimentSummary[]): Exper
   });
 }
 
+/** A prompt run never gets a passing verdict, because it says nothing about the agent. Its cases can still all have passed. */
+export const allPromptsPassed = ({ origin, status, verdict, summary }: Pick<ExperimentSummary, "origin" | "status" | "verdict" | "summary">): boolean =>
+  origin === "promptRun" && status === "completed" && verdict === "inconclusive" && summary.total > 0 && summary.pass === summary.total;
 export interface RowState { state: "active" | "completed" | "cancelled" | "stopped"; /** Null until the row has a result that counts. */ verdict: Status | null }
-export function rowState({ experiment: { status, verdict, batchResult } }: ExperimentRow): RowState {
+export function rowState({ experiment }: ExperimentRow): RowState {
+  const { status, verdict, batchResult } = experiment;
   if (batchResult) return batchResult.state === "finished" ? { state: "completed", verdict: batchResult.fail ? "fail" : batchResult.inconclusive || !batchResult.total ? "inconclusive" : "pass" }
     : { state: batchResult.state === "running" ? "active" : "stopped", verdict: null };
-  return status === "queued" || status === "running" ? { state: "active", verdict: null } : { state: status, verdict: status === "completed" ? verdict : null };
+  return status === "queued" || status === "running" ? { state: "active", verdict: null } : { state: status, verdict: status !== "completed" ? null : allPromptsPassed(experiment) ? "pass" : verdict };
 }
 /** How a row with several passes reads. A batch that did not finish says so before any number. */
 export function batchText({ experiment, passes }: ExperimentRow): { status: string; rate: string; note: string | null } {
