@@ -1,6 +1,6 @@
 import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RestoreRequest, type RubricRule } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
-import { checkFor, isNewCodeKind } from "./checks";
+import { availableChecks, checkFor, isNewCodeKind } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { isReasoningModel } from "./judge-request";
 import { array, boundedText, canonicalJson, error, expectation, fields, isStableKey, KEY_RULE, number, object, parseId, parseVersion, toolName, unsafe } from "./validation-primitives";
@@ -41,6 +41,8 @@ function parseRubricOptions(obj: Record<string, unknown>): Pick<RubricRule, "evi
   if (Object.hasOwn(obj, "reasoning")) options.reasoning = obj.reasoning === "low" ? "low" : error("reasoning must be low or left out");
   return options;
 }
+/** The kinds that are read here. The others come from the registry of checks. */
+const OLDER_KINDS = ["output", "json", "jsonPath", "tools", "toolCount", "toolArgument", "budget", "errors", "rubric"] as const satisfies ReadonlyArray<Rule["kind"]>;
 export function parseRule(value: unknown): Rule {
   const obj = object(value, "rule");
   switch (obj.kind) {
@@ -107,7 +109,7 @@ export function parseRule(value: unknown): Rule {
       if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION && threshold !== 1) error("A rubric that is judged by requirement needs threshold 1");
       return rule;
     }
-    default: return isNewCodeKind(obj.kind) ? checkFor(obj.kind).parse(obj) : error("unsupported rule kind");
+    default: return isNewCodeKind(obj.kind) ? checkFor(obj.kind).parse(obj) : error(`unknown kind of check. Use one of: ${[...OLDER_KINDS, ...availableChecks().map(check => check.kind)].join(", ")}`);
   }
 }
 function parseCaseExtras(item: Record<string, unknown>, keys: Set<string>): Pick<DatasetCaseDraft, "key" | "expectedAnswer"> {

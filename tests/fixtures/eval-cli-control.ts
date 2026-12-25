@@ -137,6 +137,22 @@ await play({
     await expectCode(2, [...GO, "--baseline", "approved"], /Regrade it in the app first/);
     assert.equal(calls.length, sent);
   },
+  /** After an upgrade the saved verdicts can come from older checks. The daemon refuses to compare them, so the agent must not run first. */
+  async olderChecks() {
+    const value = file(2); save(value); agent.reply = answer("ok");
+    await expectCode(0, [...GO, "--apply"], /All 2 cases passed/);
+    const [{ id }] = await api<Array<{ id: string }>>("/api/evaluations/datasets"), [{ id: approved }] = await api<Array<{ id: string }>>("/api/evaluations/experiments");
+    await api(`/api/evaluations/datasets/${id}/baselines`, 201, { version: 1, experimentId: approved });
+    await expectCode(0, [...GO, "--baseline", "approved"], /no result got worse/);
+    db().query(`UPDATE evaluation_experiments SET data=replace(data,'"evaluatorVersion":"code:2"','"evaluatorVersion":"code:1"') WHERE id=?`).run(approved);
+    const sent = calls.length;
+    await expectCode(2, [...GO, "--baseline", "approved"], /graded by another version of Run Phantom/);
+    await expectCode(2, [...GO, "--baseline", approved], /graded by another version of Run Phantom/);
+    assert.equal(calls.length, sent);
+    const { id: started } = await api<{ id: string }>(`/api/evaluations/experiments/${approved}/regrade`, 202, { name: "New checks", version: 1, mode: "rules" });
+    await until(() => experiment(started), item => item.status === "completed");
+    await expectCode(0, [...GO, "--baseline", "approved"], /no result got worse/);
+  },
 
   async repository() {
     // Order 2 fails and is accepted, which the gate of the file allows.

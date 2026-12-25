@@ -245,21 +245,26 @@ export async function sayWhichBaseline(daemon: Daemon, datasetPath: string, data
   return wanted ? `Baseline: ${wanted}.${unused}` : unused.trim();
 }
 
+/** The daemon compares only results whose checks have the same versions, and would say so after the agent has run. */
+const hasCurrentChecks = ({ results }: Experiment): boolean => results.every(({ checks, case: { rules } }) => checks.every((check, index) => check.evaluatorVersion === evaluatorVersion(rules[index])));
 export async function findBaseline(daemon: Daemon, wanted: string, revision: Pick<DatasetRevision, "datasetId" | "version" | "hash">, alternative = "use --baseline-agent to run both versions here"): Promise<string> {
   const { datasetId, version, hash } = revision;
   if (wanted !== "approved") {
     const experiment = await daemon.find<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(wanted)}`) ?? stop("The baseline experiment does not exist on this machine.");
     if (experiment.status !== "completed") stop("The baseline experiment has not finished.");
     if (experiment.datasetId !== datasetId || experiment.datasetVersion !== version || experiment.datasetHash !== hash) stop(`The baseline used revision ${experiment.datasetVersion} of ${experiment.datasetName}. This run uses revision ${version}. Regrade it first.`);
+    if (!hasCurrentChecks(experiment)) stop("The baseline was graded by another version of Run Phantom, whose checks can judge differently. Regrade it in the app and use the new experiment.");
     return wanted;
   }
   const none = `This machine has no approved baseline for this dataset. Approve one in the app, use --baseline file, or ${alternative}.`;
   const current = await approvedHere(daemon, datasetId) ?? stop(none);
-  if (current.version === version && current.hash === hash) return wanted;
+  const sameRevision = current.version === version && current.hash === hash, graded = (id: string) => daemon.read<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(id)}`);
+  if (sameRevision && hasCurrentChecks(await graded(current.experimentId))) return wanted;
   const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);
   // Newest first. The daemon uses only that one, so an older one must not let the agent calls start.
   const newest = experiments.find(item => item.derivedFrom?.experimentId === current.experimentId && item.derivedFrom.mode === "rules" && item.datasetVersion === version && item.datasetHash === hash);
-  return newest?.status === "completed" && newest.error === null ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
+  if (newest?.status === "completed" && newest.error === null && hasCurrentChecks(await graded(newest.id))) return wanted;
+  return stop(sameRevision ? "The approved baseline was graded by another version of Run Phantom, whose checks can judge differently. Regrade it in the app first." : `The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
 }
 
 /** One verdict per case from every pass. `evidence.policy` already holds what the flags added. */
@@ -343,7 +348,10 @@ export async function decide(daemon: Daemon, { experimentIds, baseline, policy, 
   }
   if (report.changedRuns) say(changedNote(report.changedRuns));
   const line = `${{ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." }[result.decision]} ${result.summary}`;
-  if (format === "text") write(1, `\n${source ? `${source}\n` : ""}${line}\n`); else { if (source) say(source); say(line); }
+  if (format === "text") write(1, `\n${source ? `${source}\n` : ""}${line}\n`); else {
+    // A CI log shows only this, so it names what failed as well.
+    for (const text of [...summary(evidence, report, reports), ...(source ? [source] : []), line]) say(text);
+  }
   return result.exitCode;
 }
 
