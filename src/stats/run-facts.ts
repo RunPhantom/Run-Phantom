@@ -354,11 +354,12 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
   const durationMs = finished && aggregate.min_start !== null && aggregate.max_end !== null && aggregate.max_end >= aggregate.min_start
     ? aggregate.max_end - aggregate.min_start : null;
   const byId = new Map(spans.map(span => [span.id, span]));
+  const hasRoot = spans.some(span => !span.parent_span_id);
   const generations: GenerationFact[] = [];
   let firstGeneration: SpanRow | null = null;
   for (const span of spans) {
     if (span.span_type !== "LLM_GENERATION") continue;
-    const generation = evaluateGeneration(span, byId);
+    const generation = evaluateGeneration(span, byId, hasRoot);
     if (!generation) continue;
     firstGeneration ??= span;
     generations.push(generation);
@@ -430,10 +431,12 @@ function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; una
  * Mirrors aggregateCostAnalytics (pricing/analytics.ts) for one generation so
  * run totals agree with the Cost page: nested generations are counted once
  * through their outermost model call, and a broken ancestry makes the call's
- * usage unknown. tests/run-facts.test.ts pins the two against each other.
+ * usage unknown. In a run without any root step, a parent that is missing has
+ * not ended, so its own usage is in no total and the call counts.
+ * tests/run-facts.test.ts pins the two against each other.
  */
-function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>): GenerationFact | null {
-  const structure = ancestry(span, byId);
+function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean): GenerationFact | null {
+  const structure = ancestry(span, byId, hasRoot);
   if (structure === "nested") return null;
   const captured = parsedAttributes(span);
   const values = captured.values;
@@ -451,7 +454,7 @@ function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>): 
   return { model, provider, durationMs, inputTokens, outputTokens, costUsd: cost.usd, costSource: cost.source === "reported" ? "reported" : cost.source === "list-price" ? "estimated" : "unknown" };
 }
 
-function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>): "root" | "nested" | "unavailable" {
+function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean): "root" | "nested" | "unavailable" {
   const seen = new Set<string>();
   let current: SpanRow | undefined = span;
   let nested = false;
@@ -462,7 +465,7 @@ function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>): "root" | "
     if (!current.parent_span_id) return nested ? "nested" : "root";
     current = byId.get(current.parent_span_id);
   }
-  return "unavailable";
+  return hasRoot ? "unavailable" : nested ? "nested" : "root";
 }
 
 function rootCaptureCompletion(root: SpanRow | null): "unavailable" | null {

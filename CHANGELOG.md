@@ -303,6 +303,17 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A run that never recorded its end, for example because the agent crashed, now
+  shows the tokens and the cost of its model calls in **Runs**, on **Home** and in
+  **Cost & usage**. They were called unknown, although every call had recorded them.
+- The TypeScript and Python code under **Connect an agent** works with
+  `runphantom eval exec`. Its traces could not be matched to a test case before.
+- Search results show what each run was asked, and the command palette finds runs by
+  it. Fast typing in Search no longer loses letters. Enter moves from the search
+  field to the results.
+- A new case is named after its first check until you name it, and a new text check
+  starts in the field for the text.
+- On a phone, the button that edits a message no longer covers the message.
 - A pattern search of a run finds every match. `\berror\b` or
   `first|something_longer` could answer "no matches" although there were some. A
   slow pattern no longer stops the daemon: it ends after five seconds, and the

@@ -43,7 +43,8 @@ are refused.
   provider by hand in JavaScript, add
   `detectResources({ detectors: [envDetector] })` as its resource.
 - **`RUNPHANTOM_RUN_ID`** holds the same name, for an agent that builds its traces
-  without an SDK. Set it as `runphantom.event.id`.
+  without an SDK. Set it as `runphantom.event.id`. The TypeScript and Python code
+  under **Connect an agent** does this by itself.
 
 Each run gets a new name, and must send one new trace that carries it. Variables
 that would switch tracing off, sample or shorten it, or join it to another trace

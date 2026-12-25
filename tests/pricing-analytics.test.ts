@@ -50,12 +50,20 @@ describe("complete captured cost and usage populations", () => {
     expect(result.byProject.map(row => [row.identity, row.reportedUsd.eligibleCount])).toEqual([["project-a", 2], ["project-b", 1]]);
   });
   test.each(["missing", "cycle", "duplicate"])("%s ancestry stays unavailable", problem => {
-    const rows = problem === "duplicate" ? [span(), span()] : problem === "cycle" ? [span({ parentSpanId: "generation-a" })] : [span({ parentSpanId: "uncaptured" })];
-    const result = aggregateCostAnalytics(rows, request());
+    const rows = problem === "duplicate" ? [span(), span()] : problem === "cycle" ? [span({ parentSpanId: "generation-a" })] : [span({ id: "root", kind: "AGENT_ROOT" }), span({ parentSpanId: "uncaptured" })];
+    const calls = rows.filter(row => row.kind === "LLM_GENERATION").length, result = aggregateCostAnalytics(rows, request());
     expect(result.estimatedUsd.knownCount).toBe(0);
-    expect(result.estimatedUsd.unavailableCount).toBe(rows.length);
-    expect(result.population.ancestryUnavailable).toBe(rows.length);
+    expect(result.estimatedUsd.unavailableCount).toBe(calls);
+    expect(result.population.ancestryUnavailable).toBe(calls);
     expect(result.tokens.input.completeTotal).toBeNull();
+  });
+  test("the calls of a run whose root never arrived are counted once each", () => {
+    const crashed = [span({ id: "first", parentSpanId: "never-ended" }), span({ id: "second", parentSpanId: "never-ended", startedAt: 2_000 }), span({ id: "inner", parentSpanId: "second", startedAt: 2_100, inputTokens: 9_000 })];
+    const other = [span({ id: "root", runId: "run-b", kind: "AGENT_ROOT" }), span({ runId: "run-b", parentSpanId: "lost" })];
+    const result = aggregateCostAnalytics([...crashed, ...other], request());
+    expect(result.population).toMatchObject({ selectedGenerations: 3, nestedExcluded: 1, ancestryUnavailable: 1 });
+    expect(result.tokens.input).toMatchObject({ knownCount: 2, knownSum: 400, completeTotal: null });
+    expect(result.reportedUsd.knownSum).toBeCloseTo(.246, 12);
   });
   test("includes an unknown model/provider group instead of dropping it", () => {
     const result = aggregateCostAnalytics([span({ model: null, provider: null })], request());
@@ -131,7 +139,7 @@ describe("complete captured cost and usage populations", () => {
     const strings = [row.projectId, row.runId, row.id, row.parentSpanId, row.kind, row.model, row.provider, row.attributes];
     const bytes = strings.reduce<number>((sum, value) => sum + Buffer.byteLength(value ?? ""), 0);
     const parentSpanId = character + "p".repeat(ANALYTICS_LIMITS.attributeBytes - bytes);
-    expect(aggregateCostAnalytics([span({ parentSpanId })], request()).population.ancestryUnavailable).toBe(1);
+    expect(aggregateCostAnalytics([span({ parentSpanId })], request()).population).toMatchObject({ selectedGenerations: 1, acquiredSpans: 1 });
     expect(() => aggregateCostAnalytics([span({ parentSpanId: parentSpanId + "p" })], request())).toThrow("complete-population limit");
   });
   test("shared source builder refuses before serializing an oversized roster", () => {

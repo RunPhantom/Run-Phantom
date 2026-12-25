@@ -188,16 +188,21 @@ export function reportedCost(values: Record<string, unknown>, unavailable = fals
 }
 const spanKey = (span: AnalyticsSpan, id = span.id): string => JSON.stringify([span.projectId, span.runId, id]);
 
-/** Entire selected-run ancestry must be acquired before calling; incomplete graphs never prove a standalone generation. */
+/**
+ * Entire selected-run ancestry must be acquired before calling. In a run that has a root step, a missing parent never
+ * proves a standalone generation. A run without one has not ended: steps arrive when they end, so the missing parent
+ * has reported no usage that could be counted twice.
+ */
 export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: CostAnalyticsRequest): CostAnalytics {
   const request = parseCostAnalyticsRequest(input);
   assertCostAnalyticsProjection(spans);
   const byId = new Map<string, AnalyticsSpan>();
-  const duplicates = new Set<string>();
+  const duplicates = new Set<string>(), runsWithRoot = new Set<string>();
   for (const span of spans) {
     const key = spanKey(span);
     if (byId.has(key)) duplicates.add(key);
     byId.set(key, span);
+    if (!span.parentSpanId) runsWithRoot.add(spanKey(span, ""));
   }
   const ancestry = (span: AnalyticsSpan): "root" | "nested" | "unavailable" => {
     const seen = new Set<string>();
@@ -210,7 +215,7 @@ export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: C
       if (current !== span && current.kind === "LLM_GENERATION") nested = true;
       if (!current.parentSpanId) return nested ? "nested" : "root";
       current = byId.get(spanKey(span, current.parentSpanId));
-      if (!current) return "unavailable";
+      if (!current) return runsWithRoot.has(spanKey(span, "")) ? "unavailable" : nested ? "nested" : "root";
     }
     return "unavailable";
   };

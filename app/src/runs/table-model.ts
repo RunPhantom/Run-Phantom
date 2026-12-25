@@ -213,7 +213,7 @@ export function tokensCell(row: RunListRow): CellText {
       title: `${grouped.format(row.input_tokens)} input · ${grouped.format(row.output_tokens)} output tokens over ${plural(row.llm_calls, "model call")}` };
   }
   if (row.known_input_tokens === null && row.known_output_tokens === null) {
-    return { text: "—", title: `Tokens unknown: ${row.llm_calls === 1 ? "the model call did" : `none of the ${row.llm_calls} model calls`} not report token counts`, unknown: true };
+    return { text: "—", title: `Tokens unknown: ${row.llm_calls === 1 ? "the model call did" : `the ${row.llm_calls} model calls did`} not report token counts`, unknown: true };
   }
   const part = (value: number | null) => value === null ? "?" : `${compactNumber(value)}+`;
   return { text: `${part(row.known_input_tokens)} / ${part(row.known_output_tokens)}`,
