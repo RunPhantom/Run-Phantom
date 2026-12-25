@@ -62,7 +62,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
     <Section title="What must pass">
       {sources.length > 0 ? <div role="radiogroup" aria-label="Which checks decide" className="space-y-1">
         {sources.map(item => <Choice key={keyOf(item)} name={ids.group} checked={chosen === keyOf(item)} onChoose={() => change({ chosen: keyOf(item) })} title={item.caseName}
-          detail={item.kind === "experiment" ? `Failed in ${item.experimentName}, ${when(item.createdAt)}` : `Case in ${item.datasetName}`} />)}
+          detail={item.kind === "experiment" ? `Failed in ${item.experimentName}, ${when(item.createdAt)}` : `As it is saved now in ${item.datasetName}`} />)}
         <Choice name={ids.group} checked={own} onChoose={() => change({ chosen: OWN })} title="Other checks" detail="Write them here for this run" />
       </div> : <p className="text-[13px] leading-5 text-rp-ink-soft">This run has no checks yet.</p>}
       {own && draft.aside && <p className="mt-3 text-xs leading-5 text-rp-ink-soft">The checks that you wrote before were put aside. <button type="button" onClick={() => onDraft(({ aside, written: shown, ...rest }) => ({ ...rest, edited: true, written: aside, aside: shown }))} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:block [@media(pointer:coarse)]:min-h-11">Swap them back</button></p>}

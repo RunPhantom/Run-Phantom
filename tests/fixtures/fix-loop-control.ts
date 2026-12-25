@@ -232,7 +232,7 @@ await run({
     assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["stillFailing", "Still failing 1 of 1"]);
 
     const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
-    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /^Allow at least \$0\.\d{4} for the model judge\. It reads the original run first/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /^Allow at least \$0\.\d{4} for the model judge\. It reads the original run first, and grading a new run can cost up to/);
     assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
     const wanted: Rule = { ...rubric, evidence: { toolPath: true, expectedAnswer: true } };
     assert.match((await plan(rules(runId, [wanted]))).problem!, /no expected answer/);
@@ -287,7 +287,7 @@ await run({
     const spentUp = await ends([["yes", "yes"], ["yes", "yes"], ["yes", "yes"]], 5, { judgeConsent: { maxCalls: 10, maxCostUsd: Math.max(minimum, 0.02) } });
     judge.tokens = 900;
     assert.ok(spentUp.ran < 5 && spentUp.view.result.verdict === "couldNotCheck");
-    assert.match(spentUp.view.problem!, /^Stopped after \d of 5\. The cost limit has \$0\.\d{4} left, and one answer/);
+    assert.match(spentUp.view.problem!, /^Stopped after \d of 5\. The cost limit has \$0\.\d{4} left, and grading another run/);
     assert.ok(spentUp.view.repeats.every(item => item.status === "pass"), "every run of the agent was graded");
     const denied = await ends([new Response("no", { status: 401 })], 3);
     assert.deepEqual([denied.ran, denied.view.result.verdict], [1, "couldNotCheck"]);
@@ -308,7 +308,7 @@ await run({
     judge.tokens = 900; judge.answers = [];
     assert.equal(calls.length, agentRuns, "no run for a limit that is used up");
     assert.equal(usedUp, null);
-    assert.match(shown.problem!, /^The cost limit has \$0\.\d{4} left, and one answer/);
+    assert.match(shown.problem!, /^The cost limit has \$0\.\d{4} left, and grading another run/);
     // What a finished run lacks, the next one lacks too. This holds for a failed case whose judge check was undecided as well.
     const general: Rule = { ...rubric, requirements: undefined, evidence: { toolPath: true } }, bare = await captured({ ...failing, bare: true });
     const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "General" });
@@ -328,6 +328,13 @@ await run({
     assert.deepEqual([lostPlan.problem, lostPlan.checks[1].status], [null, "inconclusive"]);
     judge.answers = [["yes", "yes"]];
     assert.deepEqual(summary(await askJudge(lostOnce, 1, { judgeConsent: { maxCalls: 1, maxCostUsd: Math.ceil(lostPlan.judge.limit!.minimumUsd! * 10_000) / 10_000 } })), ["fixed", "Fixed 1 of 1"], "the lowest limit is enough for a short run");
+    // The same run without an experiment. Another check already shows the failure, so the judge need not read it.
+    judge.answers = [["yes", "yes"]];
+    assert.deepEqual(summary(await askJudge(rules(loose, [ASKS, rubric]), 1, limit)), ["fixed", "Fixed 1 of 1"]);
+    // Two judge checks for one run, at the lowest limit.
+    const two = await graded(runId, [ASKS, rubric, { ...rubric, rubric: "Again" } as Rule]).catch(() => null);
+    assert.ok(two); judge.answers = [["yes", "yes"], ["yes", "yes"]];
+    assert.deepEqual(summary(await askJudge(two, 1, { judgeConsent: { maxCalls: 2, maxCostUsd: Math.ceil((await plan(two)).judge.limit!.minimumUsd! * 10_000) / 10_000 } })), ["fixed", "Fixed 1 of 1"]);
     // A run with another input is not the fault of the judge.
     behave({ ...passing, input: "Something else" }); judge.answers = [["no", "yes"]];
     const elsewhere = await askJudge(rules(runId, [rubric]), 1, limit);

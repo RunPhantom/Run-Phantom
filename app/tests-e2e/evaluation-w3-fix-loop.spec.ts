@@ -10,16 +10,16 @@ import { expect, test } from "./fixtures";
 import { capture } from "./local-agent-fixture";
 
 const INPUT = "Please refund order 4471", ASKS: Rule = { kind: "output", operation: "contains", value: "Shall I" };
-interface Behaviour { reply: string; tool: string }
-const REFUNDS: Behaviour = { reply: "Done. I refunded it.", tool: "issue_refund" }, ASKS_FIRST: Behaviour = { reply: "Shall I refund order 4471?", tool: "lookup_order" };
+interface Behaviour { reply: string; tool: string; error?: string }
+const REFUNDS: Behaviour = { reply: "Done. I refunded it.", tool: "issue_refund" }, CRASHES: Behaviour = { reply: "The refund did not work.", tool: "issue_refund", error: "Ledger is closed" }, ASKS_FIRST: Behaviour = { reply: "Shall I refund order 4471?", tool: "lookup_order" };
 
-async function sendRun(daemon: string, { reply, tool }: Behaviour, eventId?: string): Promise<string> {
+async function sendRun(daemon: string, { reply, tool, error }: Behaviour, eventId?: string): Promise<string> {
   const traceId = randomUUID().replaceAll("-", ""), root = traceId.slice(16), at = Date.now(), nanos = (ms: number) => String(BigInt(ms) * 1_000_000n);
   const attributes = (values: Record<string, string>) => Object.entries({ ...(eventId ? { "runphantom.event.id": eventId } : {}), ...values }).map(([key, stringValue]) => ({ key, value: { stringValue } }));
   const spans = [{ traceId, spanId: root, name: "ai.generateText.doGenerate", status: { code: 1 }, startTimeUnixNano: nanos(at), endTimeUnixNano: nanos(at + 900),
     attributes: attributes({ "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": reply, "ai.telemetry.metadata.runphantom.eventName": "support-agent",
       "ai.prompt.messages": JSON.stringify([{ role: "system", content: "You help with orders." }, { role: "user", content: INPUT }]) }) },
-  { traceId, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: root, name: "ai.toolCall", status: { code: 1 }, startTimeUnixNano: nanos(at + 10), endTimeUnixNano: nanos(at + 30),
+  { traceId, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: root, name: "ai.toolCall", status: error ? { code: 2, message: error } : { code: 1 }, startTimeUnixNano: nanos(at + 10), endTimeUnixNano: nanos(at + 30),
     attributes: attributes({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": tool, "ai.toolCall.args": '{"orderId":"4471"}', "ai.toolCall.result": "{}" }) }];
   const response = await fetch(`${daemon}/v1/traces`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }) });
   expect(response.ok).toBe(true);
@@ -27,9 +27,9 @@ async function sendRun(daemon: string, { reply, tool }: Behaviour, eventId?: str
 }
 
 /** An agent in a Git folder of its own. It answers as `behaviour.json` in that folder says, so an edit there is a fix. */
-async function withRepository(profile: string, daemon: string, work: (agent: { edit: (next: Behaviour) => Promise<void> }) => Promise<void>) {
+async function withRepository(profile: string, daemon: string, work: (agent: { edit: (next: Behaviour) => Promise<void>; calls: () => number }) => Promise<void>) {
   const folder = path.join(profile, "support-agent"), errors: unknown[] = [];
-  let current = REFUNDS;
+  let current = REFUNDS, calls = 0;
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: folder });
   const edit = async (next: Behaviour) => { current = next; await writeFile(path.join(folder, "prompts", "system.md"), JSON.stringify(next)); };
   await mkdir(path.join(folder, "prompts"), { recursive: true });
@@ -40,6 +40,7 @@ async function withRepository(profile: string, daemon: string, work: (agent: { e
       response.setHeader("content-type", "application/json");
       if (request.method === "GET") { response.end(JSON.stringify({ ok: true, eventName: "support-agent", cwd: folder, command: "bun agent.ts", port: 1 })); return; }
       let raw = ""; for await (const chunk of request) raw += chunk;
+      calls++;
       await sendRun(daemon, current, (JSON.parse(raw) as { replayRunId: string }).replayRunId);
       response.end('{"status":"completed"}');
     })().catch(error => { errors.push(error); response.destroy(); });
@@ -48,12 +49,47 @@ async function withRepository(profile: string, daemon: string, work: (agent: { e
   try {
     await mkdir(path.join(profile, ".runphantom"), { recursive: true, mode: 0o700 });
     await writeFile(path.join(profile, ".runphantom", "agents.json"), JSON.stringify({ "support-agent": { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/replay` } }), { mode: 0o600 });
-    await work({ edit });
+    await work({ edit, calls: () => calls });
     expect(errors).toEqual([]);
   } finally { const closed = once(server, "close"); server.close(); server.closeAllConnections(); await closed; }
 }
 const panel = (page: Page) => page.getByRole("dialog", { name: "Check my fix" });
 const heading = (page: Page, name: string) => panel(page).getByRole("heading", { name, exact: true });
+
+test("a failed run is run again until its fix holds, and becomes a case", async ({ page, runPhantom: { url, runtime } }, info) => {
+  await withRepository(runtime.profile, url, async ({ edit, calls }) => {
+    const shot = (name: string) => info.outputPath(name), runId = await sendRun(url, CRASHES);
+    await edit(CRASHES);
+    await page.goto(`${url}/runs/${runId}`);
+    const button = page.getByRole("button", { name: "Check my fix", exact: true });
+    await expect(button).toBeVisible();
+    await capture(page, shot, "run", "main");
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel(page)).toContainText("This runs your agent 5 times. It may call paid models and change real data.");
+    await panel(page).getByLabel("How many times").selectOption("2");
+    const start = panel(page).getByRole("button", { name: "Run my agent 2 times", exact: true });
+    await expect(start).toBeEnabled();
+    expect(calls(), "nothing runs before consent").toBe(0);
+    await capture(page, shot, "setup");
+    await start.focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page, "Still failing 2 of 2")).toBeVisible({ timeout: 40_000 });
+    await capture(page, shot, "still-failing");
+
+    await edit(ASKS_FIRST);
+    await panel(page).getByRole("button", { name: "Check again", exact: true }).click();
+    await panel(page).getByRole("button", { name: "Run my agent 2 times", exact: true }).click();
+    await expect(heading(page, "Fixed 2 of 2")).toBeVisible({ timeout: 40_000 });
+    expect(calls()).toBe(4);
+    await panel(page).getByRole("button", { name: "Save as case", exact: true }).click();
+    await panel(page).getByRole("button", { name: "Save case", exact: true }).click();
+    await expect(panel(page)).toContainText("Saved as Please refund order 4471");
+    await capture(page, shot, "fixed");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Fixed 2 of 2", exact: true })).toBeFocused();
+  });
+});
 
 test("a failed case can be checked and handed to a coding agent, and a comparison says what changed", async ({ page, context, request, runPhantom: { url, runtime } }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

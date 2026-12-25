@@ -597,7 +597,7 @@ function ViewHeader({
                 </button>
                 <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 <CreateCaseButton runId={run.id} className={cn(HEADER_ACTION, "max-md:min-w-0 max-md:max-w-max max-md:flex-[1_1_8rem] [&>span]:truncate")} />
-                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
+                <FixCheckButton runId={run.id} runFailed={!active && (status.status === "failed" || !!failure)} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
