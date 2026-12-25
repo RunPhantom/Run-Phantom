@@ -86,6 +86,10 @@ describe("message text", () => {
     expect(keyOf(sign(said + trace(12)))).toBe(keyOf(sign(said)));
     expect(keyOf(sign(`${said}\n${trace(90)}`))).toBe(keyOf(sign(said)));
     expect(keyOf(sign("RateLimitError('Error code: 429 - Quota reached')" + trace(12)))).not.toBe(keyOf(sign(said)));
+    // The error that the traceback ends with can be the cause, so another one is another failure.
+    const caused = (cause: string) => keyOf(sign(`Tool refund failed\n${trace(12)}${cause}\n`));
+    expect(caused("ValueError: order is frozen")).toBe(caused("ValueError: order is frozen"));
+    expect(caused("ValueError: order is frozen")).not.toBe(caused("ConnectionError: bank refused"));
     // Without the error in front of it, the traceback is all that is known, and this one has a gap.
     expect(sign(trace(12)).grouped).toBe(false);
     expect(sign(`RateLimitError('Error code: 429 - Rate ...')${trace(12)}`)).toEqual({ grouped: false, reason: "cutShort" });

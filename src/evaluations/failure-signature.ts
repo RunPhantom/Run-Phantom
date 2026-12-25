@@ -223,13 +223,16 @@ const MASK = new RegExp(String.raw`\.{3}|\u2026|\*{3}|[xX]{4}|[\u2022\u25cf\u258
 const isCut = (text: string) => UNAVAILABLE_EVIDENCE.test(text) || MASK.test(text);
 const isUnreadable = (text: string) => /\ufffd|\?{3}/.test(text);
 
+const TRACEBACK = /(?<=\S)\s*Traceback \(most recent call last\):\s*\n/;
 /**
- * LangChain records the error and, right behind it, the whole traceback of Python. The error says what went wrong. The traceback says
- * where, with lines such as "...<53 lines>..." that look as if something had been cut out, and with words of the code around it.
- * It is not shown either, because only the error was looked through for secrets.
+ * LangChain records the error and, right behind it, the whole traceback of Python. Its lines of code change with every version, can
+ * hold a secret, and are shortened with "...<53 lines>...", which looks as if the message had been cut. Only they are left out. The
+ * errors that the traceback names stay, because one of them can be the cause.
  */
-const TRACEBACK = /(?<=\S)\s*Traceback \(most recent call last\):\s*\n[\s\S]*$/;
-export const withoutTraceback = (message: string): string => message.replace(TRACEBACK, "");
+export function withoutTraceback(message: string): string {
+  const start = TRACEBACK.exec(message);
+  return start ? [message.slice(0, start.index), ...message.slice(start.index + start[0].length).split("\n").filter(line => /^\S/.test(line) && !line.startsWith("Traceback ("))].join("\n") : message;
+}
 type MessageReading = { use: "compared"; compared: Part[]; pattern: string } | { use: "withheld" | "absent" } | { use: "refused"; reason: UngroupedReason };
 function readMessage(recorded: string | null, redactText: RedactText): MessageReading {
   if (recorded === null || !recorded.trim()) return { use: "absent" };
