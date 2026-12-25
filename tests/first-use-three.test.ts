@@ -71,10 +71,13 @@ describe("the checks that are chosen for a bad run", () => {
     const rules = chosen(run, compared);
     expect(passes(rules, compared)).toBe(true);
     expect(passes(rules, run)).toBe(false);
+    expect(passes(rules, runWith())).toBe(false);
   });
   test("an ID that holds two different calls is a place, also without a good run", () => {
     const post = (text: string) => call("post", { spaceId: "s1", text });
     expect(chosen(runWith([post("a"), post("a"), post("b")]))[0]).toEqual({ kind: "limit", measure: "sameCalls", tool: "post", max: 1 });
+    const inputs = ["a", "a", "b"].map(text => ({ spaceId: "s1", text }));
+    expect(calledOnce("post", inputs[0], 2, inputs)[0].rule).toEqual({ kind: "limit", measure: "sameCalls", tool: "post", max: 1 });
   });
   test("a name with a dot cannot be a path, so the whole input is compared", () => {
     const dotted = call("issue_refund", { "order.id": "1" }), rules = chosen(runWith([dotted, dotted]));

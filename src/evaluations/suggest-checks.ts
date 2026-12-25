@@ -3,8 +3,7 @@ import { callOutcome } from "./checks/call-outcome";
 import { limitCheck } from "./checks/limit";
 import { plural, shown } from "./checks/parsing";
 import { EVALUATION_LIMITS as L, type Rule, type Snapshot } from "./protocol";
-import { pathOfTheWork } from "./call-subject";
-import { selectPath } from "../verification/state-select";
+import { subjectOf } from "./call-subject";
 import { countAttempts } from "./tool-policy";
 import { parseRule } from "./validation";
 
@@ -29,10 +28,8 @@ type CountRule = Extract<Rule, { kind: "toolCount" | "limit" }>;
 const statusOf = (rule: CountRule, snapshot: Snapshot) => (rule.kind === "toolCount" ? countAttempts(rule, snapshot) : limitCheck.evaluate(rule, snapshot)).status;
 /** From the strictest to the loosest that this run still breaks. */
 function repeatLimits({ name, input, times }: Repeat, calls: readonly TimedCall[]): CountRule[] {
-  const groupBy = pathOfTheWork(input), valueOf = (given: unknown) => groupBy === null ? null : selectPath(given, groupBy).value;
-  // Two different calls with one ID show that it names a place, such as a cart, and not the work.
-  const place = groupBy !== null && calls.some(({ name: other, arguments: given }) => other === name && valueOf(given?.value) === valueOf(input) && JSON.stringify(given?.value) !== JSON.stringify(input));
-  return [...groupBy === null || place ? [] : [{ kind: "toolCount" as const, name, groupBy, max: 1 }],
+  const groupBy = subjectOf(input, calls.filter(call => call.name === name).map(call => call.arguments?.value));
+  return [...groupBy === null ? [] : [{ kind: "toolCount" as const, name, groupBy, max: 1 }],
     ...Array.from({ length: times - 1 }, (_, index) => ({ kind: "limit" as const, measure: "sameCalls" as const, tool: name, max: index + 1 }))];
 }
 
@@ -62,7 +59,7 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
     for (const repeat of repeats(calls)) {
       const { name, times } = repeat;
       if (goodCalls && repeats(goodCalls).some(item => item.name === name && item.times >= times)) continue;
-      const limit = repeatLimits(repeat, calls).find(rule => !good || statusOf(rule, good) !== "fail");
+      const limits = repeatLimits(repeat, calls), limit = !good ? limits[0] : limits.find(rule => statusOf(rule, good) === "pass") ?? limits.find(rule => statusOf(rule, good) !== "fail");
       if (!limit) continue;
       covered.add(name); blamed.add(name);
       add(limit, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
@@ -115,6 +112,10 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
       add({ kind: "tools", operation: "sequence", names: [before, after] }, true, `The good run called ${shown(before)} first.`);
     }
   }
+
+  // Limits alone would pass a run that does nothing at all.
+  const chosen = found.filter(item => item.selected), shared = goodCalls && calls ? names(goodCalls).filter(name => uses(calls, name)) : [];
+  if (shared.length && chosen.length && !chosen.some(({ rule }) => rule.kind === "calls" || rule.kind === "tools")) add({ kind: "tools", operation: "required", names: shared.slice(0, 20) }, true, "Both runs called this. Without it, a run that does nothing would pass.");
 
   if (good?.output.complete && good.output.value !== null) {
     for (const value of missingFigures(good.output.value, run.output.value ?? "")) add({ kind: "output", operation: "contains", value }, false, "The good run's response says this.");

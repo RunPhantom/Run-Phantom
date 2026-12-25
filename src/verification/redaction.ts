@@ -395,7 +395,7 @@ const BARE_VALUE = /[^\s,;&"'<>\\]*/y;
 const REST_OF_LINE = /[^\r\n]*/y;
 const QUOTED_VALUE_LENGTH = 4096;
 const namesCredential = (key: string): boolean => defaultIsSensitiveKey(key) || /[-_]pass$/i.test(key);
-const isCount = (key: string, value: string): boolean => /tokens$|tokens?[-_]count$/i.test(key) && /^\d+$/.test(value);
+const isCount = (key: string, value: string): boolean => /tokens$|tokens?[-_]count$/i.test(key) && /^\d+$/.test(value) || /[-_]pass$/i.test(key) && /^\d{1,4}$/.test(value);
 
 /**
  * Where a quoted value ends. Its own quotes carry `escapes` backslashes, and one inside it carries more: `"` holds `\"`, and `\"` holds
@@ -438,8 +438,8 @@ function scrubNamedFields(text: string): string {
   }
   return out + text.slice(position);
 }
-/** The name and password in an address of any kind, such as that of a database. */
-const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:[^\s"'<>]{1,256}@/gi;
+/** The name and password in an address of any kind, such as that of a database. A number and a slash are a port. */
+const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
 
 /**
  * Free-text credential scrub shared by team ingest and the provider summary

@@ -27,7 +27,7 @@ describe("a credential inside a sentence", () => {
   test("the text around it stays readable", () => {
     expect(scrubSecretText(`Login with {"user":"ada","password":"${PASSWORD}"} please`)).toBe('Login with {"user":"ada","password":"[REDACTED]"} please');
     expect(scrubSecretText(`connect ${DATABASE}`)).toBe("connect postgres://[REDACTED]@db.internal/app");
-    for (const plain of ['{"orderId":"4471","status":"paid"}', "max_tokens=256 and input_tokens=12", "max_tokens=null, token_count=9, if (token==null)", "see http://localhost:5947/runs and a:b@c", "The password was reset.", "ratio=3, key=order"]) expect(scrubSecretText(plain)).toBe(plain);
+    for (const plain of ['{"orderId":"4471","status":"paid"}', "max_tokens=256 and input_tokens=12", "max_tokens=null, token_count=9, if (token==null)", "see http://localhost:5947/runs and a:b@c", "The password was reset.", "docker://reg:5000/app@sha256:1f", "git+ssh://host:22/repo@v1.2", "tests_pass=12", "ratio=3, key=order"]) expect(scrubSecretText(plain)).toBe(plain);
   });
 });
 

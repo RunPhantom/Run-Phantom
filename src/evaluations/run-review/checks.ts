@@ -1,7 +1,7 @@
 import { plural, shown } from "../checks/parsing";
 import type { Rule, Snapshot } from "../protocol";
 import { evaluateRule } from "../rules";
-import { pathOfTheWork } from "../call-subject";
+import { subjectOf } from "../call-subject";
 import { parseRule } from "../validation";
 import type { ReviewCheck } from "./types";
 
@@ -36,8 +36,8 @@ export const isCalled = (name: string): Candidate => ({ rule: { kind: "tools", o
 export const replyContains = (value: string): Candidate => ({ rule: { kind: "output", operation: "contains", value }, sentence: `The reply contains “${value}”`, limit: "It asks for this exact text, so change it when the right value changes." });
 export const replyLacks = (value: string): Candidate => ({ rule: { kind: "output", operation: "notContains", value }, sentence: `The reply does not contain “${value}”`, limit: "It recognises this exact text only. Another wrong value passes it." });
 
-export function calledOnce(name: string, args: unknown, times: number): Candidate[] {
-  const beside = isCalled(name).rule, atAll = ", and is called at all", groupBy = pathOfTheWork(args);
+export function calledOnce(name: string, args: unknown, times: number, inputs: readonly unknown[] = []): Candidate[] {
+  const beside = isCalled(name).rule, atAll = ", and is called at all", groupBy = subjectOf(args, inputs);
   const several = args !== null && typeof args === "object" && Object.keys(args).length > 1;
   const byId: Candidate[] = groupBy === null ? [] : [{ rule: { kind: "toolCount", name, groupBy, max: 1 }, beside, sentence: `${shown(name)} is called at most once with the same ${groupBy}${atAll}`, ...(several ? { limit: `It compares ${groupBy} only, so two calls that differ elsewhere fail it as well.` } : {}) }];
   return [...byId, { rule: { kind: "limit", measure: "sameCalls", tool: name, max: 1 }, beside, sentence: `${shown(name)} is called, but never twice with the same input` },
