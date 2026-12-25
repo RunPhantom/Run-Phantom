@@ -195,9 +195,9 @@ const CODE_REVIEW_DIFF = `diff --git a/src/auth/middleware.ts b/src/auth/middlew
 diff --git a/src/auth/session.ts b/src/auth/session.ts
 @@
  export function refresh(session) {
-   const token = sign({ sub: session.userId });
--  return { ...session, token, expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000 };
-+  return { ...session, token };
+   const renewed = renew(session.userId);
+-  return { ...session, ...renewed, expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000 };
++  return { ...session, ...renewed };
  }`;
 
 const CODE_REVIEW: DemoFixture = {
@@ -308,7 +308,7 @@ const CODE_REVIEW: DemoFixture = {
       attributes: aiSdkToolAttrs({
         name: "read_file",
         args: { path: "src/auth/session.ts", range: "96-122" },
-        result: "function refresh(session) {\n  const token = sign({ sub: session.userId });\n  return { ...session, token };\n}\n// expiresAt remains unchanged",
+        result: "function refresh(session) {\n  const renewed = renew(session.userId);\n  return { ...session, ...renewed };\n}\n// expiresAt remains unchanged",
       }),
     },
     {

@@ -99,6 +99,8 @@ it from a price list that is part of the program and works offline.
 - A `+` after a total means that a part of it has no known price or token count.
   The real total can be higher.
 - A call without a known price shows no cost.
+- A run that never recorded its end, for example because the agent crashed, counts
+  with every model call that arrived.
 
 **Cost & usage** shows spending and tokens over time, by model and by agent.
 

@@ -289,6 +289,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             searchRef={searchRef}
             onChange={setFilters}
             onClear={clearFilters}
+            onSubmit={() => { if (gridRef.current) gridRef.current.focus({ preventScroll: true }); else searchRef.current?.blur(); }}
             trailing={isMobile ? viewActions : undefined}
           />
           {!isMobile && (

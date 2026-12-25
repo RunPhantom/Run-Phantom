@@ -31,7 +31,12 @@ export function CheckSentence({ id, rule, read, result, waiting, snapshot, facts
   const sentence = read.ok ? checkSentence(read.rule) : unfinished(rule);
   const wasEditing = useRef(false);
   useEffect(() => {
-    if (editing && !wasEditing.current) form.current?.querySelector<HTMLElement>("input:not([type=checkbox]), select, textarea, button")?.focus({ preventScroll: false });
+    if (editing && !wasEditing.current) {
+      const first = form.current?.querySelector<HTMLElement>("input:not([type=checkbox]), select, textarea, button");
+      // A new check fills in its choices, so what is left to write comes first.
+      const empty = first instanceof HTMLSelectElement ? [...form.current!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]), textarea")].find(field => !field.value) : undefined;
+      (empty ?? first)?.focus({ preventScroll: false });
+    }
     if (!editing && wasEditing.current && document.activeElement === document.body) toggle.current?.focus();
     wasEditing.current = editing;
   }, [editing]);

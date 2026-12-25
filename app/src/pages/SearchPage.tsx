@@ -80,7 +80,7 @@ export function SearchPage() {
   const [params, setParams] = useSearchParams();
   const latestParams = useRef(params), renderedQuery = useRef(params.toString());
   if (renderedQuery.current !== params.toString()) { renderedQuery.current = params.toString(); latestParams.current = params; }
-  const submitParams = useCallback((next: URLSearchParams) => { latestParams.current = next; setParams(next, { replace: true }); }, [setParams]);
+  const submitParams = useCallback((next: URLSearchParams) => { latestParams.current = next; setParams(next, { replace: true, flushSync: true }); }, [setParams]);
   const query = params.get("q") ?? "";
   const status = params.get("status") ?? "";
   const model = params.get("model") ?? "";
@@ -397,7 +397,12 @@ export function SearchPage() {
         maxLength={256}
         value={query}
         onChange={event => updateFilter("q", event.target.value)}
-        onKeyDown={event => { if (event.key === "Enter") recordSearch(); }}
+        onKeyDown={event => { 
+          if (event.key !== "Enter") return;
+          recordSearch();
+          // On to the results, so that the list shortcuts work.
+          if (gridRef.current) gridRef.current.focus({ preventScroll: true }); else event.currentTarget.blur();
+        }}
         placeholder="Errors, tools or any text"
         className={cn("pl-9", query ? "border-rp-blue pr-9" : "pr-3")}
       />
@@ -491,6 +496,7 @@ export function SearchPage() {
           label="Matching runs"
           selectable={false}
           sortable={false}
+          inputWithName
           rowHref={id => `${tracePath("/search", id)}${querySuffix}`}
           renderDetail={query.trim() ? row => matchSnippet(row as SearchResultRow) : undefined}
           detailHeight={SNIPPET_HEIGHT}

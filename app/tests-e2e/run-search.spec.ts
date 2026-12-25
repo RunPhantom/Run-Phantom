@@ -137,6 +137,30 @@ test("the results table explains each match, remembers searches and opens from t
   await expect(grid.locator(row(1))).toBeVisible();
 });
 
+test("fast typing keeps every letter, each result shows its input, and Enter moves on to the results", async ({ page, request, runPhantom }) => {
+  await seedSearchRuns(request, runPhantom.url);
+  await page.goto(`${runPhantom.url}/search`);
+  const box = page.getByLabel("Search captured runs", { exact: true }), grid = page.getByRole("grid", { name: "Matching runs", exact: true });
+  await expect(grid.locator(row(0)).locator("[data-run-input]")).toHaveText("amber-only request");
+  await box.focus();
+  await page.keyboard.type("amber-only request");
+  await expect(box).toHaveValue("amber-only request");
+  await expect(grid.locator("[data-run-id]")).toHaveCount(1);
+  await expect(page).toHaveURL(/q=amber-only\+request$/);
+  await page.keyboard.press("Enter");
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/search/${runId(0)}\\?q=amber-only\\+request$`));
+
+  await page.goto(`${runPhantom.url}/runs`);
+  const filter = page.getByLabel("Search runs", { exact: true });
+  await filter.fill("Shared");
+  await filter.press("Enter");
+  await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeFocused();
+  await expect(filter).toHaveValue("Shared");
+});
+
 test("search distinguishes loading, failures, empty workspace, and no matching results", async ({ page, request, runPhantom }) => {
   let failSearch = true;
   let releaseResponse!: () => void;

@@ -157,6 +157,18 @@ describe("snippets run as written", () => {
     oneRun();
   });
 
+  test.each([["TypeScript", process.execPath, "named.ts", typescriptSnippet], ["Python", "python3", "named.py", pythonSnippet]] as const)("%s names every step after the test run that started it", async (language, program, name, snippet) => {
+    if (language === "Python" && !posix) return;
+    const file = path.join(workdir, name);
+    writeFileSync(file, snippet(endpoint()));
+    for (const [id, expected] of [["exec-run-1", "exec-run-1"], ["", undefined]] as const) {
+      received = [];
+      expect(await run([program, file], { RUNPHANTOM_RUN_ID: id })).toEqual({ status: 0, stderr: "" });
+      const spans = received.flatMap(({ body }) => parseOtlpRequest(body));
+      expect(spans.map(span => span.attributes["runphantom.event.id"])).toEqual([expected, expected]);
+    }
+  });
+
   test.each([["TypeScript", process.execPath, "tool.ts", typescriptSnippet, /^\/\/ (?=await run| {2}"gen|\})/gm, "startedAt"], ["Python", "python3", "tool.py", pythonSnippet, /^# (?=run\.step| {4}"gen|\})/gm, "started"]] as const)("%s keeps the tool call that it shows in the same run", async (language, program, name, snippet, comment, started) => {
     if (language === "Python" && !posix) return;
     received = [];

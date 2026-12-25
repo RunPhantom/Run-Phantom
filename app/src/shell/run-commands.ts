@@ -4,6 +4,8 @@ import type { Run } from "../utils/types";
 import type { PaletteCommand, PaletteStatus } from "./commands";
 import { matchesWords } from "./palette-model";
 
+type ListedRun = Run & { input_preview?: string | null };
+
 export const RECENT_RUN_LIMIT = 8;
 /** Older runs listed for a typed query; the Search fallback below them finds the rest. */
 export const MATCHING_RUN_LIMIT = 20;
@@ -30,22 +32,24 @@ export function recentRuns(runs: readonly Run[] | undefined): Run[] {
   return newestFirst(runs ?? []).slice(0, RECENT_RUN_LIMIT);
 }
 
-/** Every name a run is known by, including a captured name the display name hides, plus agent, model and id. */
-function runSearchText(run: Run): string {
-  return [...new Set([runDisplayName(run), run.display_name, run.event_name, run.name, run.agent, run.model, run.id])]
+/** Every name a run is known by, including a captured name the display name hides, plus its input, agent, model and id. */
+function runSearchText(run: ListedRun): string {
+  return [...new Set([runDisplayName(run), run.display_name, run.event_name, run.name, run.input_preview, run.agent, run.model, run.id])]
     .filter(Boolean).join(" ");
 }
 
+const shorten = (text: string): string => text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+
 /** `latest` returns the freshest copy of the run so details and status do not go stale while the palette is open. */
-export function runCommand(run: Run, group: string, order: number, latest: (run: Run) => Run = item => item): PaletteCommand {
+export function runCommand(run: ListedRun, group: string, order: number, latest: (run: Run) => Run = item => item): PaletteCommand {
   const agent = run.agent ?? null;
-  const name = runDisplayName(run);
+  const name = runDisplayName(run), input = run.input_preview && run.input_preview !== name ? shorten(run.input_preview) : null;
   return {
     id: `run:${run.id}`,
     group,
     runId: run.id,
     label: name,
-    detail: () => [agent && agent !== name ? agent : null, ago(latest(run).last_updated_at)].filter(Boolean).join(" · "),
+    detail: () => [input, agent && agent !== name ? agent : null, ago(latest(run).last_updated_at)].filter(Boolean).join(" · "),
     keywords: [run.id, ...(agent ? [agent] : []), ...(run.model ? [run.model] : [])],
     searchText: runSearchText(run),
     status: () => statusOf(latest(run)),
