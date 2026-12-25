@@ -70,6 +70,13 @@ test("a held owner lock refuses without creating an owner row", async () => {
   try { const attempted = await launch(); expect(attempted.receipt.status).toBe("refused"); expect(attempted.receipt.reason).toBe("occupied"); const db = new Database(file); try { expect(db.query("SELECT * FROM coding_hook_owner").all()).toEqual([]); } finally { db.close(); } }
   finally { holder.close(); }
 }, CHILD_TEST_MS);
+test("another start that is only trying the lock does not refuse this one", async () => {
+  // On its way to the exclusive lock, every start holds a shared one for a moment.
+  const other = new Database(codingHookOwnerLockPath(file)); other.exec("BEGIN"); other.query("SELECT count(*) FROM sqlite_master").get();
+  const timer = setTimeout(() => other.close(), 60);
+  try { const lease = await acquireCodingHookOwner(file); expect(lease.isActive()).toBe(true); await lease.release(); }
+  finally { clearTimeout(timer); other.close(); }
+});
 test("a second lease in the same process refuses, and release is idempotent and permits recovery", async () => {
   const lease = await acquireCodingHookOwner(file); expect(lease.isActive()).toBe(true);
   let error: unknown; try { await acquireCodingHookOwner(file); } catch (caught) { error = caught; } expect((error as CodingHookOwnerRefusal).reason).toBe("occupied"); expect(lease.isActive()).toBe(true);

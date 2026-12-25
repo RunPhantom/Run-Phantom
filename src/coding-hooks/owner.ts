@@ -28,6 +28,23 @@ export function codingHookOwnerLockPath(databasePath: string, namespace: OwnerLe
   if (namespace !== "coding-hooks" && namespace !== "prompt-comparisons") throw new CodingHookOwnerRefusal("invalid_owner_path");
   return ownerPath(databasePath).file + (namespace === "coding-hooks" ? ".hook-owner.lock" : ".comparison-owner.lock");
 }
+const CONTENTION_MS = 500;
+/**
+ * SQLite takes a shared lock on the way to an exclusive one, so two owners that start at the same moment can refuse each
+ * other while nobody holds the lock. A lock that stays taken belongs to a live owner. The pause is random, because two
+ * equal ones would meet again.
+ */
+async function takeLock(lock: Database, signal?: AbortSignal): Promise<void> {
+  for (const deadline = performance.now() + CONTENTION_MS; ;) {
+    try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); return; }
+    catch (error) {
+      if ((error as { code?: string }).code !== "SQLITE_BUSY") throw new CodingHookOwnerRefusal("unavailable");
+      if (performance.now() >= deadline) throw new CodingHookOwnerRefusal("occupied");
+    }
+    await new Promise(resolve => setTimeout(resolve, 5 + Math.random() * 45));
+    if (signal?.aborted) throw new CodingHookOwnerRefusal("aborted");
+  }
+}
 export async function acquireCodingHookOwner(databasePath: string, signal?: AbortSignal, namespace: OwnerLeaseNamespace = "coding-hooks"): Promise<CodingHookOwnerLease> {
   const before = ownerPath(databasePath), lockPath = codingHookOwnerLockPath(before.file, namespace);
   if (signal?.aborted) throw new CodingHookOwnerRefusal("aborted");
@@ -43,8 +60,7 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
     return releasing;
   };
   try {
-    try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
-    catch (error) { throw new CodingHookOwnerRefusal((error as { code?: string }).code === "SQLITE_BUSY" ? "occupied" : "unavailable"); }
+    await takeLock(lock, signal);
     try { held = lstatSync(lockPath); } catch { throw new CodingHookOwnerRefusal("occupied"); }
     // An uninstall can delete the file while it is opened here. Then the name leads to another file, whose lock is still free.
     let second: Database | undefined;
