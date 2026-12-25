@@ -3,7 +3,8 @@ import { afterOthers, isCutStructure, isEmptyReply, isOtherSpeaker, isWordless }
 import { modelCallsOf, type ToolEvidenceSpan } from "./requested-tools";
 import { finishReasons, expandIndexed } from "./run-review/conversation";
 import { HIDDEN, isReplyText, isResponseKey } from "./tool-requests";
-import type { Snapshot } from "./protocol";
+import { EVALUATION_LIMITS as L, type Snapshot } from "./protocol";
+import { bytes } from "./snapshot-text";
 import { isToolName } from "./validation-primitives";
 
 type Fields = Record<string, unknown>;
@@ -15,6 +16,8 @@ const BLOCK = /^(?:text|output_text|input_text|refusal|image\w*|document|file)$/
 const isStructure = (value: unknown): boolean => Array.isArray(value) ? value.length > 0 && value.every(item => isStructure(item))
   : isFields(value) && (typeof value.role === "string" && ["content", "parts", "tool_calls"].some(key => Object.hasOwn(value, key)) || typeof value.type === "string" && (BLOCK.test(value.type) || isWordless(value)) || isFields(value.functionCall) || isFields(value.function_call));
 
+/** Traceloop writes what the model thought as a message with a role of its own. */
+const isThought = (item: Fields): boolean => item.thought === true || typeof item.role === "string" && /^(?:thinking|reasoning)$/i.test(item.role);
 /** Collects what the model said in a response. What it only thought, what a tool received or returned and what others said is left out. */
 function collect(value: unknown, inText: boolean, found: Set<string>, depth = 0): void {
   if (depth > MAX_DEPTH || value === null) return;
@@ -24,7 +27,7 @@ function collect(value: unknown, inText: boolean, found: Set<string>, depth = 0)
     if (typeof read === "string" || !read || inText && !isStructure(read)) { if (inText || typeof read === "string") found.add(typeof read === "string" && !inText ? read : value); return; }
     collect(read, false, found, depth + 1);
   } else if (Array.isArray(value)) for (const item of afterOthers(value)) { if (typeof item === "object" || inText) collect(item, inText, found, depth + 1); }
-  else if (isFields(value) && value.thought !== true && !isWordless(value) && !isOtherSpeaker(value)) {
+  else if (isFields(value) && !isThought(value) && !isWordless(value) && !isOtherSpeaker(value)) {
     for (const [key, inner] of Object.entries(value)) if (TEXT_KEY.test(key)) collect(inner, true, found, depth + 1); else if (typeof inner === "object" && (key === "kwargs" || !ASIDE.test(key))) collect(inner, false, found, depth + 1);
   }
 }
@@ -54,6 +57,7 @@ export interface WordSpan {
   /** An exporter dropped events that held a part of the text. */
   cut: () => boolean;
 }
+const asksFor = ({ span, asked }: { span: ToolEvidenceSpan; asked: readonly unknown[] }): boolean => asked.length > 0 || /^(?:tool|function)/i.test(finishReasons(span.attributes ?? {}).at(-1) ?? "");
 interface Reply { value: string | null; spanId: string | null; agents: readonly string[] }
 type EarlierText = NonNullable<Snapshot["earlierText"]>;
 type Item = EarlierText["items"][number];
@@ -84,20 +88,27 @@ function listed(attributes: Fields | null): Array<{ text: string; early: boolean
  */
 export function earlierText(requests: readonly ToolEvidenceSpan[], spans: ReadonlyMap<string, WordSpan>, reply: Reply, tools: ReadonlyArray<{ startedAt: number | null }>, clean: (text: string) => string | null, noModel: boolean): EarlierText {
   const calls = modelCallsOf(requests).flatMap(call => { const at = spans.get(call.span.id); return at ? [{ ...call, at }] : []; });
-  const items: Item[] = [], whole = reply.value?.trim() ?? "", texts = new Map<string, number>();
+  const items: Item[] = [], whole = reply.value?.trim() ?? "", texts = new Map<string, number>(), certain = new Set<string>(), open = new Set<string>();
   // Without any model call, nothing shows what the agent wrote around its tools.
-  let complete = !(noModel && tools.length > 0);
+  let complete = !(noModel && tools.length > 0), room = L.MAX_EARLIER_TEXT_BYTES;
   const add = (text: string, item: Omit<Item, "text">) => {
-    if (text.trim() === whole || items.some(other => other.text.includes(text.trim()) && (item.unsure || !other.unsure))) return;
-    const safe = clean(text);
-    if (safe === null) { complete = false; return; }
-    texts.set(safe, [...safe].length); items.push({ ...item, text: safe });
+    const own = text.trim();
+    if (own === whole || certain.has(own) || item.unsure && open.has(own)) return;
+    const safe = clean(text), kept: Item | null = safe === null ? null : { ...item, text: safe };
+    room -= kept ? bytes(JSON.stringify(kept)) + 1 : 0;
+    if (!kept || room < 0) { complete = false; return; }
+    (item.unsure ? open : certain).add(own); texts.set(kept.text, [...kept.text].length); items.push(kept);
   };
   const lastAgent = calls.reduce<WordSpan | undefined>((last, { at }) => !last || (at.ended ?? Infinity) >= (last.ended ?? Infinity) ? at : last, undefined)?.agent;
   const own = new Set([...reply.agents, lastAgent].filter(agent => agent !== undefined));
+  // When the newest call began that was told of a text, and the newest one whose input nobody recorded.
+  const toldAt = new Map<string, number>();
+  let blindAt = -Infinity;
+  const inputs = calls.some(call => !asksFor(call)) ? calls : [];
+  for (const { at } of inputs) { const began = at.started ?? 0, told = at.told(); if (told === null) blindAt = Math.max(blindAt, began); else for (const text of told) toldAt.set(text.trim(), Math.max(toldAt.get(text.trim()) ?? -Infinity, began)); }
+  const newest = Math.max(-Infinity, ...calls.map(({ at }) => at.started ?? Infinity)), newestTool = tools.reduce((last, { startedAt }) => Math.max(last, startedAt ?? Infinity), -Infinity);
   for (const { span, at, asked, silent, unreadable } of [...calls].sort((a, b) => (a.at.started ?? 0) - (b.at.started ?? 0))) {
-    const asks = asked.length > 0 || /^(?:tool|function)/i.test(finishReasons(span.attributes ?? {}).at(-1) ?? "");
-    const follows = at.ended === null || calls.some(({ at: other }) => other !== at && (other.started ?? Infinity) >= at.ended!) || tools.some(({ startedAt }) => (startedAt ?? Infinity) >= at.ended!);
+    const asks = asksFor({ span, asked }), ended = at.ended ?? -Infinity, follows = newest >= ended && newest > (at.started ?? 0) || newestTool >= ended;
     const { words, lost } = wordsOf(span, asks, asked.some(call => call.name !== null));
     const cut = silent || lost || unreadable || at.cut() || Object.entries(span.attributes ?? {}).some(([key, value]) => isResponseKey(key) && isCutStructure(value, key));
     // The words of the last call are the reply, whatever it recorded.
@@ -106,8 +117,8 @@ export function earlierText(requests: readonly ToolEvidenceSpan[], spans: Readon
     const other = !own.has(at.agent), name = firstText(...asked.map(call => call.name)), place = { spanId: span.id, at: at.started ?? 0, ...(name && isToolName(name) && clean(name) === name ? { before: name } : {}) };
     if (asks) for (const text of words) add(text, { ...place, ...(other || WRITTEN_REQUEST.test(text) ? { unsure: true as const } : {}) });
     else if (follows) {
-      const later = calls.filter(call => call.at !== at && (call.at.started ?? 0) >= (at.ended ?? Infinity)).map(call => call.at.told());
-      for (const text of words) if (later.some(told => told === null || told.some(message => message.includes(text.trim())))) add(text, { ...place, unsure: true });
+      const told = [words.join("\n"), words.join("")].some(text => (toldAt.get(text.trim()) ?? -Infinity) >= ended);
+      for (const text of words) if (told || blindAt >= ended && blindAt > (at.started ?? 0) || (toldAt.get(text.trim()) ?? -Infinity) >= ended) add(text, { ...place, unsure: true });
     }
   }
   for (const id of reply.agents) {

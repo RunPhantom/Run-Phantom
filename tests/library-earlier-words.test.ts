@@ -157,6 +157,10 @@ describe("words that are not for the user", () => {
     const steps = (words: string) => [root, inner(20, 1, 120), inside(chat(2, 2, 80, "tool-calls", [said(words), asked]), 20), tool(3, 81, 110, 20), inner(21, 121, 295), inside(answer, 21)];
     expect(judged(...steps(PROMISE)).status).toBe("inconclusive"); expect(judged(...steps("I will look that up.")).status).toBe("pass");
   });
+  test("a thought that Traceloop writes as a message does not count", () => {
+    const steps = LIBRARIES["Anthropic SDK"]("I will look that up.").map(step => step.id !== 2 ? step : { ...step, values: { ...Object.fromEntries(Object.entries(step.values).map(([key, value]) => [key.replace("completion.0", "completion.1"), value])), "gen_ai.completion.0.role": "thinking", "gen_ai.completion.0.content": PROMISE } });
+    expect(verdict(rule, steps)).toBe("pass"); expect(verdict(without("look that up"), steps)).toBe("fail");
+  });
   test("a request that the model writes as text is not what a user reads", () => {
     expect(judged(root, chat(2, 1, 80, "stop", [said("Thought: I need the order.\nAction: track_order\nAction Input: money back")]), { ...tool(3, 81, 110), values: { ...tool(3, 81, 110).values } }, answer).status).not.toBe("fail");
   });

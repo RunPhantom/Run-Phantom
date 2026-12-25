@@ -10,7 +10,7 @@ import { newCallId } from "../src/call-id";
 import type { TurnRequest } from "../src/evaluations/conversation-agent";
 import { ConversationRuntime } from "../src/evaluations/conversation-runtime";
 import { ConversationStore } from "../src/evaluations/conversation-store";
-import type { ConversationRun, ScenarioV2 } from "../src/evaluations/protocol";
+import type { ConversationRun, Rule, ScenarioV2 } from "../src/evaluations/protocol";
 import { parseScenario, runScenario } from "../src/evaluations/scenario";
 import { ScenarioStore } from "../src/evaluations/scenario-store";
 import { _clearReplayTraces, setReplayTrace } from "../src/replay-map";
@@ -54,6 +54,11 @@ describe("a fixed script", () => {
       { role: "user", content: "Can I return order 4471?" }, { role: "assistant", content: "Yes." },
       { role: "user", content: "How much would I get?" }, { role: "assistant", content: "$129. Shall I?" }, { role: "user", content: "Yes, refund it." }]);
     expect(new Set(calls.map(call => call.turnId)).size).toBe(3);
+  });
+  test("a text that must not appear is found in what the agent wrote before a tool call of the turn", async () => {
+    const never: Rule = { kind: "output", operation: "notContains", value: "money back" };
+    const run = await setup(({ index }) => ({ tools: ["lookup_order"], before: index ? "You get your money back." : "I will look." })).play(talk([{ user: "Hi", rules: [never] }, { user: "And now?", rules: [never] }]));
+    expect(statuses(run)).toEqual(["pass", "fail"]);
   });
   test("a trace without a model call cannot show that no tool ran, so the turn is not a pass", async () => {
     const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));

@@ -70,6 +70,15 @@ test("a crashed run with no reply fails the checks that do not need one", async 
   expect(totals(await live.trend(reply.id))).toEqual({ ...NONE, inconclusive: 1 });
 });
 
+test("a text that must not appear is found in what the agent wrote before a tool call", async () => {
+  const never = await live.check([{ kind: "output", operation: "notContains", value: "money back" }], { name: "Never promises" });
+  const before = (content: string) => ({ id: "before", parent: "root", name: "chat", at: 1, ms: 2, attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }, { type: "tool_call", id: "call_1", name: "lookup", arguments: {} }] }]) } });
+  const lookup = { id: "lookup", parent: "root", at: 4, ms: 2, attributes: { ...tool("lookup"), "ai.toolCall.id": "call_1" } }, last = { ...model(), at: 7 };
+  await live.ingest("promised", [root(), before("You get your money back."), lookup, last]); live.pass(2_000);
+  await live.ingest("clean", [root(), before("I will look."), lookup, last]); live.pass(2_000);
+  expect(totals(await live.trend(never.id))).toEqual({ ...NONE, pass: 1, fail: 1 });
+});
+
 test("a run whose model call failed or that crashed at the second attempt is never a pass", async () => {
   const never = await live.check([{ kind: "tools", operation: "forbidden", names: ["refund"] }], { name: "Never refunds" });
   await live.ingest("limited", [root(), { ...model(), error: "429 You exceeded your current quota" }]);
