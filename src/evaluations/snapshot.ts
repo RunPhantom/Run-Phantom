@@ -2,6 +2,7 @@ import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { libraryConversation } from "../spans/adapters/library-messages";
+import { handoffTool } from "../spans/adapters/openinference";
 import { genAiTextContent, lastGenAiReply, replyAfterTools } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
@@ -423,7 +424,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     // Some adapters fall back to the span label when an explicit identity is empty or absent.
     const recorded = [...TOOL_NAME_ALIASES, ...(view.attrs["traceloop.span.kind"] === "tool" ? ["traceloop.entity.name"] : [])]
       .filter((key) => Object.hasOwn(view.attrs, key));
-    const unnamed = !recorded.length && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
+    const unnamed = !recorded.length && handoffTool(view.attrs, view.row.name) === null && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
     if (!isToolName(name) || unnamed || recorded.some((key) => view.attrs[key] !== name)) {
       name = null; truncated = true;
       warn("A tool name is missing, invalid or ambiguous. Checks that depend on it may be inconclusive.");
