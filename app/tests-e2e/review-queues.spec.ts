@@ -52,8 +52,9 @@ test("actual review component persists A/B drafts, immediately approves newest e
   await page.getByRole("button",{ name:"Create a review queue",exact:true }).click();
   await page.getByRole("textbox",{ name:"New queue name" }).fill("Checkout curation");
   await page.getByRole("button",{ name:"Create queue",exact:true }).click();
-  const queues = await (await request.get("/api/review-queues")).json() as ReviewQueue[];
-  const queue = queues.find(value=>value.name==="Checkout curation")!;
+  const created = async()=>(await (await request.get("/api/review-queues")).json() as ReviewQueue[]).find(value=>value.name==="Checkout curation");
+  await expect.poll(created).toBeDefined();
+  const queue = (await created())!;
   await page.getByRole("combobox",{ name:"Source run",exact:true }).selectOption("source-a");
   await page.getByRole("button",{ name:"Add to queue",exact:true }).click();
   await expect(page.getByRole("region",{ name:"Captured run",exact:true })).toContainText('"status":"paid"');
