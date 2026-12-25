@@ -175,6 +175,10 @@ describe("isolated team store", () => {
     expect(store.metrics(scope).traces).toMatchObject({ total: 1, running: 1, failed: 0, terminal: 0 });
     expect((await store.searchRuns(scope, { q: "SEARCH_USER_CANARY" })).items).toHaveLength(1);
     submit([{ ...root, endTimeUnixNano: "1800000001000000000" }]);
+    // As in the local app, only the step that stands for the whole run decides whether the run failed.
+    expect(store.getRun(scope, traceId).run).toMatchObject({ status: "completed", errorCount: 1 });
+    expect(store.metrics(scope).traces).toMatchObject({ total: 1, running: 0, completed: 1, failed: 0, terminal: 1 });
+    submit([{ ...root, status: { code: 2 }, endTimeUnixNano: "1800000001000000000" }]);
     expect(store.getRun(scope, traceId).run.status).toBe("failed");
     expect(store.metrics(scope).traces).toMatchObject({ total: 1, running: 0, failed: 1, terminal: 1 });
   });

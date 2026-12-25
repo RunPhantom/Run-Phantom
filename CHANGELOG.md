@@ -309,6 +309,28 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Runs of LangChain and LangGraph agents that are traced with OpenInference can be
+  checked. The question and the reply are read from the model calls. Before, the
+  whole state of the graph stood in for both and was often shown as redacted. If
+  the graph changes or replaces what the model wrote, checks of the reply stay
+  open. A case that was saved with the state as its input needs the question instead.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
+- A case made from a run that does not show its question now asks for the input.
+  It used to be saved without one, could never be checked and blocked the release.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
+- Run Phantom can be updated while it runs. The installer no longer stops with
+  "text file is busy" or changes the pages of the running service, and says when a
+  restart is needed.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
+- A shared project shows a run that finished although a tool failed as completed
+  with errors, as the local app does, and no longer as failed.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
+- `eval run` and `eval exec` refuse a baseline that an older version graded before
+  your agent runs. With a report file, the log also names the cases that failed.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
+- Repeated errors of LangChain agents are counted together. The lines of code in
+  the traceback behind the error are no longer compared.
+  ([#324](https://github.com/RunPhantom/Run-Phantom/pull/324))
 - **Create regression case** suggests checks that an agent cannot pass by doing
   nothing. A check on a tool that failed or ran too often now comes with one that
   the tool is called, and works. Suggestions also no longer fail a run that makes

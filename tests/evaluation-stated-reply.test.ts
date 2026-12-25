@@ -21,7 +21,7 @@ const status = (rule: Rule, snapshot: Snapshot) => evaluateRule(rule, snapshot).
 describe("a graph that states its reply and then makes a title", () => {
   test("is judged by the reply, in each form of a message", () => {
     const constructed = { lc: 1, type: "constructor", id: ["langchain", "schema", "messages", "AIMessage"], kwargs: { content: REPLY, type: "ai", tool_calls: [] } };
-    for (const output of [state(human, ai(REPLY)), state(human, ai([{ type: "text", text: REPLY }])), state(constructed), JSON.stringify({ outputs: { messages: [constructed] } }), JSON.stringify([{ role: "user", content: QUESTION }, { role: "assistant", content: REPLY }]), REPLY, JSON.stringify(REPLY), JSON.stringify({ answer: REPLY })]) {
+    for (const output of [state({ type: "human", data: { content: QUESTION, type: "human" } }, { type: "ai", data: { content: REPLY, response_metadata: { finish_reason: "stop" } } }), state(human, ai(REPLY)), state(human, ai([{ type: "text", text: REPLY }])), state(constructed), JSON.stringify({ outputs: { messages: [constructed] } }), JSON.stringify([{ role: "user", content: QUESTION }, { role: "assistant", content: REPLY }]), REPLY, JSON.stringify(REPLY), JSON.stringify({ answer: REPLY })]) {
       const captured = titled(output);
       expect(captured.output).toMatchObject({ value: REPLY, spanId: "answer", source: "terminalGeneration", complete: true });
       expect([status(without("cannot be refunded"), captured), status(response("contains", "42"), captured)]).toEqual(["fail", "pass"]);
@@ -30,7 +30,7 @@ describe("a graph that states its reply and then makes a title", () => {
   test("cannot be checked when the title stands beside the messages", () => {
     const captured = titled(JSON.stringify({ messages: [human, ai(REPLY)], title: TITLE }));
     expect(captured.output).toMatchObject({ value: null, source: "unavailable" });
-    expect(captured.warnings.join(" ")).toContain("holds the texts of two model calls");
+    expect(captured.warnings.join(" ")).toContain("does not show which model call wrote the reply");
     expect(status(without("cannot be refunded"), captured)).toBe("inconclusive");
   });
   test("keeps the last call when the state holds something of it, or does not say which call replied", () => {

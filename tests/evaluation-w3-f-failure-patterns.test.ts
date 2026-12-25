@@ -63,6 +63,12 @@ test("the message of the newest run is sent word for word only on request, and a
   expect((await live.call("GET", "/api/evaluations/failures?days=7&messages=yes")).status).toBe(400);
 });
 
+test("the traceback behind an error is not shown, because its lines can hold a secret", async () => {
+  await failed("traced", `RateLimitError('Too many requests')Traceback (most recent call last):\n  File "/app/shop.py", line 7, in ask\n    client = Client(api_key="quiet-horse-4471")\n`, {}, live.now - 1_000);
+  const { body } = await live.call<FailurePatterns>("GET", "/api/evaluations/failures?days=7&messages=1");
+  expect(body.groups.map(({ message, messageUse }) => [messageUse, message])).toEqual([["compared", "RateLimitError('Too many requests')"]]);
+});
+
 test("a secret inside an error message reaches neither the tables of this feature nor the page", async () => {
   const secret = ["sk", "proj", "Qm9vZ1kXy77LmPqRsTuVwXyZ"].join("-"), quiet = "correcthorsebatterystaple";
   await live.call("POST", "/api/evaluations/standing-checks", { name: "Clean", agent: null, enabled: true, rules: [{ kind: "errors", max: 0 }, { kind: "tools", operation: "forbidden", names: ["issue_refund"] }] });

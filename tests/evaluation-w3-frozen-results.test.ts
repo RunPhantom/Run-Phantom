@@ -50,6 +50,10 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["The run took 50 ms. The limit is 60.", "Recorded durationMs 50 is within the declared maximum 60"],
   ["The run took 90 ms. The limit is 60.", "Recorded durationMs 90 exceeds the declared maximum 60"],
   ["No step failed.", "Compared recorded error spans with the declared maximum"],
+  ["A step is missing or never ended. Such a run can fail a check but never pass one.", "Captured trace evidence is incomplete; finished-run checks cannot be certified."],
+  ["It is not clear which step holds the reply of the agent. Choose the response step.", "No unambiguous terminal main-agent response is captured; select the response span."],
+  ["The run recorded another input than this case has.", "Candidate input does not match the frozen case input"],
+  ["It is not clear what the run was asked. Record the input and the reply on one step around your agent.", "Case or candidate input is unavailable"],
   ["The trace has no finished end, so later steps may be missing.", "Captured trace is incomplete; a finished-run outcome cannot be certified"],
 ];
 /** What an older build would have written: saved rows hold JSON text, and reports hold reasons inside longer text. */

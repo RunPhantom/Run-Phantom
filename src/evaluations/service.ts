@@ -43,6 +43,12 @@ function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
     evaluatorVersion: evaluatorVersion(rule), score: null, reason,
     actual: null, expected: rule, spanIds: [], redacted: false, truncated: false });
 }
+/** Why the input of a run says nothing about its case, and what to do about it. */
+function unmatched({ inputMatch, case: item }: CaseResult): string {
+  return inputMatch === "mismatch" ? "The run recorded another input than this case has."
+    : item.input === null ? "This case has no input, so no run can be compared with it. Edit the case and write what the agent is asked."
+      : "It is not clear what the run was asked. Record the input and the reply on one step around your agent.";
+}
 export function aggregate(experiment: Experiment): void {
   for (const result of experiment.results) result.status = fold(result.checks.map((check) => check.status));
   // A case without a result is unknown. Leaving it out of the counts would make the rest look like a full pass.
@@ -308,7 +314,7 @@ export class EvaluationService {
         const rule = result.case.rules[i];
         let check: RuleResult;
         const kept = job.finishedChecks?.get(result.caseId)?.[i];
-        if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
+        if (result.inputMatch !== "match") check = pending(rule, unmatched(result));
         else if (kept) check = kept;
         // No answer about this run could count as a pass, so nobody pays for one.
         else if (rule.kind === "rubric" && job.frozenCaseIds?.has(result.caseId) && endingUnknown(result.snapshot)) check = pending(rule, UNKNOWN_ENDING);

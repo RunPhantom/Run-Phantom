@@ -7,11 +7,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
+  renameSync,
   rmSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findRecordedDaemon } from "../src/daemon-process";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD_DIR = path.join(REPO_ROOT, "build", "bun");
@@ -91,6 +94,31 @@ async function waitForHealth(baseUrl: string, timeoutMs = 15_000): Promise<void>
   throw new Error(`Run Phantom did not become healthy at ${baseUrl}`);
 }
 
+/** Puts the new file in place of the old one in one step. A program that is running cannot be written to, and keeps the file it started from. */
+export function installBinary(from: string, target: string): void {
+  // A link stays a link, and the file behind it is replaced.
+  const to = existsSync(target) ? realpathSync(target) : target;
+  const staged = `${to}.${process.pid}.new`;
+  try {
+    copyFileSync(from, staged);
+    if (process.platform !== "win32") chmodSync(staged, 0o755);
+    renameSync(staged, to);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    if (process.platform === "win32" && existsSync(to)) throw new Error(`${to} could not be replaced. Run "runphantom stop", then install again.`, { cause: error });
+    throw error;
+  }
+}
+
+/** The check starts a service of its own. In the home folder of the user, it would replace the pages that a running Run Phantom serves. */
+export const smokeEnvironment = (scratch: string, port: number): Record<string, string | undefined> =>
+  ({ ...process.env, HOME: scratch, USERPROFILE: scratch, RUNPHANTOM_PORT: String(port), RUNPHANTOM_DB_PATH: path.join(scratch, "runphantom.db") });
+
+/** What to do so that the new build is really used, or null. */
+export async function restartNotice(stateDir: string): Promise<string | null> {
+  return (await findRecordedDaemon(stateDir)).pid === null ? null : 'Run Phantom is still running with the previous build. Run "runphantom stop" and then "runphantom" to use the new one. Your runs are kept.';
+}
+
 async function main(): Promise<void> {
   const args = parseArgs();
   const target = hostTarget();
@@ -102,21 +130,20 @@ async function main(): Promise<void> {
 
   mkdirSync(args.installDir, { recursive: true });
   const installedBinary = path.join(args.installDir, `runphantom${extension}`);
-  copyFileSync(builtBinary, installedBinary);
-  if (process.platform !== "win32") chmodSync(installedBinary, 0o755);
+  installBinary(builtBinary, installedBinary);
   console.log(`[install-local] installed ${installedBinary}`);
 
-  if (args.skipSmoke) return;
+  if (!args.skipSmoke) await smokeTest(installedBinary, args.port);
+  const notice = await restartNotice(path.join(os.homedir(), ".runphantom"));
+  if (notice) console.log(`[install-local] ${notice}`);
+}
 
+async function smokeTest(installedBinary: string, port: number): Promise<void> {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "runphantom-smoke-"));
-  const baseUrl = `http://127.0.0.1:${args.port}`;
+  const baseUrl = `http://127.0.0.1:${port}`;
   const daemon = spawn(installedBinary, ["serve"], {
     cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      RUNPHANTOM_PORT: String(args.port),
-      RUNPHANTOM_DB_PATH: path.join(scratch, "runphantom.db"),
-    },
+    env: smokeEnvironment(scratch, port),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let logs = "";
@@ -154,7 +181,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(error => {
+if (import.meta.main) main().catch(error => {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });

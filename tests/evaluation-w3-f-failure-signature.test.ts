@@ -81,6 +81,21 @@ describe("message text", () => {
       for (const result of results) expect(result).toMatchObject({ pattern: frame.replace("X", `{${kind}}`) });
     }
   });
+  test("the traceback behind an error is not part of the message", () => {
+    const said = "RateLimitError('Error code: 429 - Rate limit reached')", trace = (line: number) => `Traceback (most recent call last):\n\n  File "/app/auth/keys.py", line ${line}, in post\n    return self.request(\n    ...<53 lines>...\n    )\n`;
+    expect(keyOf(sign(said + trace(12)))).toBe(keyOf(sign(said)));
+    expect(keyOf(sign(`${said}\n${trace(90)}`))).toBe(keyOf(sign(said)));
+    expect(keyOf(sign("RateLimitError('Error code: 429 - Quota reached')" + trace(12)))).not.toBe(keyOf(sign(said)));
+    // The error that the traceback ends with can be the cause, so another one is another failure.
+    const caused = (cause: string) => keyOf(sign(`Tool refund failed\n${trace(12)}${cause}\n`));
+    expect(caused("ValueError: order is frozen")).toBe(caused("ValueError: order is frozen"));
+    expect(caused("ValueError: order is frozen")).not.toBe(caused("ConnectionError: bank refused"));
+    const grouped = (cause: string) => keyOf(sign(`Tools failed (1 sub-exception)\n${trace(12)}    | Traceback (most recent call last):\n    |   File "/app/shop.py", line 3, in run\n    | ${cause}\n    +------------------------------------\n`));
+    expect(grouped("ValueError: order is frozen")).not.toBe(grouped("ConnectionError: bank refused"));
+    // Without the error in front of it, the traceback is all that is known, and this one has a gap.
+    expect(sign(trace(12)).grouped).toBe(false);
+    expect(sign(`RateLimitError('Error code: 429 - Rate ...')${trace(12)}`)).toEqual({ grouped: false, reason: "cutShort" });
+  });
   test("a URL is hidden but still compared", () => {
     const [declined, duplicate] = ["declined", "duplicate"].map(reason => sign(`Refund failed, see https://x.example.com/errors/${reason}`));
     expect(declined).toMatchObject({ pattern: `Refund failed, ${HIDDEN}` });

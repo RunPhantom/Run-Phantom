@@ -355,3 +355,26 @@ test("a case cannot be saved before the agent of its run is known", async ({ pag
   await expect(button).toBeEnabled();
   await saveCase(page, "Support agent cases", 2);
 });
+
+test("a run that does not show its question asks for it, so no case is saved that can never be checked", async ({ page, request, runPhantom: { url } }) => {
+  const traceId = "0000000000000000000000000000a0ff", at = (ms: number) => String(BigInt(1_797_000_000_000 + ms) * 1_000_000n), text = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const agent = (id: string, name: string, start: number, reply: string) => ({ traceId, spanId: id.padStart(16, "0"), parentSpanId: "1".padStart(16, "0"), name, kind: 1, status: { code: 1 }, startTimeUnixNano: at(start), endTimeUnixNano: at(start + 90),
+    attributes: [text("openinference.span.kind", "AGENT"), text("input.value", `Task of the ${name}`), text("output.value", reply)] });
+  const workflow = { traceId, spanId: "1".padStart(16, "0"), name: "workflow", kind: 1, status: { code: 1 }, startTimeUnixNano: at(0), endTimeUnixNano: at(300), attributes: [text("openinference.span.kind", "CHAIN")] };
+  expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [workflow, agent("2", "triage", 10, "Refund"), agent("3", "refunds", 150, "Done.")] }] }] } })).ok()).toBe(true);
+  await page.goto(`${url}/evaluations/cases/new?runId=${traceId}`);
+  await expect(evidence(page)).toContainText("It is not clear what this run was asked.");
+  await addCheck(page, "No step fails");
+  await caseEditor(page).getByRole("textbox", { name: "Case name", exact: true }).fill("Refund goes through");
+  const save = page.getByRole("button", { name: "Save case" }), input = caseEditor(page).getByRole("textbox", { name: /^Input/ });
+  // The section can be closed when the save is refused.
+  await caseEditor(page).locator("summary").filter({ hasText: /^Input$/ }).click();
+  await expect(input).toBeHidden();
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Write what the agent was asked." })).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill(REFUND_INPUT);
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Write what the agent was asked." })).toHaveCount(0);
+  await expect.poll(async () => { const [first] = await (await request.get(`${url}/api/evaluations/datasets`)).json() as { id: string }[]; return first && (await latest(request, url, first.id)).cases[0]?.input; }).toBe(REFUND_INPUT);
+});

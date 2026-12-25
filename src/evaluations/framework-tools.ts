@@ -80,3 +80,32 @@ export function handoffTool(attributes: Fields, step: string): string | null {
   return attributes["otel.scope.name"] === "openinference.instrumentation.openai_agents" && attributes["tool.name"] === undefined && typeof target === "string" && target !== "" && step === `handoff to ${target}`
     ? `transfer_to_${target.replace(/[^a-zA-Z0-9_]/gu, "_").toLowerCase()}` : null;
 }
+
+/** Whether a text is the whole state of a LangGraph graph. OpenInference writes it as the input and the output of a graph and its nodes. */
+function isGraphState(text: unknown): boolean {
+  const state = parse(text);
+  return isObject(state) && Array.isArray(state.messages);
+}
+/**
+ * OpenInference calls every step of LangChain an agent whose name holds the word "agent". In a graph that says nothing about who does
+ * the work: the graph, one of its nodes, both or none can have such a name. All of them are read as plain steps then, so that the
+ * model calls and the state of the outermost step decide, whatever the names are.
+ *
+ * A chain and an older agent of LangChain can hold the same lists of messages, so only the mark that LangGraph leaves on its steps
+ * shows a graph. A prompt inside a node has that mark and such a list as well, but it is no state.
+ */
+export function readGraphSteps<T extends { span_type: string | null; attributes: string | null }>(steps: T[]): { steps: T[]; isGraph: boolean } {
+  const recorded = new Set<T>();
+  let marked = false, hasState = false;
+  for (const step of steps) {
+    if (!step.attributes?.includes(OPENINFERENCE)) continue;
+    const attributes = parse(step.attributes);
+    if (!isObject(attributes) || attributes["otel.scope.name"] !== OPENINFERENCE) continue;
+    recorded.add(step);
+    const metadata: unknown = marked ? null : parse(attributes.metadata);
+    marked ||= isObject(metadata) && Object.keys(metadata).some(key => key.startsWith("langgraph_"));
+    hasState ||= ["AGENT", "CHAIN"].includes(String(attributes["openinference.span.kind"])) && (isGraphState(attributes["input.value"]) || isGraphState(attributes["output.value"]));
+  }
+  const isGraph = marked && hasState;
+  return { steps: isGraph ? steps.map(step => recorded.has(step) && step.span_type === "AGENT_ROOT" ? { ...step, span_type: "TRACE" } : step) : steps, isGraph };
+}

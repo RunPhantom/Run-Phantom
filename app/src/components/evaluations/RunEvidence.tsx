@@ -37,7 +37,7 @@ export function RunEvidence({ snapshot, onAdd, disabled }: { snapshot: Snapshot;
   }, [output.value]);
   const seen = new Map<string, number>();
   return <fieldset disabled={disabled} className="evidence">
-    <section aria-label="Captured input"><h4>User</h4><p className="evidence-text">{input === "" ? "(empty)" : input ?? "The input of this run cannot be read."}</p></section>
+    <section aria-label="Captured input"><h4>User</h4><p className="evidence-text">{input === "" ? "(empty)" : input ?? "It is not clear what this run was asked."}</p></section>
     <section aria-label="Tool steps"><h4>Tool steps</h4>
       {!tools.length ? <p className="evidence-lost">{snapshot.toolsComplete ? "This run called no tools." : snapshot.modelCallMissing ? "No tool steps were recorded." : "Tool steps are missing or unreadable in this run."}</p>
         : <ol className="evidence-steps">{tools.map((tool, index) => {
@@ -51,7 +51,7 @@ export function RunEvidence({ snapshot, onAdd, disabled }: { snapshot: Snapshot;
       {!snapshot.toolsComplete && <p className="evidence-lost">Some tool steps may be missing. A check cannot decide anything about a tool that may have run unseen.</p>}
     </section>
     <section aria-label="Response"><h4>Response</h4>
-      {output.value === null ? <p className="evidence-lost">No response could be read from this run.</p> : json
+      {output.value === null ? <p className="evidence-lost">It is not clear what this run answered.</p> : json
         ? <><Fields fields={fieldsOf(json.value)} label="Fields of the response" make={({ path, value }) => json.inText ? { kind: "value", from: { in: "responseJson", path, inText: true }, test: { is: "equals", value } } : { kind: "jsonPath", path, equals: value }} onAdd={onAdd} /><details><summary>Show the raw response</summary><div ref={response} className="evidence-text">{output.value}</div></details></>
         : <div ref={response} className="evidence-text evidence-response">{output.value === "" ? "(empty)" : output.value}</div>}
       {!!output.value && <button type="button" className="evidence-select" disabled={!selected} onMouseDown={event => event.preventDefault()} onClick={() => { onAdd({ kind: "output", operation: "contains", value: selected }); document.getSelection()?.removeAllRanges(); }}>
