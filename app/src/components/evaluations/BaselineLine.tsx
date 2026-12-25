@@ -12,6 +12,7 @@ import { ConfirmDialog, useReturnFocus } from "../ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Field } from "./field";
+import { saveBaselineFile } from "./save-file";
 import { day, message } from "./outcome";
 import { useBaselines, useRefreshExperiments } from "./use-experiments";
 
@@ -35,17 +36,22 @@ function GateSettings({ datasetId, gate, onClose }: { datasetId: string; gate: G
 }
 
 export function BaselineLine({ datasetId }: { datasetId: string }) {
-  const [editing, setEditing] = useState(false), [ending, setEnding] = useState(false), refresh = useRefreshExperiments();
+  const [editing, setEditing] = useState(false), [ending, setEnding] = useState(false), [fileNotice, setFileNotice] = useState(""), refresh = useRefreshExperiments();
   const baselines = useBaselines(datasetId), gate = useQuery({ queryKey: ["evaluations", "gate", datasetId], queryFn: ({ signal }) => experimentsApi.gate(datasetId, signal), retry: 1 });
   const current = baselines.data?.find(item => item.endedAt === null), earlier = baselines.data?.filter(item => item.endedAt !== null) ?? [];
   const list = useQuery({ queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments, enabled: !!baselines.data?.length });
   const name = (id: string) => list.data?.find(item => item.id === id)?.name ?? "Experiment";
+  async function download() {
+    try { setFileNotice(saveBaselineFile(await experimentsApi.baselineFile(datasetId))); }
+    catch (cause) { setFileNotice(`The file was not saved. ${message(cause)}`); }
+  }
   if (baselines.error || gate.error) return <p role="alert" className="evaluation-meta">The baseline and the gate could not be loaded. <Button variant="link" size="sm" onClick={() => { void baselines.refetch(); void gate.refetch(); }}>Try again</Button></p>;
   if (!baselines.data || !gate.data) return <p role="status" className="evaluation-meta">Loading the baseline…</p>;
   return <section aria-label="Baseline and gate" className="baseline-line">
     <div><strong>Approved baseline</strong> {current ? <><Link to={experimentPath(current.experimentId)}>{name(current.experimentId)}</Link>, {day(current.approvedAt)}, revision {current.version}. {current.knownFailures ? `${plural(current.knownFailures, "failing case")} accepted.` : ""}
       {current.note && <span className="block evaluation-meta">{current.note}</span>}{" "}</> : <span>None yet. Open a finished experiment and choose Approve as baseline.</span>}
-      {current && <Button variant="link" size="sm" onClick={() => setEnding(true)}>End approval</Button>}</div>
+      {current && <><Button variant="link" size="sm" className="mr-2" onClick={() => void download()}>Download baseline file</Button> <Button variant="link" size="sm" onClick={() => setEnding(true)}>End approval</Button></>}
+      {current && fileNotice && <span role="status" className="block evaluation-meta">{fileNotice}</span>}</div>
     <div><strong>Release gate</strong> <span>{describe(gate.data.gate ?? DEFAULT_GATE)}</span> <Button variant="link" size="sm" onClick={() => setEditing(true)}>Change gate</Button></div>
     {!!earlier.length && <details><summary>Earlier baselines ({earlier.length})</summary><ul className="max-h-48 space-y-1 overflow-auto">{earlier.map(item => <li key={item.id}><Link to={experimentPath(item.experimentId)}>{list.data?.some(other => other.id === item.experimentId) ? name(item.experimentId) : "Removed experiment"}</Link> <span className="evaluation-meta">{day(item.approvedAt)} to {day(item.endedAt!)} · revision {item.version}{item.note && ` · ${item.note}`}</span></li>)}</ul></details>}
     {editing && <GateSettings datasetId={datasetId} gate={gate.data.gate} onClose={() => setEditing(false)} />}

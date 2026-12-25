@@ -1,13 +1,13 @@
 import { listWithBatches } from "./case-history";
 import express, { type Request, type Response, type NextFunction } from "express";
 import type { EvaluationService } from "./service";
-import { parseId, parseVersion, EvaluationError } from "./validation";
+import { fields, object, parseId, parseVersion, EvaluationError } from "./validation";
 import { changedRuns } from "./late-steps";
 import type { ExperimentDetail } from "./protocol";
 import { getDrizzleDb } from "../db";
 import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
-import { approvedFor, resolveBaseline } from "./baselines";
+import { approvedFor, reportWithFile, resolveBaseline } from "./baselines";
 import { EvaluationRefusal } from "./refusal";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
@@ -114,6 +114,12 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     if (format === "junit") res.type("application/xml").send(evaluationReportJUnit(report));
     else if (format === "markdown") res.type("text/markdown").send(releaseReport(report).markdown);
     else res.json(report);
+  }));
+  router.post("/experiments/:id/report", route((req, res) => {
+    const id = parseId(req.params.id), body = object(req.body, "report request"); fields(body, ["baselineFile"], "report request");
+    const report = reportWithFile(service, id, body.baselineFile), changed = changedRuns(getDrizzleDb().$client, service.getExperiment(id));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ...report, ...(changed.length ? { changedRuns: changed } : {}) });
   }));
   router.post("/experiments/:id/cancel", route((req, res) => res.json(service.cancel(parseId(req.params.id)))));
   router.get("/experiments/:id/reviews", route((req, res) => res.json(store.listReviews(parseId(req.params.id)))));

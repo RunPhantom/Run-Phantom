@@ -151,6 +151,7 @@ test("captured turns come from a complete real conversation and ignore the simul
   await compare.click();
   await expect(page.getByText("2 of 2 turns passed")).toBeVisible();
   await page.getByRole("button", { name: "Edit turn" }).click();
+  await expect(page.getByLabel("User message", { exact: true })).toBeFocused();
   await page.getByLabel("User message", { exact: true }).fill("Wrong starting input");
   await compare.click();
   await expect(page.getByText(/captured input differs/)).toBeVisible();
@@ -228,6 +229,7 @@ test("a recorded refund fails the turn although a hosted web search has no recor
   await fits(page);
   await page.setViewportSize({ width: 1440, height: 980 });
   await page.getByRole("button", { name: "Edit turn" }).click();
+  await expect(page.getByLabel("User message", { exact: true })).toBeFocused();
   await page.getByLabel("Expected tools", { exact: true }).fill("issue_refund");
   await page.getByRole("button", { name: "Check capture" }).click();
   await expect(page.getByText("The model requested web_search, but not every request has a recorded run.")).toBeVisible();

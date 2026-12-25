@@ -7,6 +7,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **The approved baseline in your repository.** **Approve as baseline** and
+  `runphantom eval baseline` save the approved verdicts in a small file beside
+  the dataset file. With `--baseline file`, `eval run` and `eval exec` give the
+  same decision in CI and on every machine. A file that is missing, edited or
+  out of date leaves no decision.
+  ([#320](https://github.com/RunPhantom/Run-Phantom/pull/320))
 - **A check for loops.** One check now finds an agent that repeats a call with
   the same input, whichever tool it is.
   ([#275](https://github.com/RunPhantom/Run-Phantom/pull/275))
@@ -338,6 +344,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   saved rating, and an error of a model judge says whether the connection or the
   answer was the problem.
   ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- An evidence upload to a shared project is refused for good when the member lost
+  the right to import meanwhile. It could be saved after the refusal, and two
+  such uploads blocked every other one until a restart.
 - A run that crashed counts as a failed run. **Home** could say that no run failed
   while a crashed run was there, and `runphantom runs --failed` and `last-failed`
   did not find it. A long list of failed steps now always ends with the last one.

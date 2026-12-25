@@ -159,12 +159,14 @@ start it with `runphantom start` first. See
 | `runphantom eval exec` | Starts your own command once per case and decides the release. |
 | `runphantom eval run` | Sends the cases to a [registered local agent](./docs/dataset-execution.md) and decides the release. |
 | `runphantom eval sync` | Compares a dataset file with the saved dataset, and saves it with `--apply`. |
+| `runphantom eval baseline` | Saves the approved baseline beside a dataset file, with `--apply`. |
 | `runphantom eval prove` | Runs one failed case again and says whether it is fixed. |
 | `runphantom eval play` | Plays a [saved conversation](./docs/evaluation-conversations.md) against a registered local agent, up to ten times. |
 
-`--baseline approved` compares with the approved baseline. The baseline is stored
-on one machine, so a new CI machine has none and the command ends with `2`.
-Leave the option out there, and every case must pass.
+`--baseline file` compares with an approved baseline that is
+[kept in your repository](./docs/dataset-runs.md#keep-the-approved-baseline-in-your-repository),
+so CI and every colleague get the same decision. `--baseline approved` uses the one
+of this machine. Without either, every case must pass.
 
 `bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
 are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).

@@ -3,6 +3,8 @@ import { writeSync } from "node:fs";
 import { access, constants, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { countRuns, MAX_PASSES, runsNeeded, runsVerdict } from "./batch-fold";
+import type { BaselineFile } from "./baseline-file";
+import { baselineBytes, baselinePath, decodeBaseline, requireBaseline } from "./baseline-file-disk";
 import { decodeCaseFile } from "./case-import";
 import { caseReaders } from "./case-readers";
 import { readDatasetFile } from "./dataset-file";
@@ -23,9 +25,10 @@ USAGE
     runphantom eval run <file> --agent NAME --allow-side-effects
         [--apply] [--runs N [--needs N]] [--call-timeout SECONDS] [--trace-wait SECONDS]
         [--allow-judges --max-judge-calls N --max-judge-cost-usd X]
-        [--baseline approved|EXPERIMENT_ID | --baseline-agent NAME]
+        [--baseline file|approved|EXPERIMENT_ID | --baseline-agent NAME]
         [--min-pass-rate R] [--must-pass TAG]...
         [--format json|junit|markdown] [--output FILE] [--url URL]
+    runphantom eval baseline <file> [--apply] [--approved-by NAME] [--url URL]
     runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects]
         [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
@@ -37,6 +40,10 @@ EXEC
 SYNC
     Compares the file with the saved dataset that has the same key. Only --apply writes.
 
+BASELINE
+    Compares the baseline that is approved on this machine with the baseline file beside the dataset file,
+    such as support.baseline.json for support.json. Only --apply writes. --approved-by adds a name to the file.
+
 RUN
     --allow-side-effects   Your agent may change real data during these calls. Nothing is sent without it.
     --apply                Save the file as a new revision when the saved dataset differs from it.
@@ -45,7 +52,9 @@ RUN
     --call-timeout S       Time for one agent call, 0.1 to 120 seconds. 60 by default.
     --trace-wait S         Always wait this long for late steps after the last reply, 0 or 3 to 30 seconds.
                            Without it the wait ends when the steps stop for 2 seconds, after 10 seconds at most.
-    --baseline             An approved baseline is kept on one machine. A fresh CI machine has none, so use --baseline-agent there.
+    --baseline file        Compare with the baseline file beside the dataset file. It works on every machine.
+    --baseline approved    Compare with the baseline that is approved on this machine. A fresh CI machine has none.
+                           The one you name is the one that is used. Neither stands in for the other.
     --baseline-agent NAME  Run the old version of your agent on the same cases first, once per case.
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
@@ -223,6 +232,19 @@ export function stopLate(names: readonly string[], { traceWaitMs, traceWaitFull 
   return stop(`The trace of ${plural(names.length, "case")} changed after grading: ${names.join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
+const dayOf = (time: number | string) => new Date(time).toISOString().slice(0, 10);
+export const approvedHere = async (daemon: Daemon, datasetId: string): Promise<Baseline | undefined> =>
+  (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null);
+/** What was compared, and which other approval was there and not used. Two approvals of the same moment are the same one. */
+export async function sayWhichBaseline(daemon: Daemon, datasetPath: string, datasetId: string, wanted: string | undefined, file: BaselineFile | null): Promise<string> {
+  const path = baselinePath(datasetPath), here = wanted === "file" || wanted === "approved" ? await approvedHere(daemon, datasetId) : undefined;
+  if (file) return `Baseline: ${path}, approved ${dayOf(file.approvedAt)}${file.approvedBy ? ` by ${file.approvedBy}` : ""}.${here && here.approvedAt !== Date.parse(file.approvedAt) ? " This machine has another approved baseline, which was not used." : ""}`;
+  const beside = await baselineBytes(path).catch(() => null), read = () => { try { return Date.parse(decodeBaseline(beside!).approvedAt); } catch { return null; } };
+  const unused = beside && !(here && read() === here.approvedAt) ? ` ${path} was not used. Add --baseline file to compare with it.` : "";
+  if (wanted === "approved") return `Baseline: the one approved on this machine${here ? `, ${dayOf(here.approvedAt)}` : ""}.${unused}`;
+  return wanted ? `Baseline: ${wanted}.${unused}` : unused.trim();
+}
+
 export async function findBaseline(daemon: Daemon, wanted: string, revision: Pick<DatasetRevision, "datasetId" | "version" | "hash">, alternative = "use --baseline-agent to run both versions here"): Promise<string> {
   const { datasetId, version, hash } = revision;
   if (wanted !== "approved") {
@@ -231,8 +253,8 @@ export async function findBaseline(daemon: Daemon, wanted: string, revision: Pic
     if (experiment.datasetId !== datasetId || experiment.datasetVersion !== version || experiment.datasetHash !== hash) stop(`The baseline used revision ${experiment.datasetVersion} of ${experiment.datasetName}. This run uses revision ${version}. Regrade it first.`);
     return wanted;
   }
-  const none = `This machine has no approved baseline for this dataset. Approve one in the app, or ${alternative}.`;
-  const current = (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null) ?? stop(none);
+  const none = `This machine has no approved baseline for this dataset. Approve one in the app, use --baseline file, or ${alternative}.`;
+  const current = await approvedHere(daemon, datasetId) ?? stop(none);
   if (current.version === version && current.hash === hash) return wanted;
   const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);
   // Newest first. The daemon uses only that one, so an older one must not let the agent calls start.
@@ -286,13 +308,19 @@ function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: r
 
 export type ReportFormat = "text" | "json" | "junit" | "markdown";
 export interface Decision {
-  experimentIds: readonly string[]; baseline: string | undefined; policy: GatePolicy; format: ReportFormat; output: string | undefined;
+  experimentIds: readonly string[]; baseline: string | BaselineFile | undefined; policy: GatePolicy; format: ReportFormat; output: string | undefined;
+  /** Which baseline this is, in one line. */
+  compared: () => Promise<string>;
   /** Called after the reports were read. Stops the command when the evidence has changed since. */
   confirm: () => Promise<void>;
 }
 /** Reads the passes of one batch, decides the gate, writes the report and returns the exit code. */
-export async function decide(daemon: Daemon, { experimentIds, baseline, policy, format, output, confirm }: Decision): Promise<number> {
-  const readReport = (index: number) => daemon.read<EvaluationReport>(`${EVALUATIONS}/experiments/${encodeURIComponent(experimentIds[index])}/report${index === 0 && baseline ? `?${new URLSearchParams({ baseline })}` : ""}`);
+export async function decide(daemon: Daemon, { experimentIds, baseline, policy, format, output, compared, confirm }: Decision): Promise<number> {
+  const readReport = (index: number) => {
+    const path = `${EVALUATIONS}/experiments/${encodeURIComponent(experimentIds[index])}/report`;
+    if (index > 0 || !baseline) return daemon.read<EvaluationReport>(path);
+    return typeof baseline === "string" ? daemon.read<EvaluationReport>(`${path}?${new URLSearchParams({ baseline })}`) : daemon.read<EvaluationReport>(path, { baselineFile: baseline });
+  };
   const reports: EvaluationReport[] = [];
   for (const index of experimentIds.keys()) {
     const report = await readReport(index);
@@ -301,6 +329,7 @@ export async function decide(daemon: Daemon, { experimentIds, baseline, policy, 
   }
   if (!reports[0]?.evidence) stop(reports[0]?.gate.reasons.join(" ") || "The daemon sent no evidence for a decision.");
   await confirm();
+  const source = await compared();
   // A saved baseline can be taken back as well, or replaced by another approval.
   if (baseline && !Bun.deepEquals((await readReport(0)).evidence, reports[0].evidence)) stop("The baseline changed while this command decided. Run it again.");
   // The daemon also sees what a report must hide. When that leaves no decision, nothing that is decided here may replace it.
@@ -314,7 +343,7 @@ export async function decide(daemon: Daemon, { experimentIds, baseline, policy, 
   }
   if (report.changedRuns) say(changedNote(report.changedRuns));
   const line = `${{ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." }[result.decision]} ${result.summary}`;
-  if (format === "text") write(1, `\n${line}\n`); else say(line);
+  if (format === "text") write(1, `\n${source ? `${source}\n` : ""}${line}\n`); else { if (source) say(source); say(line); }
   return result.exitCode;
 }
 
@@ -336,6 +365,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   if (plan.output) await assertNewReport(plan.output);
   const policy = tightenGate(dataset.gate ?? null, plan.gate), rubrics = dataset.cases.reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0);
   if (rubrics && !plan.judges) stop(`${plural(rubrics, "check")} in this file ${rubrics === 1 ? "uses" : "use"} a model judge. Add --allow-judges, --max-judge-calls and --max-judge-cost-usd to allow it.`);
+  const file = plan.baseline === "file" ? await requireBaseline(flags.file, dataset) : null;
   await daemon.connect();
   const preview = await daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset });
   printDifference(preview);
@@ -357,7 +387,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;
   // Exactly the revision that holds this file. Someone may already have saved a newer one with fewer cases.
   const revision = await daemon.read<DatasetRevision>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}?${new URLSearchParams({ version: String(saved.toVersion ?? saved.fromVersion) })}`);
-  let baseline = plan.baseline && await findBaseline(daemon, plan.baseline, revision);
+  let baseline: Decision["baseline"] = file ?? (plan.baseline && await findBaseline(daemon, plan.baseline, revision));
   // Both versions share one limit. Each gets the part that matches its number of runs.
   const share = (runs: number): Pick<BatchRequest, "judgeConsent"> => {
     if (!plan.judges || !rubrics) return {};
@@ -375,7 +405,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
     [baseline] = earlier.experimentIds;
   }
   const batch = await runBatch(daemon, request(plan.agent, plan.runs, plan.needs), plan.agent, signal);
-  return decide(daemon, { experimentIds: batch.experimentIds, baseline, policy, format: plan.format, output: plan.output, confirm: async () => {
+  return decide(daemon, { experimentIds: batch.experimentIds, baseline, policy, format: plan.format, output: plan.output, compared: () => sayWhichBaseline(daemon, flags.file, datasetId, plan.baselineAgent ? `${plan.baselineAgent}, run by this command` : plan.baseline, file), confirm: async () => {
     if (earlier) await assertNoLateSteps(daemon, earlier.id, plan);
     await assertNoLateSteps(daemon, batch.id, plan);
   } });
@@ -389,6 +419,7 @@ export async function cmdEval(args: string[], defaultUrl: string): Promise<numbe
   if (verb === "exec") return (await import("./command-cli")).cmdExec(rest, defaultUrl);
   if (verb === "play") return (await import("./play-cli")).cmdPlay(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
+  if (verb === "baseline") return (await import("./cli-baseline")).cmdBaseline(rest, defaultUrl);
   const abort = new AbortController(), cancel = () => abort.abort();
   const signals: NodeJS.EventEmitter = process;
   signals.once("SIGINT", cancel).once("SIGTERM", cancel);

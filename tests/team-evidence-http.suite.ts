@@ -361,6 +361,25 @@ test("held Team source bytes cannot publish after current membership or session 
   } finally { await f.close(); }
 });
 
+test("a refused upload stays unsaved and frees its place, also when the member gets the role back at once", async () => {
+  const f = await fixture();
+  try {
+    await f.capture(); const editor = await f.member("editor"), role = async (next: string) => expect((await f.call("PATCH", `/api/team/projects/${f.project.id}/members/${editor.userId}`, { role: next }, f.owner)).status).toBe(200);
+    // One more than may run at once.
+    const keys = Array.from({ length: EVIDENCE_LIMITS.MAX_ACTIVE + 1 }, (_, index) => `refused-${index}`);
+    for (const key of keys) {
+      const held = f.held(key, editor);
+      try { await f.admitted(key); await role("viewer"); held.finish(); expect(await held.result).toBe(403); await role("editor"); } finally { held.upload.destroy(); }
+      expect(f.sql("SELECT status,failure_code,reserved_raw_bytes AS raw FROM evaluation_evidence_jobs WHERE operation_key=?", key)).toEqual({ status: "failed", failure_code: "upload_aborted", raw: 0 });
+    }
+    const last = f.held("allowed", editor); last.finish(); expect(await last.result).toBe(202);
+    const until = Date.now() + stateWaitMs(15_000), status = () => (f.sql("SELECT status FROM evaluation_evidence_jobs WHERE operation_key='allowed'") as { status: string }).status;
+    while (Date.now() < until && status() !== "completed") await Bun.sleep(20);
+    expect(status()).toBe("completed");
+    expect(f.sql("SELECT count(*) AS n FROM evaluation_evidence_sets")).toEqual({ n: 1 });
+  } finally { await f.close(); }
+});
+
 test("awaited strict control body rechecks the original session before inventory admission", async () => {
   const f = await fixture();
   try {

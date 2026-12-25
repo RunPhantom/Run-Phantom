@@ -411,7 +411,15 @@ export class EvaluationService {
   }
   /** Cases without a run are collected last, but a reader counts positions in the dataset. */
   report(id: string, baselineId?: string, detailed = false, againstApproved = false): EvaluationReport {
-    const report = this.createReport(id, baselineId, detailed, againstApproved);
+    return this.inDatasetOrder(id, this.createReport(id, baselineId, detailed, againstApproved));
+  }
+  /** For a baseline that is not one of the saved experiments. It is judged like the approved one. */
+  reportWith(id: string, baseline: ComparisonSide): EvaluationReport {
+    const experiment = store.getExperiment(parseId(id)), candidate = this.candidate(experiment, true);
+    const comparison = comparisonProblem(baseline, candidate) === null ? comparePasses(baseline, candidate, measureCase) : undefined;
+    return this.inDatasetOrder(id, createEvaluationReport(experiment, comparison, undefined, { candidate, baseline, measure: measureCase }));
+  }
+  private inDatasetOrder(id: string, report: EvaluationReport): EvaluationReport {
     if (!report.evidence) return report;
     const { datasetId, datasetVersion } = store.getExperiment(id);
     let order: Map<string, number>;

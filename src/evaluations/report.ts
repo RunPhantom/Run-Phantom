@@ -30,6 +30,8 @@ export interface EvaluationReport {
   missing?: Array<{ id: string; name: string; reason: MissingReason; detail?: string }>;
   /** The facts behind a decision about more than one ordinary experiment, so that the command can decide again. */
   evidence?: GateEvidence;
+  /** Set when the baseline came from a file in a repository. */
+  baselineFile?: { approvedAt: string; approvedBy?: string; digest: string };
   /** Graded runs whose trace now holds other steps. The report still describes what was graded. */
   changedRuns?: string[];
 }

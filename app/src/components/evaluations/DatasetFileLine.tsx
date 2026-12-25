@@ -11,6 +11,7 @@ import { ApiError } from "../../api/request";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { OwnCommand } from "./OwnCommand";
+import { saveFile } from "./save-file";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
 const MAX_SAME_NAME = 100;
@@ -52,8 +53,8 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
     await openLatest(`Every case now has a stable key. Saved as revision ${next.version}.`);
   });
   const download = () => perform(async () => {
-    const file = await executionApi.exportFile(datasetId), url = URL.createObjectURL(new Blob([formatDatasetFile(file)], { type: "application/json" })), anchor = document.createElement("a");
-    anchor.href = url; anchor.download = `${file.key}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const file = await executionApi.exportFile(datasetId);
+    saveFile(`${file.key}.json`, formatDatasetFile(file));
     setNotice(`Saved ${file.key}.json. Keep it beside your code and run it with: runphantom eval run ${file.key}.json --agent NAME --allow-side-effects`);
   });
   const compare = (chosen: File) => perform(async () => {
