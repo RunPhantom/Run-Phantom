@@ -172,10 +172,12 @@ export function computeOverview(db: Database, dbPath: string, rawQuery: Record<s
   for (const row of current) for (const [name, count] of Object.entries(row.facts.toolCalls)) { const tool = tools.get(name); if (tool) tool.calls += count; }
   const topFailingTools = [...tools.values()].sort((a, b) => b.failures - a.failures || (b.lastError.at ?? 0) - (a.lastError.at ?? 0) || (a.tool < b.tool ? -1 : 1)).slice(0, OVERVIEW_LIMITS.topFailingTools);
 
-  const recentFailures = current.filter((row): row is OutcomeRow & { outcome: OverviewFailure["status"] } => row.outcome === "failed" || row.outcome === "completed_with_errors")
+  const recentFailures = current.filter((row): row is OutcomeRow & { outcome: OverviewFailure["status"] } => row.outcome === "failed" || row.outcome === "completed_with_errors" || row.outcome === "interrupted")
     .sort((a, b) => b.started_at - a.started_at || (a.id < b.id ? 1 : -1)).slice(0, OVERVIEW_LIMITS.recentFailures)
     .map((row): OverviewFailure => {
-      const first = row.facts.errors.find(error => error.spanType !== "AGENT_ROOT") ?? row.facts.errors[0];
+      const errors = row.facts.errors.filter(error => error.spanType !== "AGENT_ROOT");
+      // A run that broke off did so at its end, and earlier errors may be retries that worked. Only the first errors are kept.
+      const first = (row.outcome === "interrupted" && row.facts.errorCount <= row.facts.errors.length ? errors.at(-1) : errors[0]) ?? row.facts.errors[0];
       return { runId: row.id, name: runDisplayName(row), agent: runAgent(row), status: row.outcome, startedAt: row.started_at, errorCount: row.facts.errorCount,
         error: first ? { spanId: first.spanId, step: first.name, message: first.message } : null };
     });

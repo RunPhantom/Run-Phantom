@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { closeDb } from "../src/db";
+import { closeDb, getDrizzleDb } from "../src/db";
 import { cost, difference, duration, innermostFailures, plainText, stepTree } from "../src/runs-cli";
 import { createServer } from "../src/server";
 
@@ -12,7 +12,7 @@ const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aa
 const ESCAPE = "\u001b]0;owned\u0007\u001b[2J";
 let directory: string, url: string, close: () => Promise<void>;
 
-const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", RETRIES = "eeee7777" + "0".repeat(23) + "7", SHAPES = "ffff9999" + "0".repeat(23) + "9", TIMED = "ffff8888" + "0".repeat(23) + "8";
+const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", CRASHED = "abcd1111" + "0".repeat(23) + "1", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", RETRIES = "eeee7777" + "0".repeat(23) + "7", SHAPES = "ffff9999" + "0".repeat(23) + "9", TIMED = "ffff8888" + "0".repeat(23) + "8";
 interface Step { name: string; ms: number; parent?: number; attributes?: Record<string, string | number>; error?: string }
 function trace(id: string, startedAt: number, steps: Step[]) {
   const span = (at: number) => `${id.slice(0, 4)}${String(at + 1).padStart(12, "0")}`;
@@ -96,6 +96,16 @@ describe("runs in the terminal", () => {
     expect(out).not.toContain("agent stopped");
     expect(out).toMatch(/FAILED +3\.0 s {2}invoke_agent support \(agent\)\n.* ok +1\.2 s {4}chat \(model gpt-5-nano\)\n.* FAILED +70 ms {4}lookup_order \(tool\)/);
     expect(out).toContain(`Read a step: runphantom runs show ${FAILED} --step aaaa000000000003`);
+  });
+  test("a run that broke off counts as failed", async () => {
+    const [root, ...steps] = trace(CRASHED, NOW - 30_000, [{ name: "invoke_agent crash", ms: 0, attributes: agent }, { name: "pay", ms: 5, parent: 0, error: "connection lost" }]).resourceSpans[0].scopeSpans[0].spans;
+    expect(root.parentSpanId).toBeUndefined();
+    expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: steps }] }] }) })).status).toBe(200);
+    getDrizzleDb().$client.query("UPDATE runs SET last_updated_at=? WHERE id=?").run(NOW - 11 * 60_000, CRASHED);
+    try {
+      expect((await runs(["--failed", "--since", "1h"])).out).toMatch(/^abcd1111 .* interrupted /m);
+      expect((await runs(["show", "last-failed"])).out).toMatch(/^abcd1111: interrupted\n[^]*pay: connection lost\n/);
+    } finally { expect((await fetch(`${url}/api/runs/${CRASHED}`, { method: "DELETE", headers: { origin: url } })).ok).toBe(true); }
   });
   test("reads one step, and captured control codes never reach the terminal", async () => {
     const { out } = await runs(["show", "aaaa2", "--step", "aaaa000000000003"]);

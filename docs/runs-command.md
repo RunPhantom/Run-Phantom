@@ -13,7 +13,7 @@ runphantom runs compare 4bf92f35 last          # what differs between two runs
 
 A run is named by its id, the start of its id, `last` or `last-failed`.
 
-- **Status.** `ok, step failed` is a run that finished although a step inside it failed. `--failed` lists these runs too.
+- **Status.** `ok, step failed` is a run that finished although a step inside it failed. `--failed` lists these runs too, and also `interrupted` runs, which never recorded their end, for example because the agent crashed.
 - **Failed step.** `show` names the innermost failed steps. An agent usually fails because of a step inside it.
 - **Cost.** `~` marks an estimate from list prices. `+` means at least this much, because some model calls did not report it. A dash means that nothing is known. It does not mean zero.
 - **Compare.** Steps that differ only in how long they took are listed separately. Long values are shown from shortly before the first difference. Steps that cannot be paired with certainty are listed as such.

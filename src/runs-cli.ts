@@ -16,7 +16,7 @@ USAGE
 RUN is a run id, the start of one, last or last-failed.
 STEP is a step id or the start of one, as show prints it.
 
-    --failed    Runs that failed, and runs that finished with a failed step.
+    --failed    Runs that failed, stopped before their end, or finished with a failed step.
     --search    Text in names, prompts, replies, tool results and errors.
     --json      The same data as JSON, for scripts and coding agents.
 
@@ -126,7 +126,7 @@ function since(value: string, now: number): number {
 interface Page { runs: RunListRow[]; total: number }
 const list = (daemon: Daemon, query: Record<string, string>) => daemon.read<Page>(`/api/runs?${new URLSearchParams({ ...query, envelope: "1" })}`);
 
-const FAILED = "failed,completed_with_errors";
+const FAILED = "failed,completed_with_errors,interrupted";
 const count = (value: number) => value.toLocaleString("en-US");
 /** An id has to work when it is copied, so it is never shortened with an ellipsis. */
 const idText = (id: string) => plainText(id);
