@@ -90,6 +90,8 @@ describe("message text", () => {
     const caused = (cause: string) => keyOf(sign(`Tool refund failed\n${trace(12)}${cause}\n`));
     expect(caused("ValueError: order is frozen")).toBe(caused("ValueError: order is frozen"));
     expect(caused("ValueError: order is frozen")).not.toBe(caused("ConnectionError: bank refused"));
+    const grouped = (cause: string) => keyOf(sign(`Tools failed (1 sub-exception)\n${trace(12)}    | Traceback (most recent call last):\n    |   File "/app/shop.py", line 3, in run\n    | ${cause}\n    +------------------------------------\n`));
+    expect(grouped("ValueError: order is frozen")).not.toBe(grouped("ConnectionError: bank refused"));
     // Without the error in front of it, the traceback is all that is known, and this one has a gap.
     expect(sign(trace(12)).grouped).toBe(false);
     expect(sign(`RateLimitError('Error code: 429 - Rate ...')${trace(12)}`)).toEqual({ grouped: false, reason: "cutShort" });

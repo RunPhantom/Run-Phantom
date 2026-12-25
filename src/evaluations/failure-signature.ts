@@ -227,11 +227,11 @@ const TRACEBACK = /(?<=\S)\s*Traceback \(most recent call last\):\s*\n/;
 /**
  * LangChain records the error and, right behind it, the whole traceback of Python. Its lines of code change with every version, can
  * hold a secret, and are shortened with "...<53 lines>...", which looks as if the message had been cut. Only they are left out. The
- * errors that the traceback names stay, because one of them can be the cause.
+ * errors that the traceback names stay, because one of them can be the cause. Those inside a group of errors stand behind a bar.
  */
 export function withoutTraceback(message: string): string {
   const start = TRACEBACK.exec(message);
-  return start ? [message.slice(0, start.index), ...message.slice(start.index + start[0].length).split("\n").filter(line => /^\S/.test(line) && !line.startsWith("Traceback ("))].join("\n") : message;
+  return start ? [message.slice(0, start.index), ...message.slice(start.index + start[0].length).split("\n").map(line => line.replace(/^(?:\s*\| ?)+/, "")).filter(line => /^\S/.test(line) && !line.startsWith("Traceback ("))].join("\n") : message;
 }
 type MessageReading = { use: "compared"; compared: Part[]; pattern: string } | { use: "withheld" | "absent" } | { use: "refused"; reason: UngroupedReason };
 function readMessage(recorded: string | null, redactText: RedactText): MessageReading {
