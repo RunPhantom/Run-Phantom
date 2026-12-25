@@ -155,7 +155,9 @@ capture_tracked value /bin/bash -c 'printf discarded; exit 23' || status=$?
         try {
           writeFileSync(descendant, `import fs from "node:fs";
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(descendantFile)}, String(process.pid));
+// Creating a file and writing to it are two steps, and the driver looks for the file. A rename shows it only with its value.
+fs.writeFileSync(${JSON.stringify(`${descendantFile}.new`)}, String(process.pid));
+fs.renameSync(${JSON.stringify(`${descendantFile}.new`)}, ${JSON.stringify(descendantFile)});
 setInterval(() => {}, 1000);
 `);
           writeFileSync(driver, `import fs from "node:fs";
@@ -164,14 +166,14 @@ fs.writeFileSync(${JSON.stringify(driverFile)}, String(process.pid));
 ${interrupt ? `spawnSync(process.execPath, [${JSON.stringify(descendant)}], { stdio: "ignore" });` : `
 const child = spawn(process.execPath, [${JSON.stringify(descendant)}], { stdio: "ignore" });
 child.unref();
-const deadline = Date.now() + 3000;
+const deadline = Date.now() + 6000;
 while (!fs.existsSync(${JSON.stringify(descendantFile)}) && Date.now() < deadline) Bun.sleepSync(10);
 process.exit(7);`}
 `);
           // Exercise the production functions, without needing a baseline or TCP.
           const source = readFileSync(script, "utf8");
           const helpers = source.slice(source.indexOf("run_tracked()"), source.indexOf('echo "── 1/8'))
-            .replace("COMMAND_PID=$!", `COMMAND_PID=$!; printf '%s\\n' "$COMMAND_PID" > ${quote(groupFile)}`);
+            .replace("COMMAND_PID=$!", `COMMAND_PID=$!; printf '%s\\n' "$COMMAND_PID" > ${quote(`${groupFile}.new`)}; mv ${quote(`${groupFile}.new`)} ${quote(groupFile)}`);
           writeFileSync(harness, `#!/bin/bash
 ${source.slice(0, source.indexOf("REPO_ROOT="))}
 TEST_ROOT=${quote(f.directory)}
@@ -188,7 +190,7 @@ ${capture ? "capture_tracked result" : "run_tracked"} ${quote(process.execPath)}
           let signalled = false;
           let groupTargetVerified = false;
           poll = setInterval(() => {
-            if (!existsSync(descendantFile) || signalled) return;
+            if (!existsSync(descendantFile) || !existsSync(groupFile) || signalled) return;
             signalled = true;
             if (interrupt) {
               const pid = Number(readFileSync(groupFile, "utf8"));
