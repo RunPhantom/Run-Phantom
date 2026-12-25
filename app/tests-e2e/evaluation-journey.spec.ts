@@ -70,7 +70,10 @@ test("tabs, saved experiments and comparisons move keyboard focus and survive re
   await page.getByRole("button", { name: "Open dataset Checkout quality" }).press("Enter");
   await expect(title("Checkout quality")).toBeFocused();
   await expect(launch).toBeInViewport({ ratio: 1 });
+  // A key goes to a disabled button as well, and does nothing there.
+  await expect(launch).toBeEnabled();
   await launch.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Run and compare" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(launch).toBeFocused();
 });
