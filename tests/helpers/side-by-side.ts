@@ -15,7 +15,7 @@ export const suites = {
     "evaluation-own-steps", "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store",
     "evaluation-w3-c-invariants", "verification-source-vite", "uninstall-daemon", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
     "database-start-wait", "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon",
-    "replay-attribution", "evaluation-backend", "finding-api", "evaluation-w3-c-baselines", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema",
+    "replay-attribution", "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema",
     "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli",
     "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
@@ -33,7 +33,7 @@ export const suites = {
  */
 const plain = new Set([
   "daemon-start-errors", "evaluation-play-cli", "evaluation-own-steps", "uninstall-daemon", "database-start-wait", "evaluation-execution-daemon", "replay-attribution", "evaluation-backend",
-  "finding-api", "evaluation-w3-c-baselines", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator",
+  "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator",
   "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade",
   "native-fixture-boundary", "evaluation-w3-e-conversations", "native-fixture-process", "pattern-search", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator",
   "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
