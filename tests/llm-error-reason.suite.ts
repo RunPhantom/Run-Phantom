@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ExampleTrace } from "../examples/shared/runphantom";
 import { spanErrorReason } from "../app/src/utils/helpers";
 import type { Span } from "../app/src/utils/types";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 // A provider rejection as the OpenAI SDK reports it; the examples copy it into
 // both the span status message and the object-shaped output.
@@ -18,10 +18,7 @@ let daemon: ChildProcess | undefined;
 let url: string;
 
 beforeAll(async () => {
-  const socket = createSocket();
-  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
-  const port = (socket.address() as { port: number }).port;
-  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const port = await freePort();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.startsWith("RUNPHANTOM_") && key !== "OPENAI_API_KEY" && key !== "ANTHROPIC_API_KEY"));
   daemon = spawn(process.execPath, ["src/index.ts", "serve"], {

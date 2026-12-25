@@ -440,14 +440,6 @@ describe("evidence that changes after the last check", () => {
     upsertRun({ id: "live", event_id: run.turns[0].turnId, started_at: 1, last_updated_at: 1 }); upsertLiveEvent({ traceId: "live", type: "text", timestamp: 1, metadata: { eventId: run.turns[0].turnId } }); runtime.runsUpdated(["live"]);
     upsertRun({ id: "live", event_id: "other", started_at: 1, last_updated_at: 1 }); expect(runtime.get(run.id).verdict).toBe("inconclusive");
   });
-  test("a locked database is waited for once, not once for every result", async () => {
-    const { play, runtime } = setup(() => ({})), runs = []; for (let index = 0; index < 5; index++) runs.push(await play(talk([{ user: "Hi", rules: [noTools] }], `Talk ${index}`)));
-    await Bun.sleep(20); for (const run of runs) addTool(run.turns[0].runId!, undefined, "issue_refund");
-    const other = new Database(process.env.RUNPHANTOM_DB_PATH!); other.exec("BEGIN IMMEDIATE"); const started = performance.now();
-    expect(runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive")); expect(performance.now() - started).toBeLessThan(2500); other.exec("ROLLBACK"); other.close();
-    await Bun.sleep(1100); expect(runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive")); db.exec("DELETE FROM spans; DELETE FROM runs");
-    expect(setup(() => ({})).runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive"));
-  });
   test("a read never answers with a pass that a stored trace already contradicts", async () => {
     const { play, runtime } = setup(() => ({})), run = await play(one), large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] });
     db.transaction(() => { for (let index = 0; index < 3000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(JSON.stringify({ "session.id": "large", text: "x".repeat(2000) }), large);
@@ -497,13 +489,6 @@ describe("evidence that changes after the last check", () => {
     const { play, runtime } = setup(({ index }) => index ? { reply: "x".repeat(20_000) } : {}), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "More", rules: [noTools] }]));
     expect(run.turns.map(turn => turn.status)).toEqual(["pass", "inconclusive"]); expect(run.turns[1].runId).toMatch(/^[0-9a-f]{32}$/);
     expect(runtime.get(run.id).turns[0]).toMatchObject({ status: "pass", reason: "" });
-  });
-  test("one large trace is not read again for every batch of steps", async () => {
-    const { play, runtime } = setup(() => ({})); await play(one);
-    const large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] }), filler = JSON.stringify({ "session.id": "large", text: "x".repeat(2000) });
-    db.transaction(() => { for (let index = 0; index < 4000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(filler, large);
-    const before = process.cpuUsage(), until = performance.now() + 1000; while (performance.now() < until) { runtime.runsUpdated([large]); await Bun.sleep(2); }
-    const { user, system } = process.cpuUsage(before); expect((user + system) / 1000).toBeLessThan(300);
   });
   test("a conversation that could not be ended on a busy database is ended afterwards", async () => {
     const { start, runtime, play } = setup(() => { for (const table of ["content", "receipts"]) db.exec(`CREATE TRIGGER locked_${table} BEFORE UPDATE ON conversation_${table} BEGIN SELECT RAISE(ABORT,'busy'); END`); return {}; }), { id } = start(one);

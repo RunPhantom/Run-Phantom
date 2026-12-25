@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +8,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { TeamReviewItem, TeamReviewReceipt } from "../src/team/review-queue-protocol";
 import { processIdentity } from "../app/tests-e2e/daemon-runtime";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 type Daemon = { child: ChildProcess; url: string; birth: string; closed: Promise<void> };
 
@@ -16,9 +16,9 @@ test("two genuine Team daemon processes race receipts and survive killed ACK res
   const profile = mkdtempSync(path.join(realpathSync(tmpdir()), "f30-team-process-")), dataDir = path.join(profile, "team"), bootstrap = randomBytes(32).toString("base64url");
   const processes: Daemon[] = [];
   async function boot() {
-    const socket = createServer(); await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve)); const address = socket.address(); if (!address || typeof address === "string") throw new Error("No private port"); await new Promise<void>(resolve => socket.close(() => resolve())); const url = `http://127.0.0.1:${address.port}`;
+    const port = await freePort(), url = `http://127.0.0.1:${port}`;
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].includes(key)));
-    const child = spawn(process.execPath, [path.resolve(import.meta.dir, "../src/index.ts"), "team", "serve"], { cwd: profile, env: { ...inherited, RUNPHANTOM_TEAM_DATA_DIR: dataDir, RUNPHANTOM_TEAM_PORT: String(address.port), RUNPHANTOM_TEAM_BIND_HOST: "127.0.0.1", RUNPHANTOM_TEAM_PUBLIC_ORIGIN: url, RUNPHANTOM_TEAM_BOOTSTRAP_CODE: bootstrap }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [path.resolve(import.meta.dir, "../src/index.ts"), "team", "serve"], { cwd: profile, env: { ...inherited, RUNPHANTOM_TEAM_DATA_DIR: dataDir, RUNPHANTOM_TEAM_PORT: String(port), RUNPHANTOM_TEAM_BIND_HOST: "127.0.0.1", RUNPHANTOM_TEAM_PUBLIC_ORIGIN: url, RUNPHANTOM_TEAM_BOOTSTRAP_CODE: bootstrap }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "", launchError: Error | null = null; child.on("error", cause => { launchError = cause; }); child.stdout?.on("data", bytes => { output = (output + bytes.toString()).slice(-8192); }); child.stderr?.on("data", bytes => { output = (output + bytes.toString()).slice(-8192); });
     // Own the process even when its native birth query fails during setup.
     const closed = new Promise<void>(resolve => child.once("close", () => resolve()));

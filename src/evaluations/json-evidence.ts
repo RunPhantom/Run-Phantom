@@ -19,8 +19,11 @@ function decimal(token: string): string {
   return `${parts[1]}${digits}e${exponent + trailing}`;
 }
 
+/** Whole numbers of up to 15 digits are always exact. Any other number has more digits in a row, or a point or an exponent after one. */
+const MAY_BE_LOSSY = /\d{16}|\d[.eE]/;
 /** Inspect tokens outside JSON strings before a transport/parser can round them. Syntax is validated by JSON.parse. */
 export function assertLosslessJsonNumbers(text: string): void {
+  if (!MAY_BE_LOSSY.test(text)) return;
   const tokens = /"[^"\\]*(?:\\[\s\S][^"\\]*)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
   for (const [token] of text.matchAll(tokens)) {
     if (token.startsWith('"')) continue;

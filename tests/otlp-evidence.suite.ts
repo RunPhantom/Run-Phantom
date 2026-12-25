@@ -3,13 +3,13 @@ import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { OTLP_EVIDENCE_LIMITS } from "../src/spans/otlp-evidence";
 import { encodeFidelityRequest, fidelityOutput, fidelityRequest, fidelityTraceId } from "./fixtures/otlp-evidence";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-otlp-evidence-"));
 const processes: ChildProcess[] = [];
@@ -17,10 +17,7 @@ const stores = new Map<string, ChildProcess>();
 let source: string, destination: string;
 
 async function startStore(name: string): Promise<string> {
-  const reservation = createServer();
-  await new Promise<void>(resolve => reservation.listen(0, "127.0.0.1", resolve));
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.startsWith("RUNPHANTOM_") && key !== "OPENAI_API_KEY" && key !== "ANTHROPIC_API_KEY"));
   const proc = spawn("bun", ["src/index.ts", "serve"], { cwd: path.resolve(import.meta.dir, ".."), stdio: "ignore",

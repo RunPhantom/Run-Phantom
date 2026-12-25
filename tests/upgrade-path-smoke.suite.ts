@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { freePort } from "./helpers/free-port";
 import { processGone } from "../app/tests-e2e/browser-engine-qualification/lifecycle";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -35,11 +36,6 @@ async function listen() {
     });
   });
   return { server, port: (server.address() as { port: number }).port };
-}
-async function freePort() {
-  const { server, port } = await listen();
-  await new Promise<void>(resolve => server.close(() => resolve()));
-  return port;
 }
 function fixture() {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "runphantom-upgrade-test-")));

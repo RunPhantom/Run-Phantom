@@ -2,10 +2,11 @@ import { afterAll, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { connect, createServer } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-request-lifecycle-"));
 const owned: ChildProcess[] = [];
@@ -15,8 +16,7 @@ afterAll(() => {
 });
 
 async function startDaemon(name: string) {
-  const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const port = await freePort();
   const home = path.join(directory, name); mkdirSync(path.join(home, "real"), { recursive: true });
   // The secret store refuses symlinked path components, which makes key lookups throw inside async routes.
   symlinkSync(path.join(home, "real"), path.join(home, "linked"));

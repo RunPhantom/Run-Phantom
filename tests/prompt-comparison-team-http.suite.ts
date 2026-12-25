@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createServer } from "node:net";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +8,7 @@ import { createTeamServer } from "../src/team/server";
 import { createComparisonProviderClient } from "../src/prompts/providers";
 import { COMPARISON_MODELS } from "../src/prompts/comparison-protocol";
 import type { SessionResponse } from "../src/team/protocol";
+import { freePort } from "./helpers/free-port";
 interface Identity { cookie: string; csrf: string; accountId: string }
 let profile: string, url: string, handle: Awaited<ReturnType<typeof createTeamServer>>, project: string, source: string;
 let owner: Identity, editor: Identity, viewer: Identity, calls = 0, active = 0, peak = 0, held = false, holdHeaders = false;
@@ -25,8 +25,7 @@ function identity(response: Response, session: SessionResponse): Identity {
 }
 async function until(condition: () => boolean, timeout = 3000) { const end = performance.now() + timeout; while (!condition()) { if (performance.now() >= end) throw new Error("Native comparison control did not settle"); await Bun.sleep(5); } }
 beforeAll(async () => {
-  profile = realpathSync(mkdtempSync(join(tmpdir(), "rp-comparison-team-http-"))); const socket = createServer();
-  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve)); const port = (socket.address() as { port: number }).port; await new Promise<void>(resolve => socket.close(() => resolve())); url = `http://127.0.0.1:${port}`;
+  profile = realpathSync(mkdtempSync(join(tmpdir(), "rp-comparison-team-http-"))); const port = await freePort(); url = `http://127.0.0.1:${port}`;
   upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     const body = await request.json() as { model: string; messages: { content: string }[] }; calls++; active++; peak = Math.max(peak, active);
     expect(body.messages[0].content).toBe("Native $& {{literal}}"); let done = false;

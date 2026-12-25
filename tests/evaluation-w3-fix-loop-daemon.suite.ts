@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { compiledSources } from "./helpers/compiled-sources";
 import { limit } from "./helpers/limit";
 
 // Most of the time is spent waiting for late steps, so the scenarios run side by side, six at once as in `playScenarios`. The first four are short and make room for the rest.
@@ -41,7 +42,7 @@ const inTurn = limit(6);
 for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32")(title, () => inTurn(async () => {
   const home = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-fix-loop-"));
   const child = spawn(process.execPath, ["--no-env-file", path.resolve(import.meta.dir, "fixtures/fix-loop-control.ts"), scenario], {
-    cwd: path.resolve(import.meta.dir, ".."), env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, RUNPHANTOM_DB_PATH: path.join(home, "db", "fixture.db"),
+    cwd: path.resolve(import.meta.dir, ".."), env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, ...compiledSources(), RUNPHANTOM_DB_PATH: path.join(home, "db", "fixture.db"),
       RUNPHANTOM_SECRET_STORE_PATH: path.join(home, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" }, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";

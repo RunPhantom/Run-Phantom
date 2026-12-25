@@ -6,6 +6,7 @@ import path from "node:path";
 import { acquireCodingHookOwner } from "../src/coding-hooks/owner";
 import { holdDatabase, processAlive } from "../src/daemon-process";
 import { childWaitMs } from "./helpers/state-wait";
+import { freePort } from "./helpers/free-port";
 
 const entry = path.resolve(import.meta.dir, "../src/index.ts");
 const TEST_TIMEOUT_MS = childWaitMs(60_000);
@@ -23,16 +24,12 @@ afterEach(async () => {
   await Promise.all(children.map(child => child.exited));
   for (const pid of detached) if (alive(pid)) process.kill(pid, "SIGKILL");
   await until(() => !detached.some(alive));
-  rmSync(profile, { recursive: true, force: true });
+  // A start that finds another daemon ends its own, which this file does not know. Windows keeps the log of such a process in use for a moment.
+  await until(() => {
+    try { rmSync(profile, { recursive: true, force: true }); return true; }
+    catch (error) { if ((error as { code?: string }).code !== "EBUSY") throw error; return false; }
+  });
 }, TEST_TIMEOUT_MS);
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  const { port } = server.address() as net.AddressInfo;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
 
 const alive = processAlive;
 const state = (file: "pid" | "port") => path.join(profile, "home", ".runphantom", `runphantom.${file}`);
