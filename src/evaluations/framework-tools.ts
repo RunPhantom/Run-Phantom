@@ -40,16 +40,43 @@ export function framedInput(attributes: Fields, raw: string, parsed: { value: un
   return parsed && isObject(parsed.value) ? null : "unreadable";
 }
 
+/** Whether something beside the content reports an error. The state of a message only says that the function returned. */
+function reportsError(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (depth > 8) return true;
+  return Object.entries(value).some(([key, item]) => /err(?:or)?s?$|exception|fail/i.test(key) && !isNothing(item) || /^(?:ok|success)$/i.test(key) && item === false || /^(?:status|state)$/i.test(key) && /^(?:err|fail)/i.test(String(item)) || reportsError(item, depth + 1));
+}
+const isNothing = (value: unknown) => !value || typeof value === "string" && /^(?:false|none|null|0)$/i.test(value) || typeof value === "object" && !Object.keys(value).length;
+
 /**
- * The content of the message that a LangChain tool returned. A message with another state than success stays as it is,
- * because the state is the only sign that the tool failed.
+ * The content of the message that a LangChain tool returned. A message that is not a success, or reports an error beside its content,
+ * stays as it is, because only the frame says that the tool failed.
  */
 export function framedResult(attributes: Fields, value: unknown): { content: unknown } | null {
+  const message = toolMessage(attributes, value);
+  if (!message || message.status !== "success" || !hasKeys(message, ["content", "tool_call_id"]) || reportsError(message.additional_kwargs) || reportsError(message.artifact)) return null;
+  const { content } = message, [only, more] = Array.isArray(content) ? content : [];
+  return { content: more === undefined && isObject(only) && only.type === "text" && typeof only.text === "string" ? only.text : content };
+}
+function toolMessage(attributes: Fields, value: unknown): Fields | null {
   if (!isObject(value)) return null;
   let message: unknown;
   if (attributes["otel.scope.name"] === OPENINFERENCE && value.type === "tool" && Object.keys(value).length === 2) message = value.data;
   else if (attributes["otel.scope.name"] === TRACELOOP && isObject(value.output) && value.output.type === "constructor" && Array.isArray(value.output.id) && value.output.id.at(-1) === "ToolMessage") message = value.output.kwargs;
-  if (!isObject(message) || message.type !== "tool" || message.status !== "success" || !hasKeys(message, ["content", "tool_call_id"])) return null;
-  const { content } = message, [only, more] = Array.isArray(content) ? content : [];
-  return { content: more === undefined && isObject(only) && only.type === "text" && typeof only.text === "string" ? only.text : content };
+  return isObject(message) && message.type === "tool" ? message : null;
+}
+/** Whether a LangChain tool returned a success with an error beside its content. */
+export function hidesError(attributes: Fields, output: string | null): boolean {
+  const scope = attributes["otel.scope.name"], message = scope === OPENINFERENCE || scope === TRACELOOP ? toolMessage(attributes, parse(output)) : null;
+  return !!message && (reportsError(message.additional_kwargs) || reportsError(message.artifact));
+}
+
+/** Whether a model call asked for this tool. OpenInference leaves out arguments that are empty, as those of a handoff are. */
+export const asksFor = (attributes: Fields, name: string): boolean => Object.entries(attributes).some(([key, value]) => value === name && /^llm\.output_messages\.\d+\.message\.tool_calls\.\d+\.tool_call\.function\.name$/.test(key));
+
+/** The name that the OpenAI Agents SDK derives for the tool of a handoff. OpenInference states only the two agents. */
+export function handoffTool(attributes: Fields, step: string): string | null {
+  const target = attributes["output.value"];
+  return attributes["otel.scope.name"] === "openinference.instrumentation.openai_agents" && attributes["tool.name"] === undefined && typeof target === "string" && target !== "" && step === `handoff to ${target}`
+    ? `transfer_to_${target.replace(/[^a-zA-Z0-9_]/gu, "_").toLowerCase()}` : null;
 }

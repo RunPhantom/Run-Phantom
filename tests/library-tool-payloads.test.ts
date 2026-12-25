@@ -54,14 +54,18 @@ describe("a tool of LangGraph traced by Traceloop", () => {
 describe("a tool of LangGraph traced by OpenInference", () => {
   const request = (args: unknown, id = ID): LibraryStep => ({ id: 2, parent: 1, name: "ChatOpenAI", at: 1, end: 39, scope: OPENINFERENCE, values: { "openinference.span.kind": "LLM", "llm.model_name": "gpt-4o-mini", "llm.finish_reason": "tool_calls", "llm.output_messages.0.message.role": "assistant",
     "llm.output_messages.0.message.tool_calls.0.tool_call.id": id, "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "get_weather", "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": args } });
-  const tool = (input: string, content = '{"city": "Paris", "temp_c": 18}', status = "success"): LibraryStep => ({ id: 3, parent: 1, name: "get_weather", at: 40, end: 50, scope: OPENINFERENCE, values: { "openinference.span.kind": "TOOL", "tool.name": "get_weather", "input.value": input, "output.mime_type": "application/json",
-    "output.value": { type: "tool", data: { content, additional_kwargs: {}, response_metadata: {}, type: "tool", name: "get_weather", id: "lc_1", tool_call_id: ID, artifact: null, status } }, metadata: { langgraph_step: 2, lc_tool_call_id: ID } } });
+  const tool = (input: string, content = '{"city": "Paris", "temp_c": 18}', status = "success", more: object = {}): LibraryStep => ({ id: 3, parent: 1, name: "get_weather", at: 40, end: 50, scope: OPENINFERENCE, values: { "openinference.span.kind": "TOOL", "tool.name": "get_weather", "input.value": input, "output.mime_type": "application/json",
+    "output.value": { type: "tool", data: { content, additional_kwargs: {}, response_metadata: {}, type: "tool", name: "get_weather", id: "lc_1", tool_call_id: ID, artifact: null, status, ...more } }, metadata: { langgraph_step: 2, lc_tool_call_id: ID } } });
   const run = (asked: LibraryStep, ran: LibraryStep) => [agent(OPENINFERENCE), asked, ran, final(OPENINFERENCE)], city = argument("get_weather", "city", "Paris");
   test("is checked on what the tool returned", () => {
     const steps = run(request({ city: "Paris" }), tool("Paris"));
     expect([result("get_weather", "temp_c", 18), result("get_weather", "temp_c", 30), works("get_weather")].map(rule => verdict(rule, steps))).toEqual(["pass", "fail", "pass"]);
     expect(verdict(works("get_weather"), run(request({ city: "Paris" }), tool("Paris", "{}", "error")))).toBe("fail");
   });
+  test.each<[string, object, "pass" | "inconclusive"]>([
+    ["an error in its extra fields", { additional_kwargs: { is_error: true } }, "inconclusive"], ["an error in its artifact", { artifact: { error: "no such city" } }, "inconclusive"],
+    ["a plain artifact", { artifact: { source: "cache", error: null } }, "pass"],
+  ])("with %s beside its text", (_, more, expected) => expect(verdict(works("get_weather"), run(request({ city: "Paris" }), tool("Paris", "done", "success", more)))).toBe(expected));
   test("gets the name of its only argument from the request with the same ID", () => {
     expect(verdict(city, run(request({ city: "Paris" }), tool("Paris")))).toBe("pass");
     expect(verdict(argument("get_weather", "city", "Rome"), run(request({ city: "Paris" }), tool("Paris")))).toBe("fail");

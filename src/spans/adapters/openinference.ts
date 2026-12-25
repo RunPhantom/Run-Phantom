@@ -89,16 +89,6 @@ export const openInferenceLlmAdapter: SpanAdapter = {
   },
 };
 
-/**
- * The tool with which an agent of the OpenAI Agents SDK handed over to another one. The step states only the two agents, and the SDK
- * names the tool after the second. A tool that was given another name does not match the request, which then stays open.
- */
-export function handoffTool(attrs: Record<string, unknown>, spanName: string): string | null {
-  const target = attrs["output.value"];
-  return attrs["otel.scope.name"] === "openinference.instrumentation.openai_agents" && attrs["tool.name"] === undefined && typeof target === "string" && target !== "" && spanName === `handoff to ${target}`
-    ? `transfer_to_${target.replace(/[^a-zA-Z0-9_]/g, "_").toLowerCase()}` : null;
-}
-
 export const openInferenceToolAdapter: SpanAdapter = {
   name: "openinference-tool",
   apply(input) {
@@ -110,7 +100,7 @@ export const openInferenceToolAdapter: SpanAdapter = {
     return {
       inputPayload, outputPayload,
       normalized: {
-        kind: "tool", name: text(attrs, "tool.name") || handoffTool(attrs, input.spanName) || input.spanName,
+        kind: "tool", name: text(attrs, "tool.name") || input.spanName,
         args: parseJsonOrRaw(inputPayload), result: parseJsonOrRaw(outputPayload),
         resultIsError: status === 2 || status === "2" || status === "ERROR" || status === "STATUS_CODE_ERROR",
       },

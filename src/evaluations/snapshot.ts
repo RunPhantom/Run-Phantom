@@ -2,7 +2,6 @@ import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { libraryConversation } from "../spans/adapters/library-messages";
-import { handoffTool } from "../spans/adapters/openinference";
 import { genAiTextContent, lastGenAiReply, replyAfterTools } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
@@ -10,12 +9,12 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { sanitizeWithReport } from "../verification/serialization";
 import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
-import { recordedBy, repeatedModelCalls } from "../pricing/repeated-calls";
+import { recordedBy, repeatedModelCalls, responseIdOf } from "../pricing/repeated-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
-import { endingGap, responseIdOf, runEnding, type EndingEvidence } from "./run-ending";
+import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
-import { askedCalls, framedInput } from "./langchain-tools";
+import { askedCalls, asksFor, framedInput, handoffTool } from "./framework-tools";
 import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
@@ -408,23 +407,34 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   // LangChain states the response ID only deep inside the recorded output. A call right below it names the ID to look for.
   const answerOf = (view: SpanView): string | undefined => responseIdOf(view.attrs) ?? generations.filter((other) => other.row.parent_span_id === view.row.id).flatMap((other) => responseIdOf(other.attrs) ?? [])
     .find((id) => typeof view.attrs["output.value"] === "string" && ['"id": ', '"id":'].some((key) => (view.attrs["output.value"] as string).includes(`${key}${JSON.stringify(id)}`)));
-  const copies = repeatedModelCalls(generations.map((view) => ({ id: view.row.id, parent: view.row.parent_span_id ?? null, startedAt: view.started, endedAt: view.ended, inputTokens: view.inputTokens, outputTokens: view.outputTokens,
+  const { repeated: copies, highest } = repeatedModelCalls(generations.map((view) => ({ id: view.row.id, parent: view.row.parent_span_id ?? null, startedAt: view.started, endedAt: view.ended, inputTokens: view.inputTokens, outputTokens: view.outputTokens,
     ...recordedBy(view.attrs), responseId: answerOf(view) })), (id) => parents.get(id));
   const counted = new Set(generations.filter((view) => !copies.has(view.row.id)));
   const nested = new Set([...counted].filter((view) => ancestry.get(view.row.id)?.some((ancestor) => counted.has(ancestor))).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => counted.has(ancestor))]));
   if (nested.size) warn("Nested generation usage may overlap; affected token/cost totals are unavailable to avoid double-counting.");
-  const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : view[key]));
+  const usageOf = (view: SpanView, key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => {
+    const most = highest.get(view.row.id);
+    return !most || key === "cost" ? view[key] : key === "totalTokens" ? sum([most.inputTokens, most.outputTokens]) : most[key];
+  };
+  const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : usageOf(view, key)));
   const toolRows = views.filter((view) => view.row.span_type === "TOOL_CALL");
   let toolsComplete = complete;
   let argumentBytes = 0, askedBefore: ReturnType<typeof askedCalls> | undefined;
   const asked = () => askedBefore ??= generations.flatMap((view) => askedCalls(view.attrs));
+  // The SDK allows another name for the tool than the one it derives, so only a request that the same agent made before proves it.
+  const agentOf = (view: SpanView) => ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT");
+  const handoffs = new Map(toolRows.flatMap((view) => {
+    const name = view.attrsAvailable ? handoffTool(view.attrs, view.row.name) : null;
+    const isAsked = name !== null && generations.some((call) => call.ended !== null && view.started !== null && call.ended <= view.started && agentOf(call) === agentOf(view) && asksFor(call.attrs, name));
+    return isAsked ? [[view.row.id, name] as const] : [];
+  }));
   const tools = toolRows.slice(0, 200).map((view) => {
-    const rawName = view.normalized.kind === "tool" ? view.normalized.name : view.row.name;
+    const handoff = handoffs.get(view.row.id), rawName = handoff ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name);
     let name = view.attrsAvailable ? text(rawName) : null;
     // Some adapters fall back to the span label when an explicit identity is empty or absent.
     const recorded = [...TOOL_NAME_ALIASES, ...(view.attrs["traceloop.span.kind"] === "tool" ? ["traceloop.entity.name"] : [])]
       .filter((key) => Object.hasOwn(view.attrs, key));
-    const unnamed = !recorded.length && handoffTool(view.attrs, view.row.name) === null && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
+    const unnamed = !recorded.length && handoff === undefined && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
     if (!isToolName(name) || unnamed || recorded.some((key) => view.attrs[key] !== name)) {
       name = null; truncated = true;
       warn("A tool name is missing, invalid or ambiguous. Checks that depend on it may be inconclusive.");
@@ -450,7 +460,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row),
       output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error, label: view.row.name, parent: view.row.parent_span_id ?? null, started: view.started,
       events: receiptOf(view.row) === null || !view.row.whole && bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(receiptOf(view.row)),
-      toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
+      toolName: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name),
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
   });
   const gap = toolCoverageGap(requests);

@@ -7,15 +7,32 @@ export interface RecordedCall {
   readonly scope: unknown; readonly responseId: string | undefined;
   /** The operation of the AI SDK. */
   readonly operation: unknown;
-  readonly inputTokens: number | null; readonly outputTokens: number | null; readonly reportsCost: boolean;
+  readonly inputTokens: number | null; readonly outputTokens: number | null;
+  /** Null if the span states no cost. */
+  readonly cost: number | null;
 }
+export interface HighestUsage { readonly inputTokens: number | null; readonly outputTokens: number | null }
 
 export const REPORTED_COST_KEYS = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"];
 export const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
+export const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
+export const OUTPUT_KEYS = ["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
+/** Some libraries state the ID only inside the recorded response, which starts with it. */
+const ID_INSIDE = /^\s*\{\s*"id"\s*:\s*"([^"\\]{8,200})"/;
+export function responseIdOf(attributes: Record<string, unknown> | null): string | undefined {
+  const stated = RESPONSE_IDS.map(key => attributes?.[key]).find((value): value is string => typeof value === "string" && !!value), response = attributes?.["output.value"];
+  return stated ?? (typeof response === "string" ? ID_INSIDE.exec(response)?.[1] : undefined);
+}
 /** What the attributes of a model call say about its record. */
-export function recordedBy(values: Record<string, unknown>): Pick<RecordedCall, "scope" | "responseId" | "operation" | "reportsCost"> {
-  return { scope: values["otel.scope.name"], responseId: RESPONSE_IDS.map(key => values[key]).find((id): id is string => typeof id === "string" && id !== ""), operation: values["ai.operationId"],
-    reportsCost: REPORTED_COST_KEYS.some(key => Object.hasOwn(values, key)) };
+export function recordedBy(values: Record<string, unknown>): Pick<RecordedCall, "scope" | "responseId" | "operation" | "cost"> {
+  const costs = REPORTED_COST_KEYS.filter(key => Object.hasOwn(values, key)).map(key => values[key]).map(cost => typeof cost === "number" && Number.isFinite(cost) ? cost : 0);
+  return { scope: values["otel.scope.name"], responseId: responseIdOf(values), operation: values["ai.operationId"], cost: costs.length ? Math.max(...costs) : null };
+}
+/** The attributes of the record that is kept, with the higher counts of all records. */
+export function withHighest(values: Record<string, unknown>, highest: HighestUsage | undefined): Record<string, unknown> {
+  if (!highest) return values;
+  const rest = Object.fromEntries(Object.entries(values).filter(([key]) => !INPUT_KEYS.includes(key) && !OUTPUT_KEYS.includes(key)));
+  return { ...rest, ...(highest.inputTokens === null ? {} : { [INPUT_KEYS[0]]: highest.inputTokens }), ...(highest.outputTokens === null ? {} : { [OUTPUT_KEYS[0]]: highest.outputTokens }) };
 }
 /** Some local servers use short numbers, such as `chatcmpl-123`, and give them out again. */
 export const isUniqueResponseId = (id: string) => id.length >= 20 || /[A-Za-z0-9]{8}$/.test(id);
@@ -31,10 +48,11 @@ const total = ({ inputTokens, outputTokens }: RecordedCall) => inputTokens === n
 /**
  * The spans that describe a model call which another span describes as well. An SDK that traces itself and the library that
  * instruments it both write one. They have to state one unique response ID, come from different libraries, overlap in time and
- * stand side by side or one inside the other. The record with the most tokens is kept, so that no limit passes on the lower count.
+ * stand side by side or one inside the other. If the records differ, the higher input and the higher output count, so that no limit
+ * passes by mistake. The choice of the record does not depend on which one arrived first.
  */
-export function repeatedModelCalls(calls: readonly RecordedCall[], parents: Parents): Set<string> {
-  const groups = new Map<string, RecordedCall[]>(), repeated = new Set<string>();
+export function repeatedModelCalls(calls: readonly RecordedCall[], parents: Parents): { repeated: Set<string>; highest: Map<string, HighestUsage> } {
+  const groups = new Map<string, RecordedCall[]>(), repeated = new Set<string>(), highest = new Map<string, HighestUsage>();
   for (const call of calls) {
     if (!call.responseId || !isUniqueResponseId(call.responseId) || typeof call.scope !== "string" || !call.scope || call.startedAt === null || call.endedAt === null) continue;
     const key = `${call.run ?? ""}\n${call.responseId}`, group = groups.get(key);
@@ -44,18 +62,23 @@ export function repeatedModelCalls(calls: readonly RecordedCall[], parents: Pare
     if (group.length < 2 || new Set(group.map(({ scope }) => scope)).size !== group.length) continue;
     const isPair = (a: RecordedCall, b: RecordedCall) => a.startedAt! < b.endedAt! && b.startedAt! < a.endedAt! && (a.parent === b.parent || isAbove(a, b, parents) || isAbove(b, a, parents));
     if (!group.every((call, index) => group.slice(index + 1).every(other => isPair(call, other)))) continue;
-    const kept = group.reduce((best, call) => (total(call) - total(best) || Number(call.reportsCost) - Number(best.reportsCost) || best.startedAt! - call.startedAt!) > 0 ? call : best);
-    for (const call of group) if (call !== kept) repeated.add(call.id);
+    const [kept, ...others] = [...group].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || total(b) - total(a) || a.startedAt! - b.startedAt! || (a.id < b.id ? -1 : 1));
+    for (const { id } of others) repeated.add(id);
+    const most = (key: keyof HighestUsage) => group.reduce<number | null>((best, call) => call[key] !== null && call[key] > (best ?? -1) ? call[key] : best, null);
+    const inputTokens = most("inputTokens"), outputTokens = most("outputTokens");
+    if (inputTokens !== kept.inputTokens || outputTokens !== kept.outputTokens) highest.set(kept.id, { inputTokens, outputTokens });
   }
-  return repeated;
+  return { repeated, highest };
 }
 
 /** What to leave out when model calls are added up. */
 export interface CountedElsewhere {
   /** Spans whose usage stands on others. */
   readonly skipped: ReadonlySet<string>;
-  /** Spans whose usage holds nothing of the calls below them, so those count as well. */
-  readonly open: ReadonlySet<string>;
+  /** Single requests of the AI SDK. The usage of a sub-agent below them is not in theirs, but a client call right inside is the same request. */
+  readonly steps: ReadonlySet<string>;
+  /** The counts to use for a kept record, where another record states more. */
+  readonly highest: ReadonlyMap<string, HighestUsage>;
 }
 /**
  * Which spans of model calls add nothing to the others: second records of one call, and sums of the AI SDK. It adds up its own
@@ -63,7 +86,7 @@ export interface CountedElsewhere {
  * tool started. A step that did not arrive leaves the steps below the stated sum. Then only the span has it, and stays.
  */
 export function countedElsewhere(calls: readonly RecordedCall[], parents: Parents): CountedElsewhere {
-  const skipped = repeatedModelCalls(calls, parents), open = new Set(skipped);
+  const { repeated: skipped, highest } = repeatedModelCalls(calls, parents), requests = new Set<string>();
   const byId = new Map(calls.map(call => [call.id, call])), steps = new Map<RecordedCall, RecordedCall[]>();
   for (const call of calls) {
     const outer = call.parent ? byId.get(call.parent) : undefined;
@@ -74,11 +97,22 @@ export function countedElsewhere(calls: readonly RecordedCall[], parents: Parent
   }
   for (const [outer, own] of steps) {
     const covers = (key: "inputTokens" | "outputTokens") => own.every(step => step[key] !== null) && own.reduce((sum, step) => sum + step[key]!, 0) >= (outer[key] ?? 0);
-    if (outer.reportsCost || !covers("inputTokens") || !covers("outputTokens")) continue;
+    if (outer.cost !== null || !covers("inputTokens") || !covers("outputTokens")) continue;
     skipped.add(outer.id);
-    for (const { id } of [outer, ...own]) open.add(id);
+    for (const { id } of own) requests.add(id);
   }
-  return { skipped, open };
+  return { skipped, steps: requests, highest };
+}
+
+type Step = { readonly id: string; readonly kind: string | null };
+/** Whether a model call is a part of one of the steps around it, the nearest first. */
+export function isPartOf(above: Iterable<Step>, { skipped, steps }: CountedElsewhere): boolean {
+  let delegated = false;
+  for (const { id, kind } of above) {
+    if (kind === "LLM_GENERATION" && !skipped.has(id) && !(delegated && steps.has(id))) return true;
+    delegated ||= kind === "TOOL_CALL" || kind === "AGENT_ROOT";
+  }
+  return false;
 }
 
 interface StoredSpan {
@@ -88,7 +122,7 @@ interface StoredSpan {
 /** The same for the stored spans of one run. */
 export function storedCountedElsewhere<S extends StoredSpan>(spans: readonly S[], attributesOf: (span: S) => Record<string, unknown>): CountedElsewhere {
   const calls = spans.filter(span => span.span_type === "LLM_GENERATION"), parents = new Map(spans.map(span => [span.id, span.parent_span_id]));
-  if (calls.length < 2) return { skipped: new Set(), open: new Set() };
+  if (calls.length < 2) return { skipped: new Set(), steps: new Set(), highest: new Map() };
   return countedElsewhere(calls.map(span => ({ id: span.id, parent: span.parent_span_id, startedAt: span.start_time_ms, endedAt: span.end_time_ms, inputTokens: span.input_tokens, outputTokens: span.output_tokens,
     ...recordedBy(attributesOf(span)) })), id => parents.get(id));
 }

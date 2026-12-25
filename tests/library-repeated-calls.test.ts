@@ -52,6 +52,21 @@ describe("one model call that the SDK and the tracing library both record", () =
     expect([atMost(2), atMost(1), tokens(468), tokens(467)].map(rule => verdict(rule, run))).toEqual(["pass", "fail", "pass", "fail"]);
   });
   test("counts with the higher number if the two differ", () => expect(counts([root, ...both(ONE, 1, 2, 35)])).toEqual(everywhere(1, 200, 35)));
+  test("counts with the higher input and the higher output, whichever record has them", () => {
+    const run = [root, call(2, 1, LIBRARY, ONE, { "gen_ai.usage.input_tokens": 1000 }, 0), call(3, 2, SDK, ONE, { "gen_ai.usage.input_tokens": 500 }, 501)];
+    expect(counts(run)).toEqual(everywhere(1, 1000, 501));
+    expect(libraryRun(run)).toMatchObject({ metrics: { inputTokens: 1000, outputTokens: 501, totalTokens: 1501 } });
+  });
+  test("keeps the same record in any order, and the one that states a cost", () => {
+    const run = (cost: object) => [call(2, 1, LIBRARY, ONE, { "gen_ai.response.model": "claude-a" }), { ...call(3, 1, SDK, ONE, { "gen_ai.response.model": "claude-b", ...cost }, 33) }].map(step => ({ ...step, end: 60 }));
+    const same = run({}).map(step => ({ ...step, values: { ...step.values, "gen_ai.usage.output_tokens": 34 } }));
+    for (const calls of [same, [...same].reverse()]) expect(libraryRun([root, ...calls]).models).toMatchObject([{ model: "claude-a" }]);
+    expect(libraryRun([root, ...run({ "gen_ai.usage.cost": 5 })]).metrics).toMatchObject({ outputTokens: 34, costUsd: 5 });
+  });
+  test("counts once if one of them states the ID only inside its response", () => {
+    const { "gen_ai.response.id": _, ...values } = call(3, 2, SDK, ONE).values;
+    expect(counts([root, call(2, 1, LIBRARY, ONE), { ...call(3, 2, SDK, ONE), values: { ...values, "output.value": `{"id":"${ONE}","content":[]}` } }])).toEqual(everywhere(1, 200, 34));
+  });
   test.each<[string, LibraryStep[]]>([
     ["one after the other", [call(2, 1, LIBRARY, ONE), call(3, 100, SDK, ONE)]],
     ["from the same library", [call(2, 1, SDK, ONE), call(3, 2, SDK, ONE)]],
@@ -79,6 +94,11 @@ describe("the sums that the AI SDK writes around its steps", () => {
   const run = [step(1, undefined, outer, 0, 249, 437, 50), step(2, 1, inner, 4, 194, 200, 27), tool(3, 2, "delegate_refund", 80, 193), step(4, 3, outer, 81, 193, 437, 50),
     step(5, 4, inner, 81, 137, 200, 27), tool(6, 5, "issue_refund", 136, 137), step(7, 4, inner, 139, 193, 237, 23), step(8, 1, inner, 196, 249, 237, 23)];
   test("are replaced by the steps, also those of a sub-agent that a tool started", () => expect(counts(run)).toEqual(everywhere(4, 874, 100)));
+  test("hold the call of the client library inside a step", () => {
+    const client = (more: object): LibraryStep => ({ id: 3, parent: 2, name: "ChatCompletion", at: 5, end: 90, scope: "openinference.instrumentation.openai", values: { "openinference.span.kind": "LLM", "llm.model_name": "gpt-4o-mini", "llm.token_count.prompt": 200, "llm.token_count.completion": 20, ...more } });
+    const ID = "chatcmpl-de424d1a751d4d758878bcc72097cabf", steps = [step(1, undefined, outer, 0, 100, 200, 20, { "ai.response.id": ID }), step(2, 1, inner, 1, 99, 200, 20, { "ai.response.id": ID })];
+    for (const more of [{}, { "output.value": `{"id":"${ID}","choices":[]}` }]) expect(counts([...steps, client(more)])).toEqual(everywhere(1, 200, 20));
+  });
   test("stay if a step is missing or a cost is stated on them", () => {
     expect(counts([run[0], run[1]])).toEqual(everywhere(1, 437, 50));
     expect(counts([step(1, undefined, outer, 0, 249, 437, 50, { "ai.usage.cost": 1 }), run[1], run[7]])).toEqual(everywhere(1, 437, 50));

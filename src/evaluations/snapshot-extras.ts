@@ -6,8 +6,8 @@ import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } 
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
-import { responseIdOf } from "./run-ending";
-import { framedResult } from "./langchain-tools";
+import { responseIdOf } from "../pricing/repeated-calls";
+import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
@@ -113,7 +113,8 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
 /** The same text for the same value, whatever the order of its keys. */
 const stable = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const PROBLEMS = ["error.type", "error.message", "exception.type", "exception.message"];
-function recordsProblem({ row, attributes }: CapturedSpan): boolean {
+function recordsProblem({ row, attributes, output }: CapturedSpan): boolean {
+  if (attributes && hidesError(attributes, output)) return true;
   if (PROBLEMS.some(key => typeof attributes?.[key] === "string" && attributes[key].trim() !== "")) return true;
   const raw = receiptOf(row);
   return !!raw && raw.includes('"exception"') && (size(raw) > OTLP_EVIDENCE_LIMITS.bytes || (readCaptureReceipt(raw)?.events?.some(event => event.name === "exception") ?? true));
