@@ -20,13 +20,17 @@ const groups: Record<string, string[]> = {
     "team-auth", "search-resources", "verification-source-build", "evaluation-core", "coding-hooks-context-v2-boundaries", "evaluation-library-evidence", "coding-hooks-context-v2",
     "evaluation-distributions", "team-evidence-client", "evidence-store", "migration-cache", "pricing-analytics-api",
   ],
-  "short files with deadlines, first half": [
+  "short files with deadlines, first third": [
     "coding-hooks-context-v2-native", "verification-snapshot-backend", "dev-lifecycle", "review-queue-backend", "evaluation-w3-b-spending", "evidence-api", "external-evidence-cli-worker",
     "review-queue-retention", "coding-hooks-owner",
   ],
-  "short files with deadlines, second half": [
+  "short files with deadlines, second third": [
     "team-http", "prompt-registry-team", "daemon-request-lifecycle", "coding-hooks-catalog", "verification-browser-backend", "team-review-queue-restart", "prompt-comparison-team-http",
     "team-fixture-lifecycle", "replay-processes", "external-evidence-worker", "native-qualification",
+  ],
+  "short files with deadlines, last third": [
+    "finding-api", "evidence-workspace-api", "evaluation-w3-c-baselines", "qualification-browser-engines", "coding-hooks-cursor-runtime", "settings-data-api", "evaluation-run-review-judge",
+    "evaluation-outdated-results", "verification-electron-terminal", "review-queue-server", "claims-store",
   ],
 };
 /** Short files share a process, as they do under `bun test`, so that not each of them pays for a start. */
@@ -36,18 +40,18 @@ export const suites = {
   busy: [
     "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "daemon-start-errors", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli",
     "evaluation-own-steps", "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store",
-    "evaluation-w3-c-invariants", "verification-source-vite", "uninstall-daemon", "short files, first half", "short files, second half", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
-    "database-start-wait", "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon",
-    "replay-attribution", "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema",
-    "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli",
-    "evaluation-w3-c-regrade", "native-fixture-boundary",
+    "evaluation-w3-c-invariants", "verification-source-vite", "uninstall-daemon", "short files, first half", "short files, second half", "upgrade-path-smoke", "evaluation-run-review-facts",
+    "team-review-queue-store", "evaluation-w3-d-cli", "database-start-wait", "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store",
+    "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution", "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations",
+    "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli",
+    "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
   /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other. */
   timed: [
-    "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "native-fixture-process", "short files with deadlines, first half", "short files with deadlines, second half", "otlp-evidence", "verification-backend",
-    "verification-source-backend", "pattern-search", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner",
-    "verification-electron", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http",
-    "evaluation-protected-boundaries", "capture-visibility-http",
+    "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "native-fixture-process", "short files with deadlines, first third",
+    "short files with deadlines, second third", "short files with deadlines, last third", "otlp-evidence", "verification-backend", "verification-source-backend", "pattern-search",
+    "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron", "coding-hooks-runtime",
+    "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
   ],
 };
 /**
