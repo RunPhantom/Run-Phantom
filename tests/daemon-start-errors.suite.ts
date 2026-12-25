@@ -24,7 +24,11 @@ afterEach(async () => {
   await Promise.all(children.map(child => child.exited));
   for (const pid of detached) if (alive(pid)) process.kill(pid, "SIGKILL");
   await until(() => !detached.some(alive));
-  rmSync(profile, { recursive: true, force: true });
+  // A start that finds another daemon ends its own, which this file does not know. Windows keeps the log of such a process in use for a moment.
+  await until(() => {
+    try { rmSync(profile, { recursive: true, force: true }); return true; }
+    catch (error) { if ((error as { code?: string }).code !== "EBUSY") throw error; return false; }
+  });
 }, TEST_TIMEOUT_MS);
 
 const alive = processAlive;

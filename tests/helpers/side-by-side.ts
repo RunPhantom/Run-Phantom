@@ -11,27 +11,37 @@ import { limit } from "./limit";
  * To run one of them: `bun test --timeout 20000 ./tests/verification-backend.suite.ts`. The longest come first.
  */
 const groups: Record<string, string[]> = {
-  "short files, first half": [
+  "short files 1": [
     "claims-migration", "state-dir-permissions", "evaluation-w3-storage", "coding-hooks-cli-messages", "prompt-registry", "evaluation-run-review-shapes", "team-storage-limits",
     "evaluation-candidates", "pricing-analytics", "coding-hooks-management", "team-import-boundary", "verification-flow-repair-backend", "run-outline-limit", "evaluation-w3-b-context",
     "evaluation-w3-g-judge", "runs-cli", "pricing-analytics-storage",
   ],
-  "short files, second half": [
-    "coding-hooks-replay-authority", "cli-dispatch", "prompt-registry-migration", "coding-hooks-projection", "external-evidence-supervisor", "typed-team-search", "review-queue-migration",
-    "team-auth", "search-resources", "verification-source-build", "evaluation-core", "coding-hooks-context-v2-boundaries", "evaluation-library-evidence", "coding-hooks-context-v2",
-    "evaluation-distributions", "team-evidence-client", "evidence-store", "migration-cache", "pricing-analytics-api",
+  "short files 2": [
+    "coding-hooks-replay-authority", "cli-dispatch", "prompt-registry-migration", "coding-hooks-projection", "external-evidence-supervisor", "typed-team-search", "review-queue-migration", "team-auth",
+    "search-resources", "verification-source-build", "evaluation-core", "coding-hooks-context-v2-boundaries", "evaluation-library-evidence", "coding-hooks-context-v2", "evaluation-distributions",
+    "team-evidence-client", "evidence-store", "migration-cache", "pricing-analytics-api",
   ],
-  "short files with deadlines, first third": [
+  "short files 3": [
+    "evaluation-agents-sdk", "qualification/assembly-validation", "evaluation-w3-c-gate", "otlp-tag-source", "evaluation-incomplete-latest", "prompt-comparison-migration",
+    "evaluation-w3-g-comparison-checks", "evaluation-run-review-examples", "evaluation-w3-a-text-pattern", "claude-permission-prompt", "review-queue-intake", "evaluation-w3-c-history",
+    "evaluation-double-recording", "evaluation-run-review-table", "evaluation-w3-a-stored-results", "evaluation-monitor", "finding-reader", "evaluation-w3-d-newest-run", "team-store",
+    "evaluation-w3-d-dataset-routes",
+  ],
+  "short files with deadlines 1": [
     "coding-hooks-context-v2-native", "verification-snapshot-backend", "dev-lifecycle", "review-queue-backend", "evaluation-w3-b-spending", "evidence-api", "external-evidence-cli-worker",
     "review-queue-retention", "coding-hooks-owner",
   ],
-  "short files with deadlines, second third": [
+  "short files with deadlines 2": [
     "team-http", "prompt-registry-team", "daemon-request-lifecycle", "coding-hooks-catalog", "verification-browser-backend", "team-review-queue-restart", "prompt-comparison-team-http",
     "team-fixture-lifecycle", "replay-processes", "external-evidence-worker", "native-qualification",
   ],
-  "short files with deadlines, last third": [
-    "finding-api", "evidence-workspace-api", "evaluation-w3-c-baselines", "qualification-browser-engines", "coding-hooks-cursor-runtime", "settings-data-api", "evaluation-run-review-judge",
+  "short files with deadlines 3": [
+    "evaluation-w3-c-baselines", "qualification-browser-engines", "coding-hooks-cursor-runtime", "settings-data-api", "evaluation-run-review-judge",
     "evaluation-outdated-results", "verification-electron-terminal", "review-queue-server", "claims-store",
+  ],
+  "short files with deadlines 4": [
+    "saved-runs-client", "qualification/assembly-executor", "coding-hooks-cursor-process", "change-context-git-fixture", "live-detail-identity", "team-review-queue-http",
+    "evaluation-w3-foundation", "playground-api", "external-evidence-installed-worker", "llm-error-reason", "claims-api", "acp-native-launcher", "prompt-comparison-local-http",
   ],
 };
 /** Short files share a process, as they do under `bun test`, so that not each of them pays for a start. */
@@ -41,17 +51,17 @@ export const suites = {
   busy: [
     "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
     "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants",
-    "verification-source-vite", "short files, first half", "short files, second half", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
+    "verification-source-vite", "short files 1", "short files 2", "short files 3", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
     "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
-    "evaluation-backend", "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
+    "evaluation-backend", "product-identity-contract", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
     "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
   /** They mostly wait, but each step has a short deadline, often half a second. They only run beside each other. */
   timed: [
     "daemon-start-errors", "evidence-delete-anchors", "evaluation-w3-e-conversations", "verification-change-context-backend", "uninstall-daemon", "native-fixture-process",
-    "short files with deadlines, first third", "short files with deadlines, second third", "short files with deadlines, last third", "otlp-evidence", "verification-backend",
+    "short files with deadlines 1", "short files with deadlines 2", "short files with deadlines 3", "short files with deadlines 4", "otlp-evidence", "verification-backend",
     "verification-source-backend", "pattern-search", "database-start-wait", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch",
-    "prompt-comparison-owner", "verification-electron", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator", "agent-definition-http", "evidence-daemon-lifecycle",
+    "prompt-comparison-owner", "verification-electron", "prompt-comparison-coordinator", "agent-definition-http", "evidence-daemon-lifecycle",
     "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
   ],
 };
@@ -62,10 +72,10 @@ export const suites = {
 const plain = new Set([
   ...Object.keys(groups),
   "daemon-start-errors", "evaluation-play-cli", "evaluation-own-steps", "uninstall-daemon", "database-start-wait", "evaluation-execution-daemon", "replay-attribution", "evaluation-backend",
-  "product-identity-contract", "run-facts", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator",
-  "prompt-comparison-providers", "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade",
-  "native-fixture-boundary", "evaluation-w3-e-conversations", "native-fixture-process", "pattern-search", "coding-hooks-runtime", "prompt-comparison-coordinator", "evidence-coordinator",
-  "agent-definition-http", "evidence-daemon-lifecycle", "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
+  "product-identity-contract", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers", "evaluation-run-review-scenes",
+  "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary", "evaluation-w3-e-conversations",
+  "native-fixture-process", "pattern-search", "prompt-comparison-coordinator", "agent-definition-http", "evidence-daemon-lifecycle",
+  "guard-evidence-http", "evaluation-protected-boundaries", "capture-visibility-http",
 ]);
 const command = (suite: string) => !plain.has(suite) ? ["--no-orphans", "test", "--timeout", "20000"] : process.platform === "win32" ? ["test", "--timeout", "20000"] : ["test"];
 /** Each of these starts many daemons at once, and each daemon has a time limit. All such files together come too close to it, and one after another they take a minute longer. */

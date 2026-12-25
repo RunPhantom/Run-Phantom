@@ -435,7 +435,7 @@ function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; una
  * through their outermost model call, and a broken ancestry makes the call's
  * usage unknown. In a run without any root step, a parent that is missing has
  * not ended, so its own usage is in no total and the call counts.
- * tests/run-facts.suite.ts pins the two against each other.
+ * tests/run-facts.test.ts pins the two against each other.
  */
 function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean): GenerationFact | null {
   const structure = ancestry(span, byId, hasRoot);
