@@ -68,8 +68,9 @@ keeps running. So does anything that another service starts for you, such as Doc
 
 Most libraries record the question and the reply by themselves, and nothing is missing.
 Agents of LangChain and LangGraph that are traced with OpenInference are read this way too, as long as
-the graph shows clearly which model call wrote the reply. If a node changes the reply, or several
-graphs run for one question, use the step below.
+the graph shows clearly which model call wrote the reply. Use the step below if a
+node changes the reply, if the agent returns a structured answer through a tool, or if several
+graphs or other model calls run for one question.
 Some runs do not show them clearly: several agents hand a conversation over, as in the
 OpenAI Agents SDK, or a library sends more than one trace for one run. The result then says
 that it is not clear what the run was asked, or that more than one trace arrived.
