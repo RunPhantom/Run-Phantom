@@ -24,7 +24,7 @@ import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
-import { percent, savedRuns } from "./overview-model";
+import { allPromptsPassed, percent, savedRuns } from "./overview-model";
 import { caseRows, CHECK_GROUPS, experimentLabels, gateCommand, sortRows, type CheckGroup, type Sort } from "./results-model";
 import { isActive, LATE_POLL_MS, useBaselines, useRelease } from "./use-experiments";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
@@ -144,7 +144,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
         <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {unfinishedBatch ? `${savedRuns(unfinishedBatch, data.batch!)} saved` : <>{passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && `, counting all ${passes} runs`}</>}.</p>
         {!!labels.length && <p className="flex flex-wrap items-center gap-2">{labels.map(label => <span key={label} className="results-label">{label}</span>)}
           {data.derivedFrom && <Link className="text-13" to={experimentPath(data.derivedFrom.experimentId)}>From {source?.name ?? "its source experiment"}</Link>}</p>}</div>
-      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active || unfinishedBatch ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={stopped ? "No result" : active || unfinishedBatch ? "Running" : undefined} /></div>
+      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active || unfinishedBatch ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : allPromptsPassed(data) ? "pass" : data.verdict} text={stopped ? "No result" : active || unfinishedBatch ? "Running" : allPromptsPassed(data) ? "All cases passed" : undefined} /></div>
     </div>
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}

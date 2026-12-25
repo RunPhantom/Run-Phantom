@@ -126,16 +126,16 @@ test("without a saved key Run is disabled and says why", async ({ page, runPhant
 });
 
 test("an answer can be checked with a saved case and saved as a case", async ({ page, runPhantom }) => {
-  await page.request.post(`${runPhantom.url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support", cases: [{ name: "Greeting", input: "Hi", rules: [{ kind: "output", operation: "contains", value: "Hello" }, { kind: "tools", operation: "forbidden", names: ["refund"] }] }] } });
+  await page.request.post(`${runPhantom.url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support", cases: [{ name: "Greeting", input: "Hi", rules: [{ kind: "output", operation: "contains", value: "Hello" }, { kind: "tools", operation: "forbidden", names: ["refund"] }, { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: {} }] }] } });
   const request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5.4-nano" }], system: "", messages: [{ role: "user", content: "Hi" }], params: { maxOutputTokens: 100 }, tools: [], stream: true, source: null };
   const traceId = "c".repeat(32), result = callResult({ index: 0, provider: "openai", model: "gpt-5.4-nano", output: { text: "Hello there", toolCalls: [] }, runId: traceId, spanId: "d".repeat(16) }), now = Date.now();
   const recorded = await page.request.post(`${runPhantom.url}/v1/traces`, { data: buildPlaygroundOtlp({ request, target: request.targets[0]!, comparisonId: "c", ids: { traceId, rootSpanId: "e".repeat(16), llmSpanId: "d".repeat(16) }, call: { result, startedAt: now - 1200, endedAt: now, sent: { maxOutputTokens: 100, temperature: null, reasoningEffort: null } } }) }); expect(recorded.ok()).toBe(true);
   await mockRuns(page, () => ({ body: sse([["start", { comparisonId: "c", targets: [] }], ["result", result], ["done", { comparisonId: "c" }]]) }));
   await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5.4-nano" }] });
   await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Run", exact: true }).click(); await page.getByRole("button", { name: "Apply 2 checks", exact: true }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click(); await page.getByRole("button", { name: "Apply 3 checks", exact: true }).click();
   const checks = page.getByRole("article", { name: "Checks for GPT-5.4 nano" }).getByRole("listitem");
-  await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check");
+  await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check"); await expect(checks.nth(2)).toContainText("A model judge is not run here.");
   expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
   await page.getByRole("link", { name: "Save the answer from GPT-5.4 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await page.getByRole("radio", { name: "From the run" }).click(); await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("Hello there");

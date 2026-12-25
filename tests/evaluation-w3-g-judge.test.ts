@@ -66,7 +66,7 @@ test("a regrade asks for no permission for such a judge either", async () => {
 });
 test("a judge is not asked about a prompt that hides a part of itself, so it needs no permission", async () => {
   const body = daemon.request(await daemon.prompt("Always be [REDACTED]. {{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules: [general] }]));
-  const shown = await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body); expect(shown).toMatchObject({ judgeCalls: 0, judges: [], blocked: null }); expect(shown.warnings.join()).toContain("This prompt has a hidden part");
+  const shown = await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body); expect(shown).toMatchObject({ judgeCalls: 0, judges: [], blocked: null }); expect(shown.warnings.join()).toContain("A part of this prompt is hidden");
   const { experiment } = await daemon.run(body); expect(experiment!.results[0].checks[0].status).toBe("inconclusive"); expect(asked).toEqual([]);
 });
 test("a regrade of a cut answer asks for no permission, and one of a whole answer does", async () => {

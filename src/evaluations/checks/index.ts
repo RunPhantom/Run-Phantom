@@ -34,6 +34,8 @@ export function readsTools(rule: Rule): boolean {
 }
 /** A judge that reads tool steps can never decide a prompt run, so it is not asked. */
 export const isStepJudge = (rule: Rule): boolean => rule.kind === "rubric" && rule.evidence?.toolPath === true;
+/** For places that check an answer without asking any model. */
+export const judgeNotRun = (rule: Rule): string => isStepJudge(rule) ? "A model judge is not run here. This one reads tool steps, and a prompt has none." : "A model judge is not run here. Run the prompt on a dataset to use it.";
 /** Why this snapshot can never answer the rule, or null. */
 export function evidenceGap(rule: Rule, snapshot: Snapshot): string | null {
   if (snapshot.origin !== "promptRun") return null;

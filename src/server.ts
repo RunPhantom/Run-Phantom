@@ -1,3 +1,4 @@
+import { PROMPT_ONLY_SQL } from "./evaluations/prompt-run-evidence";
 import { observationReplayUnavailable } from "./spans/normalized";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
@@ -863,6 +864,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
     broadcast(event, data);
     if (event === "spans") extensions.runsUpdated(data.runIds);
   }
+  /** A renamed, deleted or imported prompt answer is no news about an agent either. Asked before a deletion. */
+  const runChange = (id: string) => ({ runIds: [id], ...(evidenceDatabase.query(`SELECT 1 FROM runs WHERE id=? AND ${PROMPT_ONLY_SQL}`).get(id) ? { promptOnly: true } : {}) });
   function recordTrace(body: Record<string, unknown>): void {
     const { updatedRunIds, spansPersisted } = persistParsedSpans(parseOtlpRequest(body));
     // Lists of recent agent runs skip these, or one prompt run over a dataset would fill them.
@@ -2791,10 +2794,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.delete("/api/runs/:id", (req, res) => {
     const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id=?").all(req.params.id) as { id: string }[];
     void evidenceImports.invalidateAttachments(evidenceOwner, [{ kind: "run", id: req.params.id }, { kind: "inspection", id: req.params.id }, ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
+      const change = runChange(req.params.id);
       extensions.runsDeleting([req.params.id]);
       deleteRun(req.params.id);
       eraseDeletedContent();
-      broadcast("spans", { runIds: [req.params.id] });
+      broadcast("spans", change);
       res.json({ ok: true });
     }).catch(() => res.status(500).json({ error: "Run deletion failed" }));
   });
@@ -2815,7 +2819,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
       return;
     }
     setRunDisplayName(req.params.id, name || null);
-    broadcast("spans", { runIds: [req.params.id] });
+    broadcast("spans", runChange(req.params.id));
     res.json({ ok: true });
   });
 
@@ -3011,7 +3015,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
       // It replaces the stored steps, like a deletion.
       if (typeof req.body?.run?.id === "string") extensions.runsDeleting([req.body.run.id]);
       const imported = importTrace(req.body);
-      broadcastTrace("spans", { runIds: [imported.runId] });
+      broadcastTrace("spans", runChange(imported.runId));
       res.json({ ok: true, ...imported });
     } catch (error) {
       const message = error instanceof InvalidTraceImportError || error instanceof InvalidAnnotationError

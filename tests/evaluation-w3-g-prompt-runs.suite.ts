@@ -104,6 +104,19 @@ describe("before anything is sent", () => {
     const blocked = async (maxOutputTokens: number) => (await preview(daemon.request(prompt, dataset, { options: { maxOutputTokens, temperature: 0 }, variables: { question: { from: "inputJson", path: "q" } } }))).blocked;
     expect(await blocked(1)).toBeNull(); expect(await blocked(1024)).toContain("too large");
   });
+  test.each([["{{a}} {{question}}", "€".repeat(2000), "longer than 4 KB"], ["{{a}} {{question}}", "password=hunter2hunter2", "The filled prompt looks like it contains a password or key."], [`${"{{a}} ".repeat(40)}{{question}}`, "x".repeat(4000), "longer than 16 KB"], ["{{a}}={{question}}", "password", "password or key"]])("fixed text that cannot be sent is explained (%#)", async (template, text, reason) => {
+    await open(); const body = daemon.request(await daemon.prompt(template), await daemon.dataset(cases(2)), { variables: { question: { from: "input" }, a: { from: "text", text } } }), shown = await preview(body);
+    expect(shown.refused.map(item => item.reason)).toEqual([expect.stringContaining(reason), expect.stringContaining(reason)]); expect(shown.blocked).toContain("nothing to send"); expect(await daemon.start(body)).toMatchObject({ status: 409, data: { error: shown.blocked } });
+  });
+  test("a key pasted as the field of an input is not sent back", async () => {
+    await open(); const path = `sk-proj-${"a1B2".repeat(10)}`, body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Json", input: '{"q":"hi"}', rules }]), { variables: { question: { from: "inputJson", path } } });
+    const shown = await preview(body); expect(shown.refused[0].reason).toBe("The input has no value for question at the chosen field."); expect(JSON.stringify(shown)).not.toContain(path);
+  });
+  test("a judge is not counted for a case that is never sent", async () => {
+    await open(); const judge: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: {} };
+    const dataset = await daemon.dataset([{ name: "Sent", input: '{"q":"hi"}', rules: [judge] }, { name: "Not sent", input: "plain", rules: [judge, judge] }]);
+    expect(await preview(daemon.request(await daemon.prompt("{{question}}"), dataset, { variables: { question: { from: "inputJson", path: "q" } } }))).toMatchObject({ calls: 1, judgeCalls: 1 });
+  });
   test("a dataset too large to grade is blocked before it is paid for", async () => {
     await open(); const input = JSON.stringify({ q: "hello", pad: "\\".repeat(8000) });
     const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules }))), { variables: { question: { from: "inputJson", path: "q" } } });
