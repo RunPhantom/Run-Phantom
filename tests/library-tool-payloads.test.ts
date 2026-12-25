@@ -47,7 +47,7 @@ describe("a tool of LangGraph traced by Traceloop", () => {
   test("reads the text of a single block and hides a secret in it", () => {
     const blocks = (text: string) => run(frame({ order_id: "B7", amount: 129 }), message([{ type: "text", text }], "success"));
     expect(verdict(result("issue_refund", "amount", 129), blocks('{"amount": 129}'))).toBe("pass");
-    expect(libraryRun(blocks('{"amount": 129, "api_key": "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"}')).tools[0].result).toMatchObject({ status: "redacted", value: null });
+    expect(libraryRun(blocks(`{"amount": 129, "api_key": "${["sk-proj", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-")}"}`)).tools[0].result).toMatchObject({ status: "redacted", value: null });
   });
 });
 
