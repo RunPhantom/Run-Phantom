@@ -21,8 +21,9 @@ import {
   TRACE_KIND_LABEL,
   type TraceKind,
   type TraceRow,
-  stepDuration, stepIsOpen,
+  stepDuration, stepDurationText, stepIsOpen,
 } from "./trace-model";
+import { stepDurationMs } from "../../../../src/step-time";
 import "./run-detail.css";
 
 const ROW_HEIGHT = 28;
@@ -450,7 +451,7 @@ export function Waterfall({
             <Timer aria-hidden="true" className="size-3.5 shrink-0 text-rp-ink-subtle" />
             <span className="shrink-0 text-rp-ink-subtle">Slowest</span>
             <span className="min-w-0 truncate font-mono">{slowest.span.name}</span>
-            <span className="shrink-0 font-mono tabular-nums">{fmt(slowest.span.duration_ms)}</span>
+            <span className="shrink-0 font-mono tabular-nums">{stepDuration(slowest.span)}</span>
           </button>
         )}
         <div role="group" aria-label="Show step kinds" className="flex flex-wrap items-center gap-1">
@@ -568,7 +569,7 @@ function WaterfallRow({
   const hasChildren = row.childIds.length > 0;
   const offset = span.start_time_ms - traceStart;
   const left = ((offset - view.from) / windowMs) * 100;
-  const widthPct = (Math.max(0, span.duration_ms) / windowMs) * 100;
+  const widthPct = ((stepDurationMs(span) ?? 0) / windowMs) * 100;
   // A step that starts where the trace ends (an instant failure that stops the
   // run) sat at left: 100% and was clipped away entirely. Keep such a bar inside
   // the track, and give a failed step a mark wide enough to read as one. A step
@@ -589,7 +590,7 @@ function WaterfallRow({
   const chipModel = roomForChip && !showModel && span.model && !span.name.includes(shortModelName(span.model)) ? shortModelName(span.model) : "";
   const chipParts = roomForChip ? [chipModel, !showUsage && tokens ? tokenText : "", !showUsage && costText ? costText : ""].filter(Boolean) : [];
   const chipTitle = [span.model, tokenTitle, !showUsage && costText ? `${costText} (${costTitle})` : ""].filter(Boolean).join(" · ");
-  const label = `${TRACE_KIND_LABEL[kind]} ${span.name}${isErr ? ", failed" : ""}, ${stepIsOpen(span) ? "no recorded end" : fmt(span.duration_ms)}`;
+  const label = `${TRACE_KIND_LABEL[kind]} ${span.name}${isErr ? ", failed" : ""}, ${stepDurationText(span)}`;
 
   return (
     <div>

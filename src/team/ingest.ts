@@ -290,7 +290,7 @@ export function normalizeTeamIngest(bytes: Uint8Array, format: "json" | "protobu
     const input = typeof source.inputPayload === "string" ? redactTeamText(source.inputPayload, activeSecret) : null;
     const output = typeof source.outputPayload === "string" ? redactTeamText(source.outputPayload, activeSecret) : null;
     const start = timing(rawSpans[index].startTimeUnixNano), capturedEnd = timing(rawSpans[index].endTimeUnixNano);
-    const end = capturedEnd !== null && (start === null || capturedEnd >= start) ? capturedEnd : null;
+    const end = capturedEnd !== null && capturedEnd > 0 && (start === null || capturedEnd >= start) ? capturedEnd : null;
     const tokens = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
     const span: Span = {
       id: source.spanId, runId: source.traceId, parentSpanId: parent,

@@ -498,7 +498,9 @@ export class TeamStore {
           this.#run("INSERT INTO runs(project_id,id,started_at,status,data,search_text,metadata,byte_size) VALUES(?,?,NULL,'running',?,?,?,?)", scope.projectId, span.runId, data, searchText, capture.searchMetadata, size);
           amount += size; addedRuns++;
         }
-        const previous = this.#get<{ byte_size: number }>("SELECT byte_size FROM spans WHERE project_id=? AND run_id=? AND id=?", scope.projectId, span.runId, span.id);
+        const previous = this.#get<{ byte_size: number; ended: number | null }>("SELECT byte_size,json_extract(data,'$.endedAt') AS ended FROM spans WHERE project_id=? AND run_id=? AND id=?", scope.projectId, span.runId, span.id);
+        // Exporters send some steps twice, and the copy from the start can arrive last. It must not open a finished step again.
+        if (previous && previous.ended !== null && span.endedAt === null) continue;
         const data = JSON.stringify(span), size = bytes(data) + bytes(span.name) + bytes(span.model ?? "") + bytes(span.provider ?? "") + 128;
         if (size > L.SPAN_BYTES) throw new TeamError("too_large", "Captured span exceeds its storage limit");
         this.#run("INSERT INTO spans(project_id,run_id,id,name,model,provider,started_at,data,byte_size) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(project_id,run_id,id) DO UPDATE SET name=excluded.name,model=excluded.model,provider=excluded.provider,started_at=excluded.started_at,data=excluded.data,byte_size=excluded.byte_size", scope.projectId, span.runId, span.id, span.name, span.model, span.provider, span.startedAt, data, size);

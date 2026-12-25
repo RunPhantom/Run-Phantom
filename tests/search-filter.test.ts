@@ -53,16 +53,16 @@ describe("closed typed investigation filters", () => {
   test("actual SQLite excludes unknown numerics and tags instead of inventing zero or absence", () => {
     const db = new Database(":memory:");
     try {
-      db.exec("CREATE TABLE runs(id TEXT PRIMARY KEY); CREATE TABLE spans(run_id TEXT,id TEXT,parent_span_id TEXT,status TEXT,model TEXT,provider TEXT,duration_ms REAL,attributes TEXT)");
+      db.exec("CREATE TABLE runs(id TEXT PRIMARY KEY); CREATE TABLE spans(run_id TEXT,id TEXT,parent_span_id TEXT,status TEXT,model TEXT,provider TEXT,end_time_ms REAL,duration_ms REAL,attributes TEXT)");
       for (const [id, duration, attrs] of [
         ["zero", 0, '{"gen_ai.usage.cost_usd":0,"tags":["safe%_tag"]}'],
         ["known", 2001, '{"gen_ai.usage.cost_usd":0.25,"tags":[]}'],
-        ["missing", null, null], ["invalid", -1, "not-json"],
+        ["missing", null, null], ["invalid", -1, "not-json"], ["open", 0, null],
         ["string", null, '{"gen_ai.usage.cost_usd":"0","tags":"safe%_tag"}'],
         ["first-invalid", 10, '{"gen_ai.usage.cost_usd":null,"gen_ai.usage.cost":0}'],
       ] as const) {
         db.query("INSERT INTO runs VALUES(?)").run(id);
-        db.query("INSERT INTO spans VALUES(?,?,NULL,'OK','m','p',?,?)").run(id, "root", duration, attrs);
+        db.query("INSERT INTO spans VALUES(?,?,NULL,'OK','m','p',?,?,?)").run(id, "root", id === "open" ? 0 : 5000, duration, attrs);
       }
       const ids = (field: string, op: string, value: unknown) => {
         const compiled = compileSearchFilter(parseSearchFilter(ast(field, op, value)), "local");

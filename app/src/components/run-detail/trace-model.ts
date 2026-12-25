@@ -1,5 +1,6 @@
 import type { Span } from "../../utils/types";
 import { fmt, spanErrorReason } from "../../utils/helpers";
+import { recordedEnd, stepDurationMs } from "../../../../src/step-time";
 
 export type TraceKind = "llm" | "tool" | "agent" | "other";
 
@@ -29,6 +30,11 @@ export function traceKind(span: Pick<Span, "id" | "span_type" | "name">, agentRo
   if (agentRootIds?.has(span.id) || type === "AGENT_ROOT" || type === "AGENT" || /^invoke_agent\b/.test(span.name)) return "agent";
   if (type === "TOOL_CALL" || type === "RETRIEVAL") return "tool";
   return "other";
+}
+
+/** In start order. Of two steps that started together, the one that is known to end first comes first. */
+function byStart(a: Span, b: Span): number {
+  return a.start_time_ms - b.start_time_ms || (recordedEnd(a) ?? Number.MAX_VALUE) - (recordedEnd(b) ?? Number.MAX_VALUE);
 }
 
 export interface TraceRow {
@@ -67,7 +73,6 @@ export function buildTraceModel(spans: readonly Span[], agentRootIds?: ReadonlyS
       children.set(span.parent_span_id, list);
     }
   }
-  const byStart = (a: Span, b: Span) => a.start_time_ms - b.start_time_ms || a.end_time_ms - b.end_time_ms;
   for (const list of children.values()) list.sort(byStart);
   roots.sort(byStart);
 
@@ -96,7 +101,8 @@ export function buildTraceModel(spans: readonly Span[], agentRootIds?: ReadonlyS
   let end = -Infinity;
   for (const span of spans) {
     if (Number.isFinite(span.start_time_ms)) start = Math.min(start, span.start_time_ms);
-    if (Number.isFinite(span.end_time_ms)) end = Math.max(end, span.end_time_ms);
+    // An open step reaches at least to its start, or its mark would lie past the end of the axis.
+    if (Number.isFinite(span.start_time_ms)) end = Math.max(end, recordedEnd(span) ?? span.start_time_ms);
   }
   if (!Number.isFinite(start)) start = 0;
   if (!Number.isFinite(end) || end < start) end = start;
@@ -201,16 +207,18 @@ export function distinctModels(spans: readonly Span[]): string[] {
   return models;
 }
 
-/** A step without a recorded end is stored with an end and a duration of 0, which is not how long it took. */
-export const stepIsOpen = (span: Pick<Span, "status" | "end_time_ms">): boolean => !span.end_time_ms && span.status !== "OK";
-export const stepDuration = (span: Pick<Span, "status" | "end_time_ms" | "duration_ms">): string => stepIsOpen(span) ? "–" : fmt(span.duration_ms);
+export const stepIsOpen = (span: Pick<Span, "end_time_ms">): boolean => recordedEnd(span) === null;
+export const stepDuration = (span: Pick<Span, "end_time_ms" | "duration_ms">): string => fmt(stepDurationMs(span));
+/** The same as words, where a dash alone would not say what is missing. */
+export const stepDurationText = (span: Pick<Span, "end_time_ms" | "duration_ms">): string => stepIsOpen(span) ? "no recorded end" : stepDuration(span);
 
 /** The longest non-root step, which is where a run's time actually went. */
 export function slowestStep(model: TraceModel): TraceRow | null {
-  let best: TraceRow | null = null;
+  let best: TraceRow | null = null, longest = -1;
   for (const row of model.rows) {
     if (row.depth === 0 && model.rows.length > 1) continue;
-    if (!best || row.span.duration_ms > best.span.duration_ms) best = row;
+    const duration = stepDurationMs(row.span);
+    if (duration !== null && duration > longest) { best = row; longest = duration; }
   }
   return best;
 }
@@ -283,7 +291,7 @@ export function failureSentence(spans: readonly Span[], outcome: "failed" | "com
   if (!errored.length) return null;
   const model = buildTraceModel(spans);
   const steps = model.rows.filter(row => row.depth > 0 || model.rows.length === 1).map(row => row.span)
-    .sort((a, b) => a.start_time_ms - b.start_time_ms || a.end_time_ms - b.end_time_ms);
+    .sort(byStart);
   const erroredSteps = steps.filter(span => span.status === "ERROR");
   const leafFirst = (list: Span[]) => list.find(span => !(model.byId.get(span.id)?.childIds.some(id => model.byId.get(id)?.span.status === "ERROR"))) ?? list[0];
   const culprit = leafFirst(erroredSteps.length ? erroredSteps : errored)!;
@@ -291,7 +299,7 @@ export function failureSentence(spans: readonly Span[], outcome: "failed" | "com
   // ellipsis would hide it.
   const reason = readableError(culprit);
   const fullReason = readableError(culprit, 2000);
-  const where = Number.isFinite(culprit.duration_ms) && culprit.duration_ms >= 0 ? `${culprit.name} (${fmt(culprit.duration_ms)})` : culprit.name;
+  const where = stepDurationMs(culprit) === null ? culprit.name : `${culprit.name} (${stepDuration(culprit)})`;
 
   if (outcome === "failed") {
     const index = steps.findIndex(span => span.id === culprit.id);

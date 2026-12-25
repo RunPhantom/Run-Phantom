@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { recordedEnd, stepDurationMs } from "../../../src/step-time";
 import { displayPayload, fmt, plural, tryJson } from "../utils/helpers";
 import { setMeridian, clearMeridian } from "../utils/meridian";
 import type { Span, SubAgent } from "../utils/types";
@@ -14,8 +15,8 @@ const LABEL_EDGE_GUARD_PX = 30;
 const EMPTY_AGENTS: SubAgent[] = [];
 
 function timingLabel(span: Span): string {
-  return hasTimelineInterval(span) && Number.isFinite(span.duration_ms) && span.duration_ms >= 0
-    ? fmt(span.duration_ms) : "Time unavailable";
+  const duration = hasTimelineInterval(span) ? stepDurationMs(span) : null;
+  return duration === null ? "Time unavailable" : fmt(duration);
 }
 
 function spanTypeInfo(span: Span): { className: string; label: string } {
@@ -388,7 +389,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
   const namedRows = new Map(toolNames.map((name, row) => [name, row]));
   const unknownRows = new Map(layout.entries.filter(entry => !entry.timingAvailable).map((entry, index) => [entry.key, toolNames.length + index]));
   const shortestInterval = layout.entries.reduce((shortest, entry) => {
-    const duration = entry.span.end_time_ms - entry.span.start_time_ms;
+    const duration = (recordedEnd(entry.span) ?? 0) - entry.span.start_time_ms;
     return entry.timingAvailable && duration > 0 ? Math.min(shortest, duration) : shortest;
   }, Infinity);
   const scrollViewportW = Math.max((containerW || 300) - labelW, 160);

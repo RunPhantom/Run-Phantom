@@ -4,6 +4,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../../spans/com
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 import { normalizeStoredSpan } from "../../spans/normalize";
 import { captureCompletion } from "../../spans/normalized";
+import { recordedEnd } from "../../step-time";
 import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
@@ -146,13 +147,13 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
       if (row.lost) unreadable.calls++;
       const failure = spanFailure(row, attributes, name, raw) ?? (normalized?.kind === "tool" && normalized.resultIsError ? "The tool reported an error" : null);
       const call: ReviewCall = { spanId: row.id, name, args: input === null ? undefined : parseJsonOrRaw(input), argsKnown: input !== null, result, resultKnown: output !== null, ...readOutcome(name, raw), failure,
-        at: calls.length, startedAt: row.start_time_ms, endedAt: row.end_time_ms, request: null, nested: nested.tool || nested.subagent, absorbed: false, copy: false, hard: row.status === "ERROR", prior: false };
+        at: calls.length, startedAt: row.start_time_ms, endedAt: recordedEnd(row), request: null, nested: nested.tool || nested.subagent, absorbed: false, copy: false, hard: row.status === "ERROR", prior: false };
       calls.push(call);
       const id = CALL_IDS.map(key => attributes[key]).find((value): value is string => typeof value === "string" && !!value);
       if (id) ids.set(call, id);
     } else if (row.span_type === "LLM_GENERATION" && !nested.tool && !nested.subagent && row.name !== "agent.subagent") {
       if (row.lost) unreadable.modelCalls++;
-      modelCalls.push({ spanId: row.id, exchange: readExchange(attributes, { input: row.input_payload, output: row.output_payload }), startedAt: row.start_time_ms, endedAt: row.end_time_ms,
+      modelCalls.push({ spanId: row.id, exchange: readExchange(attributes, { input: row.input_payload, output: row.output_payload }), startedAt: row.start_time_ms, endedAt: recordedEnd(row),
         failed: spanFailure(row, attributes, null, null) });
     }
   }

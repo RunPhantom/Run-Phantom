@@ -114,8 +114,9 @@ export interface Span {
   input_payload: string | null;
   output_payload: string | null;
   start_time_ms: number;
-  end_time_ms: number;
-  duration_ms: number;
+  /** 0 or null when the step recorded no end. Read times with src/step-time.ts. */
+  end_time_ms: number | null;
+  duration_ms: number | null;
   model: string | null;
   provider: string | null;
   input_tokens: number | null;
@@ -154,8 +155,9 @@ export interface SubAgent {
   name: string;
   span_ids: string[];
   start_time_ms: number;
-  end_time_ms: number;
-  duration_ms: number;
+  /** 0 or null when the step recorded no end. Read times with src/step-time.ts. */
+  end_time_ms: number | null;
+  duration_ms: number | null;
   model: string | null;
   status: string;
   llm_count: number;

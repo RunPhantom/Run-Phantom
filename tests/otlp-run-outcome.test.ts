@@ -65,7 +65,7 @@ describe("a step that was sent without its end is open", () => {
     return parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: [{ ...open, ...end }] }] }] })[0];
   };
   for (const [label, end] of [["left out", {}], ["0", { endTimeUnixNano: "0" }], ["empty", { endTimeUnixNano: "" }]] as const) {
-    test(`end ${label}`, () => expect(sent(end)).toMatchObject({ status: "UNSET", durationMs: 0, startTimeMs: Number(START / 1_000_000n), endTimeMs: 0 }));
+    test(`end ${label}`, () => expect(sent(end)).toMatchObject({ status: "UNSET", durationMs: null, startTimeMs: Number(START / 1_000_000n), endTimeMs: 0 }));
   }
   test("a stated error is still an error", () => expect(sent({}, { status: { code: 2 } }).status).toBe("ERROR"));
 });

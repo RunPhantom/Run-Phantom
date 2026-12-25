@@ -29,7 +29,7 @@ const LIMIT = { list: 20, most: 100, steps: 200, failures: 5, payload: 8000, row
 
 class UsageError extends Error {}
 
-interface OutlineStep { id: string; parent_id: string | null; name: string; span_type: string | null; status: string; duration_ms: number; model: string | null }
+interface OutlineStep { id: string; parent_id: string | null; name: string; span_type: string | null; status: string; duration_ms: number | null; model: string | null }
 interface Outline { spans: OutlineStep[] }
 interface Payload { value: unknown; total_chars: number; truncated: boolean }
 
@@ -241,8 +241,6 @@ export function innermostFailures(steps: readonly OutlineStep[]): OutlineStep[] 
 }
 
 const stepStatus = (step: OutlineStep) => step.status === "ERROR" ? "failed" : step.status === "OK" ? "ok" : "open";
-// The outline has 0 for a step that has not ended.
-const stepTime = (step: OutlineStep) => step.status === "OK" || step.status === "ERROR" ? duration(step.duration_ms) : "-";
 
 async function showRun(args: readonly string[], daemon: Daemon, width: number): Promise<string> {
   const flags = parse(args, ["step"], ["json"]);
@@ -272,7 +270,7 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
     const tree = stepTree(outline.spans);
     const rows = [["STEP", "STATUS", "TIME", "NAME"], ...tree.slice(0, LIMIT.steps).map(({ step, depth }) => {
       const kind = KIND[step.span_type ?? ""], status = stepStatus(step);
-      return [idText(short.get(step.id)!), status === "failed" ? "FAILED" : status, stepTime(step),
+      return [idText(short.get(step.id)!), status === "failed" ? "FAILED" : status, duration(step.duration_ms),
         `${"  ".repeat(Math.min(depth, 20))}${line(step.name, 80)}${kind ? ` (${kind}${kind === "model" && step.model ? ` ${line(step.model, 60)}` : ""})` : ""}`];
     })];
     out.push("", ...table(rows, new Set([2])).map(text => clip(text, width)));
@@ -293,7 +291,7 @@ async function showStep(daemon: Daemon, run: RunListRow, outline: Outline, refer
     const text = plainText(typeof value === "string" ? value : value === null ? "" : JSON.stringify(value, null, 2));
     return ["", title, text || "Nothing was recorded.", ...(truncated ? [`The first ${count(LIMIT.payload)} of ${count(total_chars)} characters.`] : [])];
   };
-  return `${[`${line(step.name, 200)}: ${stepStatus(step)}, ${stepTime(step)}`, idText(step.id), ...(why === null ? [] : [`Reason: ${clip(why, 2000)}`]), ...section("INPUT", input), ...section("OUTPUT", output)].join("\n")}\n`;
+  return `${[`${line(step.name, 200)}: ${stepStatus(step)}, ${duration(step.duration_ms)}`, idText(step.id), ...(why === null ? [] : [`Reason: ${clip(why, 2000)}`]), ...section("INPUT", input), ...section("OUTPUT", output)].join("\n")}\n`;
 }
 
 const FIELD: Record<string, string> = { name: "name", span_type: "kind", status: "status", model: "model", provider: "provider", input_payload: "input", output_payload: "output", duration_ms: "time", input_tokens: "input tokens", output_tokens: "output tokens" };

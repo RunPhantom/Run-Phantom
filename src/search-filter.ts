@@ -3,6 +3,7 @@ import { REPORTED_COST_ALIASES } from "./evaluations/snapshot";
 import { hasDuplicateJsonKeys } from "./json-keys";
 import { unsupportedTagCarrierSql } from "./captured-tags";
 import { RUN_STATUS_FILTER_VALUES, runStatusFilterSql, runStatusSql } from "./run-status-sql";
+import { stepDurationSql } from "./step-time";
 import { SEARCH_FILTER_LIMITS, SEARCH_FILTER_FIELDS, type SearchFilterField, type SearchFilterOperator, type SearchFilterClause, type SearchFilter } from "./search-protocol";
 export { SEARCH_FILTER_LIMITS, SEARCH_FILTER_FIELDS } from "./search-protocol";
 export type { SearchFilterField, SearchFilterOperator, SearchFilterClause, SearchFilter } from "./search-protocol";
@@ -88,7 +89,7 @@ export function compileSearchFilter(filter: SearchFilter, scope: "local" | "team
   // Legacy attributes can contain duplicate keys. Such a record cannot prove
   // an exact captured value or tag absence; bound validation before JSON work.
   const checkedAttrs = capturedAttributesSql(scope);
-  const duration = scope === "local" ? "s.duration_ms" : "json_extract(s.data,'$.durationMs')";
+  const duration = scope === "local" ? stepDurationSql("s") : "json_extract(s.data,'$.durationMs')";
   // First present reported-cost alias retains acquisition authority, including
   // an explicit invalid/null value. No nominal rate or unknown-to-zero fallback.
   const costCases = REPORTED_COST_ALIASES.map(key => {

@@ -107,6 +107,17 @@ describe("runs in the terminal", () => {
       expect((await runs(["show", "last-failed"])).out).toMatch(/^abcd1111: interrupted\n[^]*pay: connection lost\n/);
     } finally { expect((await fetch(`${url}/api/runs/${CRASHED}`, { method: "DELETE", headers: { origin: url } })).ok).toBe(true); }
   });
+  test("a failed step without a recorded end has no time", async () => {
+    const [root, pay, look] = trace(CRASHED, NOW - 30_000, [{ name: "invoke_agent crash", ms: 0, attributes: agent }, { name: "pay", ms: 5, parent: 0, error: "connection lost" }, { name: "look_up", ms: 0, parent: 0 }]).resourceSpans[0].scopeSpans[0].spans;
+    const withoutEnd = ({ endTimeUnixNano: _, ...open }: typeof root) => open;
+    expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [withoutEnd({ ...root, status: { code: 2, message: "stopped" } }), withoutEnd(pay), look] }] }] }) })).status).toBe(200);
+    try {
+      const { out } = await runs(["show", CRASHED]);
+      expect(out).toMatch(/^Time -,/m);
+      expect(out).toMatch(/FAILED +- {2}invoke_agent crash \(agent\)\n.* FAILED +- {4}pay\n.* ok +0 ms {4}look_up/);
+      expect((await runs(["show", CRASHED, "--step", pay.spanId])).out).toStartWith("pay: failed, -\n");
+    } finally { expect((await fetch(`${url}/api/runs/${CRASHED}`, { method: "DELETE", headers: { origin: url } })).ok).toBe(true); }
+  });
   test("reads one step, and captured control codes never reach the terminal", async () => {
     const { out } = await runs(["show", "aaaa2", "--step", "aaaa000000000003"]);
     expect(out).toContain("Reason: Order A9 was not found\n");

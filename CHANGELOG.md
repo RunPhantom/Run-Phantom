@@ -308,6 +308,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   did not find it. A long list of failed steps now always ends with the last one.
 - A step that was sent without its end is open. It was shown as a success, and a
   run whose agent never recorded its end as complete.
+- A step without a recorded end has no duration, whatever its status. The run page,
+  `runphantom runs show`, search, statistics, comparisons, exports and the MCP tools
+  could show, sort or add up 0 ms or a negative time for it. The same holds for a
+  run while its outermost step has no end.
+- When an exporter sends a step at its start and again at its end, and the first copy
+  arrives last, the run stays finished.
 - **Cost & usage** adds up a month with up to 50,000 steps. It refused more than
   10,000, which a month of daily use can pass.
 - The release report says **Unknown** for must-pass cases when a case has no run.

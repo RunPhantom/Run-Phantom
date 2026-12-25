@@ -12,7 +12,7 @@ import { captureOtlpEvidence, type OtlpEvidence } from "./spans/otlp-evidence";
 export interface ParsedSpan {
   traceId: string; spanId: string; parentSpanId?: string; name: string; spanType: string;
   status: string; inputPayload?: string; outputPayload?: string; startTimeMs: number;
-  endTimeMs: number; durationMs: number; model?: string; provider?: string;
+  endTimeMs: number; durationMs: number | null; model?: string; provider?: string;
   inputTokens?: number; outputTokens?: number; attributes: Record<string, string | number | boolean | string[]>;
   eventId?: string; eventName?: string; userId?: string; convoId?: string;
   replayRunId?: string;
@@ -310,8 +310,8 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         // 400 that actually says which field was wrong.
         const startMs = otlpNanosToMs(s.startTimeUnixNano);
         const endMs = otlpNanosToMs(s.endTimeUnixNano);
-        // Some exporters send a step when it starts, without an end or with 0. It is open, not a success, and is stored
-        // like an open step of a coding agent: the grader knows it by its end of 0.
+        // Some exporters send a step when it starts, without an end or with 0. It is open, not a success, and it keeps
+        // the end of 0, by which every reader knows it. See step-time.ts.
         const open = endMs === 0 && startMs > 0;
         // Resource and scope attributes were discarded, so `service.name`,
         // `deployment.environment` and the instrumentation scope never reached
@@ -416,7 +416,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
               : endedOutcome(s.status?.code, getAttr(attrs, "error.type")) === "ERROR" ? "ERROR" : open ? "UNSET" : "OK",
           inputPayload: stripNul(inputPayload), outputPayload: stripNul(outputPayload),
           startTimeMs: startMs, endTimeMs: endMs,
-          durationMs: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? 0 : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? (open ? 0 : endMs - startMs),
+          durationMs: open || match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? null : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? endMs - startMs,
           model, provider,
           inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
           outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
