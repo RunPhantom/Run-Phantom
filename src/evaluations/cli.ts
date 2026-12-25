@@ -253,7 +253,7 @@ export async function findBaseline(daemon: Daemon, wanted: string, revision: Pic
     if (experiment.datasetId !== datasetId || experiment.datasetVersion !== version || experiment.datasetHash !== hash) stop(`The baseline used revision ${experiment.datasetVersion} of ${experiment.datasetName}. This run uses revision ${version}. Regrade it first.`);
     return wanted;
   }
-  const none = `This machine has no approved baseline for this dataset. Approve one in the app, or ${alternative}, or use --baseline file.`;
+  const none = `This machine has no approved baseline for this dataset. Approve one in the app, use --baseline file, or ${alternative}.`;
   const current = await approvedHere(daemon, datasetId) ?? stop(none);
   if (current.version === version && current.hash === hash) return wanted;
   const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);

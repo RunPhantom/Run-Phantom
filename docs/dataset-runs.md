@@ -112,12 +112,78 @@ alone, so changing a key removes one case and adds another.
 A file from version 1 has no keys. Import it, prepare it, and download it again.
 An older build of Run Phantom cannot read a version 2 file.
 
+## Keep the approved baseline in your repository
+
+An approved baseline is stored on one machine. Save it beside the dataset file,
+and a colleague or a CI job compares with the same result.
+
+1. Open a good result and choose **Approve as baseline**.
+2. Tick **Also save it to a file for your repository** there, or run
+   `runphantom eval baseline evals/support.json --apply`. Commit the file and
+   review it like code.
+3. Add `--baseline file` to `runphantom eval run` or `runphantom eval exec`.
+
+The file of `support.json` is `support.baseline.json` in the same folder. The app
+downloads it under the key of the dataset, so rename it if your dataset file has
+another name. It has one line for each check:
+
+```json
+{
+  "key": "refund-twice",
+  "verdict": "pass",
+  "checks": [
+    { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
+  ],
+  "runs": [
+    { "durationMs": 1240, "totalTokens": 890, "costUsd": 0.0021 }
+  ]
+}
+```
+
+It also holds the date of the approval, your note, the name you typed for who
+approved it, and a fingerprint of the cases and checks. Names of cases, inputs,
+replies, tool values, paths and IDs stay out. Time, tokens and cost are left out
+when they are unknown.
+
+- **The baseline you name is the one that is used.** `--baseline file` reads only
+  the file and `--baseline approved` only the baseline of this machine. Neither
+  stands in for the other. The command prints which one it compared with, and
+  names the other one if it was left out.
+- **It fits, or there is no decision.** If the file is missing, cut or edited, or
+  an input, a check, a tag, an expected answer, the list of cases or the version of
+  a check has changed, the command ends with `2` before it runs your agent
+  and says what to do. A new name or another order of the cases changes nothing.
+- **After you change a case or a check,** run the dataset, approve the result and
+  save the file again. If only Run Phantom has changed how it grades, regrading
+  the approved baseline is enough.
+- **`runphantom eval baseline` shows each changed verdict first.** It writes only
+  with `--apply`, and never over a newer approval or over a file that changed
+  meanwhile. Add `--approved-by NAME` to say who approved it.
+
+The fingerprint finds mistakes. It does not prove who approved the file, and an
+older approval of the same cases still fits. Your repository shows both, so protect
+the file with a review.
+
+### In a CI job
+
+The job needs only your repository, Run Phantom and what your agent needs:
+
+```bash
+runphantom start
+runphantom eval exec evals/support.json --baseline file --allow-side-effects \
+  --format junit --output evaluation.xml -- bun agent.ts
+```
+
+The exit code decides the job. `--allow-side-effects` is the consent that nobody can give
+in CI. Add `--stop-after-usd` if your agent calls a paid model.
+
 ## Decide a release from the command line
 
 ```bash
 runphantom eval sync evals/support.json            # show the differences
 runphantom eval sync evals/support.json --apply    # save the file
 runphantom eval run evals/support.json --agent checkout --allow-side-effects
+runphantom eval baseline evals/support.json        # show the approved baseline and its file
 ```
 
 `runphantom` is the installed command. The [README](../README.md#install) shows
@@ -138,7 +204,9 @@ you add `--apply`.
 - `--runs 5 --needs 4` runs each case five times. It also allows repeated side
   effects.
 - `--baseline-agent old-checkout` runs an older version of your agent on the
-  same cases first. Use it on a fresh CI machine, which has no earlier results.
+  same cases first.
+- `--baseline file` compares with the [baseline file](#keep-the-approved-baseline-in-your-repository)
+  beside the dataset file. It works on every machine.
 - `--baseline EXPERIMENT_ID` compares with a saved experiment of the same
   revision. `--baseline approved` uses the approved baseline of this machine.
 - `--min-pass-rate` and `--must-pass` can only make the gate in the file
@@ -164,6 +232,8 @@ connections, like the other execution routes.
 | `GET /executions/batches/:id` | Progress and one verdict per case |
 | `POST /executions/batches/:id/cancel` | Stop a batch |
 | `GET /datasets/:id/export?format=v2` | The dataset as a file |
+| `GET /datasets/:id/baselines/current/file?approvedBy=NAME` | The approved baseline as the text of a file |
+| `POST /experiments/:id/report` | The report against the contents of a file: `{ "baselineFile": … }` |
 | `POST /datasets/import` | Create a dataset from a version 1 or 2 file |
 | `POST /datasets/:id/adopt-keys` | Add stable keys once |
 | `POST /datasets/sync` | Compare a file, and save it with `"apply": true` |

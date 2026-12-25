@@ -92,7 +92,7 @@ In a Git repository, each run records the commit, whether anything was uncommitt
 and a fingerprint of every file that Git tracks or would add, but no contents.
 Submodules, nested repositories and files beyond the first 10,000 are not covered. The
 command says so, because it cannot notice an edit there. With `--baseline`, the command
-lists the files that changed since then. If a file changes while your command runs,
+lists the files that changed since then, except with `--baseline file`, where Git shows it. If a file changes while your command runs,
 that run proves nothing and no other run starts. Put files that your agent or a log
 writes into `.gitignore`.
 
@@ -130,7 +130,8 @@ passed, 1 that it still fails, and 2 that nothing was decided. It never changes 
 ## Several runs and comparisons
 
 `--runs 5 --needs 4` runs each case five times and accepts one failure. A case with
-a must-pass tag always needs every run. `--baseline approved` or
-`--baseline EXPERIMENT_ID` compares with an earlier result. `--case KEY` runs only
+a must-pass tag always needs every run. `--baseline file` compares with the
+[approved baseline in your repository](dataset-runs.md#keep-the-approved-baseline-in-your-repository),
+and `--baseline approved` or `--baseline EXPERIMENT_ID` with an earlier result on this machine. `--case KEY` runs only
 that case while you work on it, and never decides a release.
 `runphantom eval exec --help` lists every option.

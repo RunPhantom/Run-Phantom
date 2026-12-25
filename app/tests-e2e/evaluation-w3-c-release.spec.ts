@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { approve, call, captureRun, createDataset, editDataset, gradeRuns, noSidewaysScroll, seedShop } from "./evaluation-w3-c-fixture";
@@ -101,6 +102,23 @@ test("after a check changed, the baseline is graded again without an agent call"
   expect(list.filter(item => item.derivedFrom).every(item => item.derivedFrom!.experimentId === before.id)).toBe(true);
 });
 
+test("an approval can be saved as a file for the repository, once every case has a key", async ({ page, request, runPhantom: { url } }) => {
+  const { dataset, before } = await seedShop(request, url), dialog = page.getByRole("alertdialog", { name: "Approve as baseline" }), choice = dialog.getByRole("checkbox", { name: /Also save it to a file/ });
+  await call(request, url, `/datasets/${dataset.datasetId}/baselines/current`, undefined, "DELETE");
+  const open = async () => { await page.goto(`${url}/evaluations/experiments/${before.id}`); await results(page).getByRole("button", { name: "Approve as baseline" }).click(); };
+  await open();
+  await expect(choice).toBeDisabled(); await expect(dialog).toContainText("Choose Prepare for a repository file on the dataset page first.");
+  await call(request, url, `/datasets/${dataset.datasetId}/adopt-keys`, { key: "shop", expectedVersion: dataset.version });
+  await page.setViewportSize({ width: 390, height: 844 }); await open();
+  await choice.check(); await dialog.getByLabel("Approved by (optional)").fill("Dana");
+  expect(await page.evaluate(noSidewaysScroll)).toBe(true);
+  const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Approve as baseline" }).click()]);
+  expect(file.suggestedFilename()).toBe("shop.baseline.json");
+  const saved = JSON.parse(await readFile(await file.path(), "utf8")) as { approvedBy: string; cases: unknown[] };
+  expect([saved.approvedBy, saved.cases.length]).toEqual(["Dana", 10]);
+  await expect(results(page)).toContainText("Saved shop.baseline.json. Commit it beside shop.json and add --baseline file to your command.");
+});
+
 test("regrading an experiment says first what it will change, and approval names accepted failures", async ({ page, request, runPhantom: { url } }) => {
   const { dataset, after } = await seedShop(request, url);
   await editDataset(request, url, dataset, cases => [{ ...cases[0], rules: [says("refunded")] }, cases[1]]);
@@ -120,6 +138,8 @@ test("regrading an experiment says first what it will change, and approval names
   await expect(results(page)).toContainText("This is the approved baseline.");
   await page.goto(`${url}/evaluations/datasets/${dataset.datasetId}`);
   const line = page.getByRole("region", { name: "Baseline and gate" });
+  await line.getByRole("button", { name: "Download baseline file" }).click();
+  await expect(line).toContainText("The file was not saved. This dataset has no stable keys.");
   await expect(line).toContainText("4 failing cases accepted."); await expect(line).toContainText("Earlier baselines (1)");
   await line.getByRole("button", { name: "Change gate" }).click();
   const settings = page.getByRole("dialog", { name: "Release gate" });

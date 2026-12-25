@@ -14,7 +14,7 @@ bun scripts/check-evaluation.ts \
   --format markdown --output comparison.md
 ```
 
-`--baseline approved` uses the baseline that is approved for the dataset on that daemon. If its checks have changed since, the command gives no decision until you open the comparison once and the baseline is regraded. A fresh CI machine has no approved baseline, so pass an experiment ID there.
+`--baseline approved` uses the baseline that is approved for the dataset on that daemon. If its checks have changed since, the command gives no decision until you open the comparison once and the baseline is regraded. A fresh CI machine has no approved baseline. Pass an experiment ID there, or let `runphantom eval` compare with the [baseline file in your repository](../../docs/dataset-runs.md#keep-the-approved-baseline-in-your-repository).
 
 The approved baseline asks whether the dataset passes as it is now. If a case, its input, checks, tags or expected answer changed after the experiment, the command gives no decision (exit code 2) and the report says that the result is out of date. Regrade the experiment on the latest revision, or run the dataset again. A new case name changes nothing. A report between two experiments that you name is history, so it stays as it was.
 

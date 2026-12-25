@@ -10,7 +10,7 @@ import { Input } from "../ui/input";
 import { Field } from "./field";
 import { message } from "./outcome";
 import { textareaClass } from "./RuleEditor";
-import { saveFile } from "./save-file";
+import { saveBaselineFile } from "./save-file";
 import { useBaselines, useRefreshExperiments } from "./use-experiments";
 
 type Subject = Pick<Experiment, "id" | "name" | "datasetId" | "datasetVersion" | "status"> & { failing: string[] };
@@ -26,8 +26,7 @@ export function ApproveBaseline({ experiment, problem, onApproved }: { experimen
     try {
       const file = await experimentsApi.baselineFile(experiment.datasetId, name);
       if (file.baselineId !== baselineId) return " Its file was not saved, because another result was approved at the same time.";
-      saveFile(file.fileName, file.text);
-      return ` Saved ${file.fileName}. Commit it beside the dataset file, and compare with it by adding --baseline file.`;
+      return ` ${saveBaselineFile(file)}`;
     } catch (cause) { return ` Its file was not saved. ${message(cause)}`; }
   }
   if (problem) return <span className="evaluation-meta">Cannot be the baseline. {problem}</span>;

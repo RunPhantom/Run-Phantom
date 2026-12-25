@@ -327,7 +327,7 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   if (plan.baseline && !file) {
     if (plan.baseline !== "approved" && !await daemon.find(`${EVALUATIONS}/experiments/${encodeURIComponent(plan.baseline)}`)) stop("The baseline experiment does not exist on this machine.");
     if (plan.baseline === "approved" && preview.datasetId === null) stop(`This dataset is new, so it has no approved baseline yet. Leave out --baseline the first time.`);
-    if (plan.baseline === "approved" && !await approvedHere(daemon, preview.datasetId!)) stop(`This machine has no approved baseline for this dataset. Approve one in the app, or ${OTHER_BASELINE}, or use --baseline file.`);
+    if (plan.baseline === "approved" && !await approvedHere(daemon, preview.datasetId!)) stop(`This machine has no approved baseline for this dataset. Approve one in the app, use --baseline file, or ${OTHER_BASELINE}.`);
   }
 
   say(); say(`${dataset.name}: ${plural(chosen.length, "case")}${wantedKeys ? ` of ${dataset.cases.length}` : ""}, ${plural(runs, "run")} of your command`);
