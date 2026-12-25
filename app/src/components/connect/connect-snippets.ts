@@ -137,8 +137,8 @@ await run.step("chat ${EXAMPLE_MODEL}", {
   "gen_ai.request.model": "${EXAMPLE_MODEL}",
   "gen_ai.input.messages": message("user", question),
   "gen_ai.output.messages": message("assistant", answer),
-  "gen_ai.usage.input_tokens": 120, // from your model's reply, for tokens and cost
-  "gen_ai.usage.output_tokens": 8,
+  // For tokens and cost, add the counts from your model's reply:
+  // "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, startedAt);
 // After a tool call:
 // await run.step("execute_tool lookup_order", {
@@ -214,8 +214,8 @@ run.step("chat ${EXAMPLE_MODEL}", {
     "gen_ai.request.model": "${EXAMPLE_MODEL}",
     "gen_ai.input.messages": message("user", question),
     "gen_ai.output.messages": message("assistant", answer),
-    "gen_ai.usage.input_tokens": 120,  # from your model's reply, for tokens and cost
-    "gen_ai.usage.output_tokens": 8,
+    # For tokens and cost, add the counts from your model's reply:
+    # "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, started)
 # After a tool call:
 # run.step("execute_tool lookup_order", {

@@ -144,11 +144,11 @@ test("fast typing keeps every letter, each result shows its input, and Enter mov
   await expect(grid.locator(row(0)).locator("[data-run-input]")).toHaveText("amber-only request");
   await box.focus();
   await page.keyboard.type("amber-only request");
-  await expect(box).toHaveValue("amber-only request");
-  await expect(grid.locator("[data-run-id]")).toHaveCount(1);
-  await expect(page).toHaveURL(/q=amber-only\+request$/);
   await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("amber-only request");
+  await expect(page).toHaveURL(/q=amber-only\+request$/);
   await expect(grid).toBeFocused();
+  await expect(grid.locator("[data-run-id]")).toHaveCount(1);
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/search/${runId(0)}\\?q=amber-only\\+request$`));
@@ -159,6 +159,16 @@ test("fast typing keeps every letter, each result shows its input, and Enter mov
   await filter.press("Enter");
   await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeFocused();
   await expect(filter).toHaveValue("Shared");
+
+  // Without a result there is nowhere to go, so the next key must still reach the field.
+  for (const [path, field] of [["/runs", filter], ["/search", box]] as const) {
+    await page.goto(`${runPhantom.url}${path}`);
+    await field.fill("nothing matches");
+    await field.press("Enter");
+    await expect(page.getByText("No matching runs", { exact: true }).or(page.getByText("No runs match these filters", { exact: true })).first()).toBeVisible();
+    await page.keyboard.type("gr");
+    await expect(field).toHaveValue("nothing matchesgr");
+  }
 });
 
 test("search distinguishes loading, failures, empty workspace, and no matching results", async ({ page, request, runPhantom }) => {

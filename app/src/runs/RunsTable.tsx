@@ -354,10 +354,10 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
           case "run":
             return (
               <div key={column} role="gridcell" className="rp-run-cell flex min-w-0 items-center gap-2 overflow-hidden px-2">
-                <Link to={href} tabIndex={-1} data-run-name className="min-w-0 flex-[1_1_auto] truncate font-medium text-rp-ink hover:text-rp-blue hover:underline" onClick={event => event.stopPropagation()}>
+                <Link to={href} tabIndex={-1} data-run-name className={cn("min-w-0 truncate font-medium text-rp-ink hover:text-rp-blue hover:underline", inputWithName && row.input_preview ? "flex-[0_1_auto]" : "flex-[1_1_auto]")} onClick={event => event.stopPropagation()}>
                   {name}
                 </Link>
-                {inputWithName && row.input_preview && <span data-run-input className="min-w-0 flex-[2_1_0] truncate text-[12px] text-rp-ink-muted" title={row.input_preview}>{row.input_preview}</span>}
+                {inputWithName && row.input_preview && <span data-run-input className="min-w-0 flex-[1_1_0] truncate text-[12px] text-rp-ink-muted" title={row.input_preview}>{row.input_preview}</span>}
                 <span data-run-short-id className="rp-run-short-id min-w-[5ch] max-w-[9ch] flex-[0_4_auto] truncate font-mono text-[11px] text-rp-ink-subtle" title={row.id}>{shortId}</span>
                 {sample && <span className="shrink-0 rounded-sm border border-rp-line px-1 font-mono text-[11px] uppercase leading-4 tracking-[0.06em] text-rp-ink-subtle">Sample</span>}
               </div>

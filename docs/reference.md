@@ -100,7 +100,7 @@ it from a price list that is part of the program and works offline.
   The real total can be higher.
 - A call without a known price shows no cost.
 - A run that never recorded its end, for example because the agent crashed, counts
-  with every model call that arrived.
+  with every model call that arrived. A call that had not ended is missing.
 
 **Cost & usage** shows spending and tokens over time, by model and by agent.
 

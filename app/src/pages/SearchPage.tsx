@@ -118,6 +118,7 @@ export function SearchPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
   const busyRef = useRef(false);
@@ -305,6 +306,13 @@ export function SearchPage() {
       handler: () => { if (activeRow) openRow(activeRow.id); } },
   ] : [], [activeRow, isMobile, moveActive, openRow, resource, tableMode]);
 
+  // Enter moves on to the results once they are there. With none, or after more typing, the field keeps the focus.
+  useEffect(() => {
+    if (submitted === null || submitted === query && !currentResult && !error) return;
+    setSubmitted(null);
+    if (submitted === query && document.activeElement === searchRef.current) gridRef.current?.focus({ preventScroll: true });
+  }, [currentResult, error, query, submitted]);
+
   const failingTools = useQuery({
     queryKey: ["search", "failing-tools"],
     queryFn: ({ signal }) => getOverview("30d", signal).then(overview => overview.topFailingTools.slice(0, 3).map(tool => tool.tool)),
@@ -397,11 +405,10 @@ export function SearchPage() {
         maxLength={256}
         value={query}
         onChange={event => updateFilter("q", event.target.value)}
-        onKeyDown={event => { 
-          if (event.key !== "Enter") return;
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           recordSearch();
-          // On to the results, so that the list shortcuts work.
-          if (gridRef.current) gridRef.current.focus({ preventScroll: true }); else event.currentTarget.blur();
+          if (isMobile) event.currentTarget.blur(); else setSubmitted(event.currentTarget.value);
         }}
         placeholder="Errors, tools or any text"
         className={cn("pl-9", query ? "border-rp-blue pr-9" : "pr-3")}

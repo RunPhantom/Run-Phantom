@@ -354,11 +354,12 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
   const durationMs = finished && aggregate.min_start !== null && aggregate.max_end !== null && aggregate.max_end >= aggregate.min_start
     ? aggregate.max_end - aggregate.min_start : null;
   const byId = new Map(spans.map(span => [span.id, span]));
+  const hasRoot = spans.some(span => !span.parent_span_id);
   const generations: GenerationFact[] = [];
   let firstGeneration: SpanRow | null = null;
   for (const span of spans) {
     if (span.span_type !== "LLM_GENERATION") continue;
-    const generation = evaluateGeneration(span, byId, aggregate.root_count > 0);
+    const generation = evaluateGeneration(span, byId, hasRoot);
     if (!generation) continue;
     firstGeneration ??= span;
     generations.push(generation);

@@ -60,6 +60,7 @@ describe("run cost and tokens agree with the Cost page aggregation", () => {
     run("edge-crashed"); span("edge-crashed", "first", { parent: "never-ended", model: "gpt-4o-mini-2024-07-18", input: 5, output: 6 });
     span("edge-crashed", "second", { parent: "never-ended", model: "gpt-4o-mini-2024-07-18", input: 7, output: 8, start: 30 });
     span("edge-crashed", "inner", { parent: "second", model: "gpt-4o-mini-2024-07-18", input: 7, output: 8, start: 31 });
+    run("edge-empty-parent"); span("edge-empty-parent", "root", { type: "AGENT_ROOT", parent: "" }); span("edge-empty-parent", "llm", { parent: "missing", model: "gpt-4o-mini-2024-07-18", input: 5, output: 6 });
     run("edge-dupe"); span("edge-dupe", "root", { type: "AGENT_ROOT" }); span("edge-dupe", "llm", { parent: "root", model: "gpt-4o-mini-2024-07-18", input: 5, output: 6, attributes: '{"gen_ai.usage.input_tokens":5,"gen_ai.usage.input_tokens":7}' });
     run("edge-nested"); span("edge-nested", "root", { type: "AGENT_ROOT" }); span("edge-nested", "outer", { parent: "root", model: "gemini-2.5-flash", provider: "google", input: 40, output: 4 });
     span("edge-nested", "inner", { parent: "outer", model: "gemini-2.5-flash", provider: "google", input: 30, output: 3 });
@@ -114,10 +115,11 @@ describe("run cost and tokens agree with the Cost page aggregation", () => {
       }
       compared++;
     }
-    expect(compared).toBe(309);
+    expect(compared).toBe(310);
     expect(estimatedCalls).toBeGreaterThan(400);
     expect(reference.population.nestedExcluded).toBe(2);
     expect(facts("edge-orphan")).toMatchObject({ inputTokens: null, costUsd: null, costSource: "unknown" });
+    expect(facts("edge-empty-parent")).toMatchObject({ inputTokens: null, costSource: "unknown" });
     expect(facts("edge-crashed")).toMatchObject({ finished: 0, llmCalls: 2, inputTokens: 12, outputTokens: 14, costSource: "estimated", tokenUnknownCalls: 0, costUnknownCalls: 0 });
     expect(facts("edge-crashed").costUsd).toBeCloseTo(12 * 0.15 / 1e6 + 14 * 0.6 / 1e6, 15);
     expect(facts("edge-dupe")).toMatchObject({ inputTokens: null, outputTokens: null, costSource: "unknown" });

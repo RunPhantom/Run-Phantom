@@ -130,7 +130,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (busy || readOnly) return;
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
-    if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
     if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
@@ -140,6 +139,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (loose && looseCheck) { setPane("checks"); setEditing(looseCheck); return stop(loose.dataset.unfinished!, () => loose.focus()); }
     const wrong = reads.findIndex(read => !read.ok);
     if (wrong >= 0) { setPane("checks"); setEditing(checks[wrong].id); return stop(`Finish check ${wrong + 1} or remove it.`); }
+    if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
     if (tagList.length > L.MAX_TAGS || tagList.some(tag => tag.length > 64)) return stop(`Use at most ${L.MAX_TAGS} tags of up to 64 characters.`);
     if (!saved && datasetId === NEW_DATASET && !datasetName.trim()) return stop("Name the new dataset.");
     setBusy(true); setProblem(null);
