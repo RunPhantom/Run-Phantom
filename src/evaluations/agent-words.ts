@@ -18,10 +18,14 @@ const isWordless = (item: Fields): boolean => ["type", "kind", "part_kind"].some
 /** The text without white space, because two attributes can join or trim the parts of one message in another way. */
 const squash = (text: string): string => text.replace(/\s+/g, "");
 const isTextBlock = (item: Fields): boolean => /^(?:text|output_text|input_text|refusal)$/.test(String(item.type)) && ["text", "content", "refusal"].some(key => typeof item[key] === "string");
-const LIBRARY_BLOCK = /tool[-_](?:use|call|result)|^function_call|^(?:redacted_)?thinking$|^reasoning$/;
+const LIBRARY_BLOCK = /tool[-_](?:use|call|result|response)|^function_(?:call|response)|^(?:redacted_)?thinking$|^reasoning(?:_content)?$|^mcp_|_call_output$|^executable_code$|^code_execution_result$/;
+/** Bedrock and Gemini name the kind of a part by its only field. */
+const PART_FIELDS = ["reasoningContent", "toolUse", "toolResult", "functionCall", "function_call", "functionResponse", "function_response", "executableCode", "codeExecutionResult"];
+const isLibraryBlock = (item: Fields): boolean => typeof item.type === "string" ? LIBRARY_BLOCK.test(item.type) || /_call$/.test(item.type) && typeof item.id === "string"
+  : PART_FIELDS.some(key => isFields(item[key])) || typeof item.text === "string" && Object.keys(item).every(key => ["text", "thought", "thoughtSignature", "thought_signature"].includes(key));
 /** Whether JSON inside a text is the form in which a library writes a message. Any other JSON is what the model wrote. */
 const isMessage = (value: unknown): boolean => isFields(value) && (typeof value.role === "string" && ["content", "parts", "tool_calls"].some(key => Object.hasOwn(value, key)) || isTextBlock(value) || isFields(value.functionCall) || isFields(value.function_call));
-const isStructure = (value: unknown): boolean => Array.isArray(value) ? value.some(item => isMessage(item) || isFields(item) && LIBRARY_BLOCK.test(String(item.type))) && value.every(item => isMessage(item) || isFields(item) && typeof item.type === "string") : isMessage(value);
+const isStructure = (value: unknown): boolean => Array.isArray(value) ? value.some(item => isMessage(item) || isFields(item) && isLibraryBlock(item)) && value.every(item => typeof item === "string" || isMessage(item) || isFields(item) && (typeof item.type === "string" || isLibraryBlock(item))) : isMessage(value);
 
 /** Traceloop writes what the model thought as a message with a role of its own. */
 const isThought = (item: Fields): boolean => item.thought === true || typeof item.role === "string" && /^(?:thinking|reasoning)$/i.test(item.role);
@@ -30,12 +34,13 @@ const TOO_DEEP = "\0too deep";
 /** Collects what the model said in a response. What it only thought, what a tool received or returned and what others said is left out. */
 function collect(value: unknown, inText: boolean, found: Set<string>, depth = 0): void {
   if (value === null) return;
-  if (depth > MAX_DEPTH) { if (typeof value === "object") found.add(TOO_DEEP); return; }
+  if (depth > MAX_DEPTH) { if (typeof value === "object" || inText && String(value).trim()) found.add(TOO_DEEP); return; }
   if (typeof value === "string") {
     if (isEmptyReply(value) || value === HIDDEN || /^"?<not serializable>"?$/.test(value.trim())) return;
     const read = /^\s*[[{"]/.test(value) ? parsed(value) : value;
     if (typeof read === "string" || !read || inText && !isStructure(read)) { if (inText || typeof read === "string") found.add(typeof read === "string" && !inText ? read : value); return; }
-    collect(read, false, found, depth + 1);
+    // LangChain puts plain texts between the blocks.
+    collect(read, inText && Array.isArray(read), found, depth + 1);
   } else if (Array.isArray(value)) for (const item of afterOthers(value)) { if (typeof item === "object" || inText) collect(item, inText, found, depth + 1); }
   else if (isFields(value) && !isThought(value) && !isWordless(value) && !isOtherSpeaker(value)) {
     for (const [key, inner] of Object.entries(value)) if (TEXT_KEY.test(key)) collect(inner, true, found, depth + 1); else if (typeof inner === "object" && (key === "kwargs" || !ASIDE.test(key))) collect(inner, false, found, depth + 1);

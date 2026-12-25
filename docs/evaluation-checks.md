@@ -71,7 +71,7 @@ Some rules apply to all of them:
 - "Does not contain" reads everything that the agent wrote to its user in the run, also before a tool call. If the text is there, the
   check fails and names the step. If a part of these messages was not recorded, or is masked or cut, the check cannot decide. So
   record what every model call answers. A call that failed before anything arrived wrote nothing. What the model only thought, tool results, titles from side calls and the words of a
-  sub-agent do not count. If the text stands in a draft, or in the words of another agent that may have spoken to the user, the
+  sub-agent do not count. If the text stands in a draft, in another answer to the same question, or in the words of another agent that may have spoken to the user, the
   check cannot decide either.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.

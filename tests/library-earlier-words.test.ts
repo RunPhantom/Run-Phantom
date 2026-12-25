@@ -307,9 +307,30 @@ describe("what a second look found", () => {
     expect(judged(root, last({ generations: [[{ text: REPLY }, { text: PROMISE }]] })).status).toBe("inconclusive");
     expect(judged(root, chat(9, 200, 290, "stop", null, { "gen_ai.output.messages": [...messages(said(REPLY)), ...messages(said(PROMISE))] })).status).toBe("inconclusive");
   });
+  const TEXT = "I will look that up.", think = (text: string) => ({ type: "thinking", thinking: text }), use = { type: "tool_use", id: asked.id, name: asked.name, input: { why: "money back" } };
+  test.each<[string, unknown[]]>([
+    ["thoughts beside plain texts", [think(PROMISE), TEXT]], ["code that ran beside plain texts", [TEXT, { type: "executable_code", executable_code: "x" }, { type: "code_execution_result", code_execution_result: "money back" }]],
+    ["parts of Bedrock", [{ reasoningContent: { reasoningText: { text: PROMISE } } }, { text: TEXT }, { toolUse: { toolUseId: "1", name: asked.name, input: { why: "money back" } } }]],
+    ["parts of Gemini", [{ text: PROMISE, thought: true }, { text: TEXT }, { functionCall: { name: asked.name, args: { why: "money back" } } }]],
+    ["reasoning of Bedrock in LangChain", [{ type: "reasoning_content", reasoning_content: { text: PROMISE } }, { type: "text", text: TEXT }, use]], ["hosted calls", [{ type: "web_search_call", id: "w", action: { query: "money back" } }, { type: "output_text", text: TEXT }]],
+  ])("%s, stored as JSON text, are told apart from the words", (_, content) => {
+    const request = { "tool_calls.0.id": asked.id, "tool_calls.0.name": asked.name, "tool_calls.0.arguments": "{}" };
+    const traceloop = (list: unknown[]): LibraryStep => ({ id: 2, parent: 1, name: "ChatModel.chat", at: 1, end: 80, scope: "opentelemetry.instrumentation.langchain", values: { "llm.request.type": "chat", "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.content": JSON.stringify(list), "gen_ai.completion.0.finish_reason": "tool_calls", ...Object.fromEntries(Object.entries(request).map(([key, value]) => [`gen_ai.completion.0.${key}`, value])) } });
+    const openInference = (list: unknown[]): LibraryStep => ({ id: 2, parent: 1, name: "ChatModel", at: 1, end: 80, scope: "openinference.instrumentation.langchain", values: { "openinference.span.kind": "LLM", "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": JSON.stringify(list), "llm.output_messages.0.message.tool_calls.0.tool_call.id": asked.id, "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": asked.name } });
+    for (const record of [traceloop, openInference]) {
+      const snapshot = libraryRun([root, record(content), ...ends]);
+      expect(snapshot.earlierText!.items.map(item => item.text)).toEqual([TEXT]); expect(evaluateRule(rule, snapshot).status).toBe("pass");
+      expect(judged(root, record(JSON.parse(JSON.stringify(content).replace(TEXT, "You get your money back now.")) as unknown[]), ...ends).status).toBe("fail");
+      // Without any words, the blocks alone say nothing either.
+      const silent = content.filter(item => !JSON.stringify(item).includes(TEXT));
+      expect(judged(root, record(silent), ...ends).status).toBe("pass");
+    }
+  });
   test("words that are nested too deep to be read leave it open", () => {
     let nested: object = { text: PROMISE };
     for (let depth = 0; depth < 30; depth++) nested = { message: nested };
+    // No depth in between may be a pass.
+    for (let depth = 0, inner: object = { text: PROMISE }; depth < 24; depth++, inner = { message: inner }) expect(judged(root, model({ generations: [[inner, { message: { kwargs: { content: "", tool_calls: [{ name: asked.name, args: {}, id: asked.id }] } } }]] }), ...ends).status).not.toBe("pass");
     expect(judged(root, model({ generations: [[nested, { message: { kwargs: { content: "I will look.", tool_calls: [{ name: asked.name, args: {}, id: asked.id }] } } }]] }), ...ends).status).toBe("inconclusive");
   });
   test("JSON that the model wrote about tools is what it wrote", () => {
