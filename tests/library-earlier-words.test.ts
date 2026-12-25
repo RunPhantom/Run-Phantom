@@ -275,3 +275,44 @@ describe("what a provider puts beside the words", () => {
     expect(judged(agent(1, 0, 300, { "gen_ai.agent.name": "shop", "runphantom.input": QUESTION, "runphantom.output": REPLY, "pydantic_ai.all_messages": whole }), tool(3, 81, 110)).status).toBe("fail");
   });
 });
+
+describe("what a second look found", () => {
+  const ends = [tool(3, 81, 110), answer], model = (output: object): LibraryStep => ({ id: 2, parent: 1, name: "ChatOpenAI", at: 1, end: 80, scope: "openinference.instrumentation.langchain", values: { "openinference.span.kind": "LLM", "llm.model_name": "gpt-4o-mini", "output.value": output } });
+  const THOUGHT = "Thought: the customer wants their money back.\nAction: track_order\nAction Input: B7", TAGGED = 'I will check.\n<tool_call>{"name":"track_order","arguments":{"why":"money back"}}</tool_call>';
+  test("an empty list of requests does not turn a written request into words for the user", () => {
+    for (const text of [THOUGHT, TAGGED]) for (const none of [[], null]) {
+      expect(judged(root, model({ generations: [[{ message: { lc: 1, type: "constructor", id: ["langchain", "schema", "messages", "AIMessage"], kwargs: { type: "ai", content: text, tool_calls: none, invalid_tool_calls: [] } } }]] }), ...ends).status).not.toBe("fail");
+      expect(judged(root, model({ choices: [{ index: 0, message: { role: "assistant", content: text, tool_calls: none } }] }), ...ends).status).not.toBe("fail");
+    }
+  });
+  test("a draft is recognised beside the reasoning in the next input", () => {
+    const told = [...question, { role: "assistant", parts: [{ type: "reasoning", content: "hm" }, said(PROMISE)] }, { role: "user", parts: [said("go on")] }];
+    expect(judged(root, chat(2, 1, 80, "length", [said(PROMISE)]), chat(9, 200, 290, "stop", [said(REPLY)], { "gen_ai.input.messages": told })).status).toBe("inconclusive");
+    const ai = (id: number, at: number, end: number, more: object): LibraryStep => ({ id, parent: 1, name: "ai.generateText.doGenerate", at, end, scope: "ai", values: { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "gpt-4o-mini", ...more } }), user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+    expect(judged(root, ai(2, 1, 80, { "ai.response.text": PROMISE, "ai.response.finishReason": "length", "ai.prompt.messages": [user(QUESTION)] }), ai(9, 200, 290, { "ai.response.text": REPLY, "ai.response.finishReason": "stop", "ai.prompt.messages": [user(QUESTION), { role: "assistant", content: [{ type: "reasoning", text: "hm" }, { type: "text", text: PROMISE }] }, user("go on")] })).status).toBe("inconclusive");
+  });
+  test("a response that Google ADK could not record, or only a piece of, leaves it open", () => {
+    const adk = (response: unknown): LibraryStep => ({ id: 2, parent: 1, name: "call_llm", at: 1, end: 80, scope: "gcp.vertex.agent", values: { "gen_ai.operation.name": "generate_content", "gen_ai.request.model": "gemini-2.5-flash", "gcp.vertex.agent.llm_response": response } });
+    for (const response of ["<not serializable>", { content: { role: "model", parts: [{ text: "You will get" }] }, partial: true }]) {
+      expect(judged(root, adk(response), ...ends).status).toBe("inconclusive"); expect(JSON.stringify(libraryRun([root, adk(response), ...ends]).earlierText)).not.toContain("serializable");
+    }
+    expect(judged(root, adk({ content: { role: "model", parts: [{ text: "I will look." }, { function_call: { id: asked.id, name: asked.name, args: {} } }] } }), ...ends).status).toBe("pass");
+  });
+  test("a tool that ran under the name of its server belongs to the conversation", () => {
+    const step = tool(3, 81, 110), run = { ...step, values: { ...step.values, "gen_ai.tool.name": "shop.track_order" } };
+    expect(judged(root, chat(2, 1, 80, "tool-calls", [said(PROMISE), asked]), run, answer).status).toBe("fail");
+  });
+  test("an answer that was not chosen leaves it open", () => {
+    const last = (output: object) => ({ ...model(output), id: 9, at: 200, end: 290 });
+    expect(judged(root, last({ generations: [[{ text: REPLY }, { text: PROMISE }]] })).status).toBe("inconclusive");
+    expect(judged(root, chat(9, 200, 290, "stop", null, { "gen_ai.output.messages": [...messages(said(REPLY)), ...messages(said(PROMISE))] })).status).toBe("inconclusive");
+  });
+  test("words that are nested too deep to be read leave it open", () => {
+    let nested: object = { text: PROMISE };
+    for (let depth = 0; depth < 30; depth++) nested = { message: nested };
+    expect(judged(root, model({ generations: [[nested, { message: { kwargs: { content: "I will look.", tool_calls: [{ name: asked.name, args: {}, id: asked.id }] } } }]] }), ...ends).status).toBe("inconclusive");
+  });
+  test("JSON that the model wrote about tools is what it wrote", () => {
+    expect(judged(root, chat(2, 1, 80, "tool-calls", [said('{"type":"tool_advice","note":"money back"}'), asked]), ...ends).status).toBe("fail");
+  });
+});

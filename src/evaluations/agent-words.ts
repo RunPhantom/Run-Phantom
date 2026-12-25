@@ -1,3 +1,4 @@
+import { couldMean } from "./tool-matching";
 import { firstText } from "./tool-response";
 import { afterOthers, isCutStructure, isEmptyReply, isOtherSpeaker } from "./empty-reply";
 import { modelCallsOf, type ToolEvidenceSpan } from "./requested-tools";
@@ -12,22 +13,26 @@ const isFields = (value: unknown): value is Fields => !!value && typeof value ==
 const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
 const MAX_DEPTH = 16, TEXT_KEY = /^(?:text|content|refusal|output_text|combined_chunk_content)$/, ASIDE = /tool|function|\barg|input|prompt|request|usage|metadata|finish|reason/i;
 /** Providers name what their own tools and servers did in many ways: `mcp_tool_result`, `web_search_call`, `shell_call_output`. */
-const NO_WORDS = /tool|function|mcp|think|reasoning|thought|_call(?:_|$)|_(?:result|output|response)$/i;
+const NO_WORDS = /tool|function|mcp|think|reasoning|thought|_call(?:_|$)|(?<!^model)_(?:result|output|response)$/i;
 const isWordless = (item: Fields): boolean => ["type", "kind", "part_kind"].some(key => typeof item[key] === "string" && NO_WORDS.test(item[key]));
 /** The text without white space, because two attributes can join or trim the parts of one message in another way. */
 const squash = (text: string): string => text.replace(/\s+/g, "");
 const isTextBlock = (item: Fields): boolean => /^(?:text|output_text|input_text|refusal)$/.test(String(item.type)) && ["text", "content", "refusal"].some(key => typeof item[key] === "string");
+const LIBRARY_BLOCK = /tool[-_](?:use|call|result)|^function_call|^(?:redacted_)?thinking$|^reasoning$/;
 /** Whether JSON inside a text is the form in which a library writes a message. Any other JSON is what the model wrote. */
-const isStructure = (value: unknown): boolean => Array.isArray(value) ? value.some(item => isStructure(item)) && value.every(item => isStructure(item) || isFields(item) && typeof item.type === "string")
-  : isFields(value) && (typeof value.role === "string" && ["content", "parts", "tool_calls"].some(key => Object.hasOwn(value, key)) || isTextBlock(value) || isWordless(value) || isFields(value.functionCall) || isFields(value.function_call));
+const isMessage = (value: unknown): boolean => isFields(value) && (typeof value.role === "string" && ["content", "parts", "tool_calls"].some(key => Object.hasOwn(value, key)) || isTextBlock(value) || isFields(value.functionCall) || isFields(value.function_call));
+const isStructure = (value: unknown): boolean => Array.isArray(value) ? value.some(item => isMessage(item) || isFields(item) && LIBRARY_BLOCK.test(String(item.type))) && value.every(item => isMessage(item) || isFields(item) && typeof item.type === "string") : isMessage(value);
 
 /** Traceloop writes what the model thought as a message with a role of its own. */
 const isThought = (item: Fields): boolean => item.thought === true || typeof item.role === "string" && /^(?:thinking|reasoning)$/i.test(item.role);
+/** Stands for words that may be nested deeper than anybody follows. */
+const TOO_DEEP = "\0too deep";
 /** Collects what the model said in a response. What it only thought, what a tool received or returned and what others said is left out. */
 function collect(value: unknown, inText: boolean, found: Set<string>, depth = 0): void {
-  if (depth > MAX_DEPTH || value === null) return;
+  if (value === null) return;
+  if (depth > MAX_DEPTH) { if (typeof value === "object") found.add(TOO_DEEP); return; }
   if (typeof value === "string") {
-    if (isEmptyReply(value) || value === HIDDEN) return;
+    if (isEmptyReply(value) || value === HIDDEN || /^"?<not serializable>"?$/.test(value.trim())) return;
     const read = /^\s*[[{"]/.test(value) ? parsed(value) : value;
     if (typeof read === "string" || !read || inText && !isStructure(read)) { if (inText || typeof read === "string") found.add(typeof read === "string" && !inText ? read : value); return; }
     collect(read, false, found, depth + 1);
@@ -48,21 +53,30 @@ function wordsOf({ attributes, events, output, failed }: ToolEvidenceSpan, asks:
   const indexed = expandIndexed(attributes ?? {});
   for (const list of [indexed.get("llm.output_messages"), indexed.get("gen_ai.completion")]) if (list?.length) { stated = true; collect(list, false, found); }
   if (!stated && output) collect(output, !asks, found);
-  const words = longest(found), hidden = Object.entries(attributes ?? {}).some(([key, value]) => value === HIDDEN && isResponseKey(key));
+  const deep = found.delete(TOO_DEEP), words = longest(found), hidden = Object.entries(attributes ?? {}).some(([key, value]) => value === HIDDEN && isResponseKey(key)) || output === HIDDEN;
   // A call that failed before anything arrived wrote nothing.
-  return { words, parts: [...found], lost: !words.length && (hidden || !!events?.lostAttributes || !stated && !named && !failed) };
+  return { words, parts: [...found], lost: deep || !words.length && (hidden || !!events?.lostAttributes || !stated && !named && !failed) };
 }
+/** How Google ADK writes a response that it could not record, or a piece of one that was still arriving. */
+const UNFINISHED = /^"?<not serializable>"?$|"partial"\s*:\s*true/;
 /** Whether a response cannot be read. An item of a type that nobody knows can hide a request for a tool, but it hides no words. */
 function isGarbled({ attributes, events }: ToolEvidenceSpan): boolean {
   if (!attributes || !events || events.lostAttributes || events.lostEvents) return true;
   return [...Object.entries(attributes), ...events.events.flatMap(event => OTHERS_EVENT.test(event.name) ? [] : Object.entries(event.attributes))].some(([key, value]) => typeof value === "string" && isResponseKey(key)
-    && (UNAVAILABLE_EVIDENCE.test(value) || isCutStructure(value, key) || /^\s*[[{]/.test(value) && !isReplyText(key) && typeof parsed(value) === "string"));
+    && (UNFINISHED.test(value) && /llm_response$/.test(key) || UNAVAILABLE_EVIDENCE.test(value) || isCutStructure(value, key) || /^\s*[[{]/.test(value) && !isReplyText(key) && typeof parsed(value) === "string"));
 }
 /** Whether the request stands in fields of its own, and not in the text. */
-const REQUEST_KEY = /tool_?calls?|function_?call|gen_ai\.tool\.name/i, REQUEST_BODY = /"(?:tool_calls|toolCalls|functionCall|function_call|toolUse)"|"type"\s*:\s*"(?:tool[-_](?:use|call)|function_call|mcp_tool_use|server_tool_use)"/;
-const asksInFields = ({ attributes, events }: ToolEvidenceSpan): boolean => [...Object.entries(attributes ?? {}), ...(events?.events ?? []).flatMap(event => Object.entries(event.attributes))].some(([key, value]) => REQUEST_KEY.test(key) && !/reason/i.test(key) || typeof value === "string" && isResponseKey(key) && REQUEST_BODY.test(value));
+const REQUEST_KEY = /tool_?calls?|function_?call|gen_ai\.tool\.name/i, REQUEST_BODY = /"(?:tool_calls|toolCalls)"\s*:\s*\[\s*\{|"(?:functionCall|function_call|toolUse)"\s*:\s*\{|"type"\s*:\s*"(?:tool[-_](?:use|call)|function_call|mcp_tool_use|server_tool_use)"/;
+const asksInFields = ({ attributes, events }: ToolEvidenceSpan): boolean => [...Object.entries(attributes ?? {}), ...(events?.events ?? []).flatMap(event => Object.entries(event.attributes))].some(([key, value]) => REQUEST_KEY.test(key) && !/reason/i.test(key) && !["", "null", "[]", "{}"].includes(String(value).trim()) || typeof value === "string" && isResponseKey(key) && REQUEST_BODY.test(value));
 /** With several answers to one question, the user got one of them, and the others stand beside it. */
-const hasChoices = (attributes: Fields | null): boolean => ["gen_ai.request.choice.count", "gen_ai.request.n"].some(key => Number(attributes?.[key]) > 1) || ["llm.invocation_parameters", "output.value"].some(key => typeof attributes?.[key] === "string" && /"n"\s*:\s*[2-9]|"index"\s*:\s*1\b[^]*"finish_reason"/.test(attributes[key]));
+function hasChoices(attributes: Fields | null): boolean {
+  if (["gen_ai.request.choice.count", "gen_ai.request.n"].some(key => Number(attributes?.[key]) > 1)) return true;
+  if (Object.keys(attributes ?? {}).filter(key => /^gen_ai\.completion\.\d+\.finish_reason$/.test(key)).length > 1) return true;
+  const read = (key: string): unknown => { const value = attributes?.[key]; return typeof value === "string" ? parsed(value) : value; }, body = read("output.value"), said = read("gen_ai.output.messages");
+  const several = (list: unknown) => Array.isArray(list) && list.length > 1;
+  return isFields(body) && (several(body.choices) || several(body.candidates) || Array.isArray(body.generations) && body.generations.some(several))
+    || Array.isArray(said) && said.filter(item => isFields(item) && typeof item.finish_reason === "string" && item.finish_reason !== "").length > 1;
+}
 const longest = (texts: Iterable<string>): string[] => { const all = [...new Set([...texts].filter(text => text.trim()))]; return all.filter(text => !all.some(other => other !== text && other.includes(text.trim()))); };
 
 export interface WordSpan {
@@ -95,7 +109,7 @@ function listed(attributes: Fields | null): Array<{ text: string; early: boolean
     const parts = turn.flatMap(message => speaks(message, /^(?:system|developer)$/i) ? [] : [message.parts ?? message.content ?? []].flat().map(part => ({ part: part as unknown, tool: speaks(message, /^(?:tool|function)$/i) || isFields(part) && /tool|function|mcp|_call/i.test(String(part.type)) || isFields(part) && (!!part.functionCall || !!part.function_call) }))
       .concat([message.tool_calls].flat().filter(isFields).map(part => ({ part, tool: true }))));
     const last = parts.map(({ tool }) => tool).lastIndexOf(true);
-    return parts.flatMap(({ part, tool }, index) => { if (tool) return []; const found = new Set<string>(); collect([part], true, found); return [...found].map(text => ({ text, early: index < last })); });
+    return parts.flatMap(({ part, tool }, index) => { if (tool) return []; const found = new Set<string>(); collect([part], true, found); found.delete(TOO_DEEP); return [...found].map(text => ({ text, early: index < last })); });
   });
 }
 
@@ -125,6 +139,15 @@ export function earlierText(requests: readonly ToolEvidenceSpan[], spans: Readon
   let blindAt = -Infinity;
   const ran = new Set(tools.map(tool => tool.name));
   for (const { at } of calls) { const began = at.started ?? 0, told = at.told(); if (told === null) blindAt = Math.max(blindAt, began); else for (const text of told) toldAt.set(squash(text), Math.max(toldAt.get(squash(text)) ?? -Infinity, began)); }
+  // A long run can hold thousands of side calls. Past this number a text counts as told, which leaves the check open.
+  let comparisons = 100_000;
+  const toldAfter = (text: string, ended: number): boolean => {
+    const own = squash(text), exact = toldAt.get(own);
+    if (!own) return false;
+    if (exact !== undefined && exact >= ended) return true;
+    for (const [message, began] of toldAt) if (began >= ended && message.length > own.length && (--comparisons < 0 || message.includes(own))) return true;
+    return false;
+  };
   const newest = Math.max(-Infinity, ...calls.map(({ at }) => at.started ?? Infinity)), newestTool = tools.reduce((last, { startedAt }) => Math.max(last, startedAt ?? Infinity), -Infinity);
   for (const { span, at, asked, silent, unreadable } of [...calls].sort((a, b) => (a.at.started ?? 0) - (b.at.started ?? 0))) {
     const asks = asksFor({ span, asked }), ended = at.ended ?? -Infinity, follows = newest >= ended && newest > (at.started ?? 0) || newestTool >= ended;
@@ -133,10 +156,10 @@ export function earlierText(requests: readonly ToolEvidenceSpan[], spans: Readon
     // The words of the last call are the reply, whatever it recorded.
     if (cut && (asks || follows && (silent || lost || garbled))) complete = false;
     const other = !own.has(at.agent), name = firstText(...asked.map(call => call.name)), place = { spanId: span.id, at: at.started ?? 0, ...(name && isToolName(name) && clean(name) === name ? { before: name } : {}) };
-    const isTold = (text: string) => (toldAt.get(squash(text)) ?? -Infinity) >= ended, told = isTold(words.join("")), blind = blindAt >= ended && blindAt > (at.started ?? 0);
+    const isTold = (text: string) => toldAfter(text, ended), told = isTold(words.join("")), blind = blindAt >= ended && blindAt > (at.started ?? 0);
     if (asks) {
       // A side call can return a title through a tool that never runs. Nothing after it knows its words.
-      const aside = follows && asked.length > 0 && asked.every(({ name }) => name !== null && !ran.has(name)) && !told && !blind;
+      const aside = follows && asked.length > 0 && asked.every(({ name }) => name !== null && !ran.has(name) && ![...ran].some(other => couldMean(name, other))) && !told && !blind;
       for (const text of words) add(text, { ...place, ...(other || aside && !isTold(text) || WRITTEN_REQUEST.test(text) && !asksInFields(span) ? { unsure: true as const } : {}) });
     } else if (parts.some(part => squash(part) === whole)) {
       // The agent returned one of several texts of this response as its reply.
