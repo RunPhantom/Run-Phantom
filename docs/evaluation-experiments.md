@@ -22,6 +22,8 @@ Each case is one row. Failed cases come first, then cases that could not be chec
 
 **Approve as baseline** makes one finished experiment the reference for its dataset. It must cover every case with one run and no unknown result. Failures have to be accepted by name, and they still block the gate until they pass. Approving another experiment ends the earlier approval and keeps its record. An approved experiment is never removed to make room for new ones.
 
+An approval belongs to one machine. To use it in CI or on another machine, [save it beside the dataset file](dataset-runs.md#keep-the-approved-baseline-in-your-repository).
+
 Run Phantom compares with the approved baseline by default. Without one, it uses the last full result before the candidate and says so.
 
 ## Regrade instead of running again

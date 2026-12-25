@@ -382,6 +382,14 @@ await play({
     // An earlier experiment as the baseline.
     plan({}); await expectCode(0, GO, /Passed/); const baseline = (await experiments())[0].id;
     plan({ "Order 2": { output: "no" } }); await expectCode(1, [...GO, "--baseline", baseline], /Blocked\. 1 regression/);
+    // The approved one as a file, on a machine that has never seen this dataset.
+    await expectCode(2, [...GO, "--baseline", "file"], /There is no baseline file at/);
+    const { datasetId, datasetVersion: version } = await experiment(baseline); await api(`/api/evaluations/datasets/${datasetId}/baselines`, 201, { version, experimentId: baseline });
+    const saved = Bun.spawn([...command, "eval", "baseline", target, "--apply", "--url", origin()], { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+    assert.equal(await saved.exited, 0, await new Response(saved.stderr).text());
+    await api(`/api/evaluations/datasets/${datasetId}`, 204, undefined, "DELETE");
+    const compared = await expectCode(1, [...GO, "--baseline", "file"], /Blocked\. 1 regression/); assert.match(compared.out, /Baseline: .*cases\.baseline\.json, approved/);
+    plan({}); await expectCode(0, [...GO, "--baseline", "file"], /no result got worse/);
   },
 
   async chosen() {

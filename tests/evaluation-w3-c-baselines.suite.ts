@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runInTransaction } from "../src/db";
+import { adoptDatasetKeys } from "../src/evaluations/dataset-file-store";
 import { decideGate } from "../src/evaluations/gate";
 import { EVALUATION_LIMITS as L, type Experiment, type GatePolicy } from "../src/evaluations/protocol";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -240,3 +241,41 @@ test("limits give the page and the command the same answer", async () => {
   const { evidence } = await release(after.id, before.id);
   for (const totalTokens of [19, 20]) expect((await app.command(after.id, "--baseline", before.id, "--max-token-increase", String(totalTokens))).code).toBe(decideGate(evidence, { totalTokens }).exitCode);
 }, 20_000);
+
+describe("the approved baseline as a file", () => {
+  const saved = (datasetId: string, name = "") => api(`/datasets/${datasetId}/baselines/current/file${name && `?${new URLSearchParams({ approvedBy: name })}`}`);
+  test("needs an approval, stable keys and a dataset that has not changed", async () => {
+    run("a"); const first = dataset([{}]), before = await grade(first, ["a"]);
+    expect(await saved(first.datasetId)).toMatchObject({ status: 409, body: { code: "noBaseline" } });
+    await approve(before);
+    expect((await saved(first.datasetId)).body.error).toContain("no stable keys");
+    // Keys that came after the approval change no answer.
+    const keyed = adoptDatasetKeys(app.service, first.datasetId, { key: "support", expectedVersion: first.version });
+    const { status, body } = await saved(first.datasetId, "Dana");
+    expect([status, body.fileName, JSON.parse(body.text).approvedBy]).toEqual([200, "support.baseline.json", "Dana"]);
+    expect((await saved(first.datasetId, "a\nb")).body.error).toContain("single line");
+    expect((await saved(first.datasetId, `sk-proj-${"a1B2".repeat(12)}`)).body.error).toContain("credentials");
+    edit(keyed, cases => cases.map(item => ({ ...item, input: "Other" })));
+    expect(await saved(first.datasetId)).toMatchObject({ status: 409 });
+  });
+  test("gives the same report as the approved experiment, and refuses what does not fit", async () => {
+    run("a"); run("b", "Refused", { tokens: 25 }); run("c", "Answer", { input: "Something else" }); const { datasetId, version } = dataset([{}]), revision = adoptDatasetKeys(app.service, datasetId, { key: "support", expectedVersion: version });
+    const before = await grade(revision, ["a"]), after = await grade(revision, ["b"]); await approve(before);
+    const file = JSON.parse((await saved(datasetId)).body.text), ask = (id: string, body: unknown) => api(`/experiments/${id}/report`, body);
+    const withFile = (await ask(after.id, { baselineFile: file })).body, local = (await api(`/experiments/${after.id}/report?baseline=approved&include=metrics`)).body;
+    expect(withFile.gate).toEqual({ ...withFile.gate, pass: false, reasons: local.gate.reasons });
+    expect(withFile.comparison).toEqual({ ...local.comparison, baselineId: `file:${file.digest.slice(0, 16)}`, metrics: undefined });
+    expect(withFile.baselineFile).toEqual({ approvedAt: file.approvedAt, digest: file.digest });
+    // The experiment that the file was made from is no evidence against itself.
+    expect((await ask(before.id, { baselineFile: file })).body.error).toContain("is the approved baseline");
+    expect((await ask((await grade(revision, ["c"])).id, { baselineFile: file })).body.gate.pass).toBe(false);
+    // Neither is another experiment of the same run, nor the first one after its approval has ended.
+    const again = await grade(revision, ["a"]);
+    expect((await ask(again.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "blocked" });
+    await api(`/datasets/${datasetId}/baselines/current`, undefined, "DELETE");
+    expect((await ask(before.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "blocked" });
+    for (const body of [{}, { baselineFile: file, extra: 1 }, { baselineFile: { ...file, note: "x" } }, { baselineFile: "approved" }]) expect((await ask(after.id, body)).status).toBeGreaterThanOrEqual(400);
+    edit(revision, cases => cases.map(item => ({ ...item, tags: ["money"] })));
+    expect((await ask(after.id, { baselineFile: file })).body.gate).toMatchObject({ pass: false, decision: "noDecision" });
+  });
+});

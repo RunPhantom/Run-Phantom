@@ -27,6 +27,9 @@ export interface ReleaseView {
   unfinished: boolean;
 }
 
+/** `baselineId` names the approval that the text was made from. */
+export interface SavedBaselineFile { baselineId: string; fileName: string; text: string }
+
 export interface DatasetOverview extends OverviewRow {
   /** The sentence of the gate, or why there is no decision. */
   summary: string | null;

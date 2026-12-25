@@ -7,6 +7,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **The approved baseline in your repository.** **Approve as baseline** and
+  `runphantom eval baseline` save the approved verdicts in a small file beside
+  the dataset file. With `--baseline file`, `eval run` and `eval exec` give the
+  same decision in CI and on every machine. A file that is missing, edited or
+  out of date leaves no decision.
+  ([#320](https://github.com/RunPhantom/Run-Phantom/pull/320))
 - **A check for loops.** One check now finds an agent that repeats a call with
   the same input, whichever tool it is.
   ([#275](https://github.com/RunPhantom/Run-Phantom/pull/275))
