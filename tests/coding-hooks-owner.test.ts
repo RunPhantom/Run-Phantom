@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { linkSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -37,6 +37,18 @@ test("actual SIGKILL recovery releases the lease and creates a new birth/generat
   const next = await launch(); expect(next.receipt).toMatchObject({ status: "owned" }); expect(next.receipt.birth).toMatch(/^[a-f0-9]{32}$/);
   expect(next.receipt.birth).not.toBe(first.receipt.birth); expect(next.receipt.generation).not.toBe(first.receipt.generation); expect(next.receipt.source_epoch).toBe(first.receipt.source_epoch);
 }, CHILD_TEST_MS);
+// Windows removes no file that is open.
+if (process.platform !== "win32") test("a lock file that an uninstall deletes while it is being locked gives no ownership", async () => {
+  const lockPath = codingHookOwnerLockPath(file), run = Object.getOwnPropertyDescriptor(Database.prototype, "exec")!.value as (...args: unknown[]) => Database;
+  let replaced = false;
+  const spy = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, ...args: unknown[]) {
+    if (!replaced && this.filename === lockPath) { replaced = true; rmSync(lockPath); writeFileSync(lockPath, ""); }
+    return run.apply(this, args);
+  });
+  try { expect(await acquireCodingHookOwner(file).catch((error: CodingHookOwnerRefusal) => error.reason)).toBe("occupied"); } finally { spy.mockRestore(); }
+  expect(replaced).toBe(true);
+  await (await acquireCodingHookOwner(file)).release();
+});
 test("two unrelated actual database files can be owned concurrently", async () => {
   const other = path.join(directory, "other.sqlite"); process.env.RUNPHANTOM_DB_PATH = other;
   getDrizzleDb(); closeDb();

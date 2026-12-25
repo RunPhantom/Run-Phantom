@@ -337,6 +337,43 @@ test.each([
   expect(polls).toBeGreaterThan(1); expect(alive(owned.child.pid!)).toBe(false);
 }, 20_000);
 
+/** Stops a process while each look at the process table shows a live, older one as its child, with the birth that `birthOf` makes of that of the parent. */
+async function stopBeside(birthOf: (parent: string, look: number) => string | null) {
+  const older = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
+  let owned: ReturnType<typeof launchOwnedProcess> | undefined;
+  try {
+    await ready(older); const real = await older.identity, pid = older.child.pid!; await Bun.sleep(50);
+    let looks = 0;
+    const own = observedProcess(async () => {
+      const parent = (await own.identity)!, birth = birthOf(parent.slice(parent.indexOf(":") + 1), ++looks);
+      return [...(await runtime.processRows()).filter(row => row.pid !== pid), { pid, parent: own.child.pid!, identity: birth === null ? real! : `${pid}:${birth}` }];
+    });
+    owned = own;
+    await ready(own); await own.identity; while (looks < 2) await Bun.sleep(25);
+    const { closeObserved } = await stopOwnedProcess(own); owned = undefined;
+    return { closeObserved, olderAlive: alive(pid) };
+  } finally { if (owned) await stopOwnedProcess(owned).catch(() => {}); await stopOwnedProcess(older); }
+}
+test("an older process with a reused parent number is no part of the tree", async () => {
+  expect(await stopBeside(() => null)).toEqual({ closeObserved: true, olderAlive: true });
+}, 20_000);
+test("a child that ended is no failure when its number belongs to another process", async () => {
+  expect(await stopBeside(parent => parent)).toEqual({ closeObserved: true, olderAlive: true });
+}, 20_000);
+test("a number that two children had one after the other names the later one", async () => {
+  expect(await stopBeside((parent, look) => look === 1 ? parent : parent.replace(/\d+(?=\D*$)/, "$&1"))).toEqual({ closeObserved: true, olderAlive: true });
+}, 20_000);
+
+test("the order of two births is read in the form of each system", () => {
+  const windows = (pid: number, second: string) => `${pid}:2026-12-23T17:49:${second}Z`;
+  expect(runtime.beganBefore(windows(9000, "07.1234567"), windows(12, "07.1234568"))).toBe(true);
+  expect(runtime.beganBefore(windows(12, "10.0000000"), windows(9000, "09.9999999"))).toBe(false);
+  expect(runtime.beganBefore(windows(12, "10.0000000"), windows(9000, "10.0000000"))).toBe(false);
+  for (const [first, second] of [["7:99", "8:100"], ["7:1798000000:9", "8:1798000000:10"]]) {
+    expect(runtime.beganBefore(first, second)).toBe(true); expect(runtime.beganBefore(second, first)).toBe(false);
+  }
+});
+
 test("a counterfeit owned handle cannot terminate a genuine live process", async () => {
   const owned = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
   try { await ready(owned); await expectFailure(stopOwnedProcess({ ...owned }), "fixture_process_unknown_owner"); expect(alive(owned.child.pid!)).toBe(true); }

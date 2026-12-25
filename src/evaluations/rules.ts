@@ -12,7 +12,7 @@ import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { notJson } from "./checks/json-in-text";
 import { shown } from "./checks/parsing";
-import { nearMiss } from "./checks/text-search";
+import { nearMiss, withInnerTexts } from "./checks/text-search";
 import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
@@ -193,7 +193,7 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
     // Only text that is plainly there decides. A mask can hide the rest.
-    const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
+    const found = rule.operation !== "equals" && withInnerTexts(output.value).some((text) => includesAsSeen(text, rule.value));
     if (masked && !found) return unknown("Part of the response was masked.");
     const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : `The response is not the expected text.${output.value.trim() === rule.value.trim() ? " Only spaces or line breaks at its start or end differ." : ""}`, contains: pass ? "The response contains the expected text." : `The response does not contain the expected text.${nearMiss(output.value, rule.value)}`,

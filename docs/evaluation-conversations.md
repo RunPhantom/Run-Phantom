@@ -50,7 +50,10 @@ Steps do not all need these attributes, but a step that has one must name this t
 and this conversation. An agent that uses event IDs of its own reports the received
 ID as `runphantom.replay.run_id`, and gives all steps of the turn the same event ID,
 a new one for every turn. A step in another trace that names none of these cannot be
-noticed, so keep all steps of a turn in one trace.
+noticed, so keep all steps of a turn in one trace. The same is true for a trace whose
+only ID is an event ID from `OTEL_RESOURCE_ATTRIBUTES`, because all traces of a
+process share it. Checks read steps. A tool that is reported only as a live message
+does not count as called.
 
 A turn has only one trace. If another trace names the same turn or conversation in
 any of its steps, the result becomes **Could not check**.

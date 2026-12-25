@@ -82,6 +82,16 @@ test("a failed case can be checked and handed to a coding agent, and a compariso
     await page.keyboard.press("Escape");
     await expect(details.getByRole("button", { name: "Fixed 1 of 1", exact: true })).toBeFocused();
     await page.setViewportSize({ width: 1440, height: 900 });
+    // The next step opens the dialog once. Back and a reload show the dataset without it.
+    await details.getByRole("button", { name: "Fixed 1 of 1", exact: true }).click();
+    await panel(page).getByRole("link", { name: "Run and compare the dataset", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Run and compare" })).toContainText("Support agent · revision 1 · 2 cases");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeFocused();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Support agent", level: 1 })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeEnabled();
+    await expect(page.getByRole("dialog", { name: "Run and compare" })).toHaveCount(0);
     // The same run failed this case too, and nobody has checked it again.
     await page.goto(`${url}/evaluations/experiments/${before}?case=${revision.cases[1].id}`);
     await details.getByRole("button", { name: "Check my fix", exact: true }).click();

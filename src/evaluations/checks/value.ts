@@ -5,7 +5,7 @@ import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
 import { holdsMask } from "./masks";
-import { comparable, nearMiss, plainTypography, searchIn, type Found, type SearchOptions } from "./text-search";
+import { comparable, nearMiss, plainTypography, searchInside, type Found, type SearchOptions } from "./text-search";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -88,7 +88,7 @@ function judgeFound(found: Found, there: Judgement, absent: () => Judgement): Ju
   return found === "yes" ? there : found === "no" ? absent() : { status: "inconclusive", reason: "The text is there, but it is unclear whether it stands there as a whole word or number." };
 }
 function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: string): Judgement {
-  const find = searchIn(value, test as SearchOptions), stands = (how: "startsWith" | "endsWith", wanted: string) => { const [text, part] = comparable(value, wanted, test as SearchOptions); return text[how](part); };
+  const find = searchInside(value, test as SearchOptions), stands = (how: "startsWith" | "endsWith", wanted: string) => { const [text, part] = comparable(value, wanted, test as SearchOptions); return text[how](part); };
   switch (test.is) {
     case "contains": return judgeFound(find(test.text), pass, () => fail(`The text does not contain the expected text.${nearMiss(value, test.text, test)}`));
     case "notContains": return judgeFound(find(test.text), fail("The text contains something it must not."), () => ({ ...pass, reason: `${pass.reason}${nearMiss(value, test.text, test)}` }));

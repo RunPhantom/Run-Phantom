@@ -100,6 +100,26 @@ test("waterfall: nested steps share one time axis, kinds filter, and the header 
   expect(tabsBottom - header, "run header with its tabs").toBeLessThanOrEqual(124);
 });
 
+test("the run header keeps its height while the list of agents loads", async ({ page, request, runPhantom }) => {
+  await seed(request, runPhantom.url);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/agents", async route => { const response = await route.fetch(); await gate; await route.fulfill({ response }); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${runPhantom.url}/runs/${cleanRunId}/spans`);
+  const actions = page.locator("[data-run-actions]"), replay = actions.getByRole("button", { name: "Replay", exact: true });
+  const height = () => page.locator("[data-run-header]").evaluate(element => element.getBoundingClientRect().height);
+  try {
+    await expect(actions.getByRole("status")).toHaveText("Checking agent replay setup…");
+    await expect(replay).toBeDisabled();
+    const loading = await height();
+    release();
+    await expect(replay).toBeEnabled();
+    await expect(actions.getByRole("status")).toHaveCount(0);
+    expect(await height()).toBe(loading);
+  } finally { release(); }
+});
+
 test("waterfall rows keep their model, tokens and cost beside the run list and with the drawer open", async ({ page, request, runPhantom }) => {
   await seed(request, runPhantom.url);
   await page.setViewportSize({ width: 1440, height: 900 });

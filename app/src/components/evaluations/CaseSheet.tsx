@@ -5,6 +5,7 @@ import { CircleCheck } from "lucide-react";
 import type { DatasetRevision } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
+import { datasetPath, RUN_AND_COMPARE } from "../../pages/evaluations/legacy-path";
 import { Button } from "../ui/button";
 import { Sheet, SheetContent } from "../ui/sheet";
 import { CaseEditor } from "./CaseEditor";
@@ -28,8 +29,8 @@ function OpenSheet({ runId, toolSpanId, onClose }: { runId: string; toolSpanId: 
       <div className="evaluation-workspace case-sheet-body">
         <header className="case-sheet-head"><h2>Create regression case</h2><p className="evaluation-meta">Turn this run into a test, so the same mistake is caught next time.</p></header>
         {saved ? <div ref={done} tabIndex={-1} role="status" className="case-saved"><CircleCheck aria-hidden="true" /><h3>Saved in {saved.datasetName}, revision {saved.version}.</h3>
-          <p className="evaluation-meta">Run your agent again and start an experiment to see whether the problem is gone.</p>
-          <div className="flex flex-wrap gap-2"><Button asChild><Link to={`/evaluations/datasets/${encodeURIComponent(saved.datasetId)}?version=latest`}>Open dataset</Link></Button><Button variant="outline" onClick={onClose}>Back to the run</Button></div></div>
+          <p className="evaluation-meta">Fix the problem, then run your agent on this case to see whether it is gone.</p>
+          <div className="flex flex-wrap gap-2"><Button asChild className="min-h-10"><Link to={datasetPath(saved.datasetId, "latest")} state={RUN_AND_COMPARE}>Run and compare</Link></Button><Button asChild variant="outline" className="min-h-10"><Link to={datasetPath(saved.datasetId, "latest")}>Open dataset</Link></Button><Button variant="ghost" onClick={onClose}>Back to the run</Button></div></div>
           : datasets.isLoading ? <p role="status" className="evaluation-meta">Loading datasets…</p>
             : datasets.isError && !datasets.data ? <div role="alert" className="evaluation-alert"><span>Your datasets could not be read. {datasets.error.message}</span><Button variant="outline" size="sm" onClick={() => void datasets.refetch()}>Try again</Button></div>
               : <CaseEditor source={{ kind: "new", runId, toolSpanId, datasetId: "" }} datasets={datasets.data ?? []} onCancel={close}

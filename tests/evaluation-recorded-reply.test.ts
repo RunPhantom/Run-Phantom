@@ -103,6 +103,8 @@ describe("what an agent step states as its last message", () => {
     const title = "Refund of order 4471 today", seen = run([root(says(`Sorry, I could not work on "${title}". Please try again later.`)), chat("b", 10, null), chat("d", 70, title, { shown: "Write a title" })]);
     expect(seen.ending).toBe("modelFailed");
     expect(evaluateRule(never, seen).status).toBe("inconclusive");
+    const first = run([root(says(`${title}\n\nSorry, something went wrong and I could not finish. Please try again later.`)), chat("b", 10, null), chat("d", 70, title, { shown: "Write a title" })]);
+    expect(first.ending).toBe("modelFailed");
   });
   test("is not made up for by a title that is written through a tool", () => {
     const title = chat("d", 70, "Refund", { shown: "Write a title", asks: true });

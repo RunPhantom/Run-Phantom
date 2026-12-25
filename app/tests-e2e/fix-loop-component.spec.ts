@@ -263,6 +263,18 @@ test("does not guess a code version", async ({ page }) => {
   await expect(page.getByText("Code version not recorded", { exact: true })).toBeVisible();
 });
 
+test("a fix leads to the dataset that decides the release gate, and an open failure does not", async ({ page }) => {
+  const next = panel(page).getByRole("link", { name: "Run and compare the dataset" });
+  await open(page, ran(states.fixed));
+  await page.getByRole("button", { name: "Fixed 5 of 5" }).click();
+  await expect(next).toHaveAttribute("href", "/evaluations/datasets/dataset-1?version=latest");
+  await page.unrouteAll();
+  await open(page, ran(states.failing));
+  await page.getByRole("button", { name: "Still failing 2 of 5" }).click();
+  await expect(panel(page).getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
 test("saves the input as a case with these checks", async ({ page }) => {
   const sent = await open(page, ran(states.own));
   await page.getByRole("button", { name: "Fixed 5 of 5" }).click();

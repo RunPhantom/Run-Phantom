@@ -35,11 +35,11 @@ const DOUBTS: Readonly<Record<NonNullable<Snapshot["output"]["doubt"]>, string>>
   empty: "The step of the agent holds only an empty wrapper and no reply. Record the final reply on the span of the agent and capture the run again.",
   hashed: "A hash stands in place of the reply, so nobody can read what the agent wrote.",
 };
-const STRUCTURE = /^\s*(?:\[\s*\{|\{\s*")[^]*"(?:role|parts|content|choices|messages?|candidates|generations)"\s*:/;
+const STRUCTURE = /^\s*(?:(?:\[\s*\{|\{\s*")[^]*"(?:role|parts|content|choices|messages?|candidates|generations)"|\{\s*"(?:choices|candidates|generations)")\s*:/;
 /** Attributes whose whole value a library writes as JSON. A model can write JSON of its own, and then a missing bracket is its mistake, unless the text is a message. */
 const WRITTEN_BY_LIBRARY = /^gen_ai\.output\.messages$|^events$|(?:^|[._])(?:llm_response|response_data)$/;
 /** Whether a message or a provider reply stops before its JSON is closed. */
-export const isCutStructure = (value: unknown, key = ""): boolean => typeof value === "string" && (WRITTEN_BY_LIBRARY.test(key) || STRUCTURE.test(value)) && isCutJson(value);
+export const isCutStructure = (value: unknown, key = ""): boolean => typeof value === "string" && (WRITTEN_BY_LIBRARY.test(key) || STRUCTURE.test(value)) && isCutJson(value) || key === "traceloop.entity.output" && typeof value === "string" && /^"(?:[^"\\]|\\[^])*\\?$/.test(value);
 const MIN_CUT = 20, MAX_SUFFIX = 20;
 /** Without a pattern, because one that looks for white space before the end needs too long on a long run of it. */
 export function withoutEllipsis(text: string): string {

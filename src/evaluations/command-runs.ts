@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { newCallId } from "../call-id";
 import type { Database } from "bun:sqlite";
 import { getDbPath } from "../db";
 import { getReplayTraces, setReplayTrace } from "../replay-map";
@@ -12,6 +13,7 @@ import { settleTraces } from "./execution-coordinator";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import type { ExecutionRuntime } from "./execution-runtime";
 import type { MountGuarded } from "./extensions/types";
+import { namesAnotherCall } from "./turn-evidence";
 import { changedSince, claimsOf, traceState, type GradedTrace } from "./late-steps";
 import { NOT_STARTED } from "./case-history";
 import type { GradedCase, LateStepWatch } from "./late-watch";
@@ -162,7 +164,7 @@ export class CommandRuns {
       if (run.pass === pass && run.case.id === caseId) throw new EvaluationError("This case already ran in this pass", 409);
     }
     const { lastRow } = this.context.database.query("SELECT coalesce(max(rowid),0) lastRow FROM runs").get() as { lastRow: number };
-    const run: Run = { id: randomUUID(), case: item, pass, startedAt: Date.now(), lastRow, end: null, looking: false, trace: null, settled: null, claims: new Set() };
+    const run: Run = { id: newCallId(), case: item, pass, startedAt: Date.now(), lastRow, end: null, looking: false, trace: null, settled: null, claims: new Set() };
     session.runs.set(run.id, run);
     return { runId: run.id, input: item.input };
   }
@@ -255,6 +257,8 @@ export class CommandRuns {
     if (conflicting || this.#shared(run.id, runId)) return { reason: "The trace also belongs to another run. The command must start a new trace each time.", runId };
     const { startedAt } = db.query("SELECT min(start_time_ms) startedAt FROM spans WHERE run_id=?").get(runId) as { startedAt: number | null };
     if (row.number <= run.lastRow || startedAt === null || startedAt < run.startedAt) return { reason: "The trace holds steps from before the command started, so it is not only about this run.", runId };
+    // A command is never given a replay ID, so one that it reports is its own.
+    if (namesAnotherCall(db, runId, run.id, { ownReplays: true })) return { reason: "Some steps in this trace name another run. The command must put only the steps of its own run in a trace.", runId };
     if (growing) return { reason: "Steps were still arriving when the wait ended. Try a longer --trace-wait.", runId };
     return { snapshot: loadSnapshot(runId), graded: { runId, attemptId: run.id, ...state }, runId };
   }

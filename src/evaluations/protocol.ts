@@ -20,6 +20,8 @@ export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "dur
 export interface CallExpectation {
   name: string;
   args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
+  /** Only a call that did not fail counts. It needs a readable result, because many tools return an error as an ordinary one. */
+  succeeded?: true;
 }
 /** `same` compares order. `any` finds a one-to-one pairing. `extra: "allow"` tolerates calls that are not listed. */
 export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
@@ -52,9 +54,9 @@ export type Shape = ShapeOptions & (
   | { type: "array"; items: Shape; minItems?: number; maxItems?: number });
 export interface ShapeRule { kind: "shape"; from: JsonSource; shape: Shape }
 
-/** At least one bound is required. `tool` is accepted only for the three tool measures. */
+/** At least one bound is required. `tool` is accepted only for the tool measures. `sameCalls` is the most calls of one tool with the same input, and takes only a maximum. */
 export interface LimitRule {
-  kind: "limit"; measure: "modelCalls" | "toolCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
+  kind: "limit"; measure: "modelCalls" | "toolCalls" | "sameCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
   tool?: string; min?: number; max?: number;
 }
 export interface ReportedRule { kind: "reported"; name: string; minScore?: number; checkerVersion?: string }
@@ -184,7 +186,9 @@ export interface Snapshot {
     doubt?: "cut" | "hashed" | "empty" };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
-    sameCallAs?: string }>;
+    sameCallAs?: string;
+    /** The step did not end in an error, but it recorded an exception or an error type. */
+    problem?: true }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];

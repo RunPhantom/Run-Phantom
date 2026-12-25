@@ -75,11 +75,16 @@ async function isRecordedDaemon(stateDir: string, pid: number): Promise<boolean 
   try { return facts.startedAt <= statSync(pidFile(stateDir)).mtimeMs + 2_000 ? true : null; } catch { return null; }
 }
 
+/** The lock file beside a database, which need not exist. Throws when its folder does not. */
+function daemonLock(databasePath: string): string {
+  const file = path.join(realpathSync(path.dirname(databasePath)), path.basename(databasePath));
+  try { return `${realpathSync(file)}.hook-owner.lock`; } catch { return `${file}.hook-owner.lock`; }
+}
 /** A daemon holds an exclusive lock beside its database for as long as it lives, whatever its profile, port or pid. */
 export function databaseInUse(databasePath: string): boolean {
   let lock: Database | undefined;
   try {
-    const file = `${realpathSync(databasePath)}.hook-owner.lock`;
+    const file = daemonLock(databasePath);
     if (!existsSync(file)) return false;
     lock = new Database(file, { readwrite: true, create: false });
     lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); lock.exec("ROLLBACK");
@@ -93,9 +98,7 @@ export function databaseInUse(databasePath: string): boolean {
  */
 export function holdDatabase(databasePath: string): { release(remove?: boolean): void } | null {
   let file: string;
-  try { file = path.join(realpathSync(path.dirname(databasePath)), path.basename(databasePath)); } catch { return { release() {} }; }
-  try { file = realpathSync(file); } catch { /* No database yet. */ }
-  file += ".hook-owner.lock";
+  try { file = daemonLock(databasePath); } catch { return { release() {} }; }
   const existed = existsSync(file), lock = new Database(file, { readwrite: true, create: true });
   try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
   catch (error) { lock.close(); if ((error as { code?: string }).code === "SQLITE_BUSY") return null; throw error; }

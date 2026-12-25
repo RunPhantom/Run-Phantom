@@ -17,6 +17,7 @@ const scenarios = {
   fixed: "a changed prompt is what gets tested, consent comes first and the input becomes a case",
   failing: "failures are counted, compared with the original and traced to changed files",
   late: "steps that arrive late change the answer",
+  foreign: "a step of another run proves no fix, and the event ID of the first run may be repeated",
   open: "an open step is waited for, and steps that arrive after the answer take it back",
   claims: "an older run, or a second trace for the same run, is never taken for a new one",
   broken: "an agent that broke off or never answered cannot pass a check for something that must not happen",

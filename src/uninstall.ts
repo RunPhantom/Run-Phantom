@@ -545,7 +545,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     // Held until everything is deleted, so that no daemon starts to use what is about to go.
     let reason = "";
     if (await databaseReleased(database)) try { hold = holdDatabase(database); } catch (error) { reason = databaseReason(error) || " (unknown error)"; }
-    if (!hold) { daemonStopFailed = true; failures.push(reason ? `the lock beside ${database} could not be taken${reason}. Nothing in it was deleted; run uninstall again` : `a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`); }
+    if (!hold) { daemonStopFailed = true; failures.push(reason ? `the lock beside ${database} could not be taken${reason}. Nothing in it was deleted. If no Run Phantom daemon runs, delete ${database}.hook-owner.lock and run uninstall again` : `a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`); }
   }
   try {
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {

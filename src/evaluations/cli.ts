@@ -12,7 +12,7 @@ import { evaluatorVersion } from "./evaluator-versions";
 import { judgeInputs } from "./judge-request";
 import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
-import { evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
+import { changedNote, evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
 import { EvaluationError } from "./validation-primitives";
 
@@ -264,10 +264,11 @@ export function foldReports(reports: readonly EvaluationReport[], evidence: Gate
     return rows.length ? [{ ...row, status, checks: [...row.checks, ...unused] }] : [];
   });
   const missing = evidence.cases.filter(item => !verdicts.get(item.caseId)!.ran).map(({ caseId, caseName, state }) => ({ id: caseId, name: caseName, reason: state === "notSelected" ? "notSelected" as const : "noRun" as const, ...detailOf(reports, caseId) }));
+  const changedRuns = [...new Set(reports.flatMap(report => report.changedRuns ?? []))];
   const count = (wanted: Status) => cases.filter(item => item.status === wanted).length;
   const summary = { total: cases.length + missing.length, pass: count("pass"), fail: count("fail"), inconclusive: count("inconclusive") + missing.length, passRate: 0 };
   summary.passRate = summary.total ? summary.pass / summary.total : 0;
-  return { ...first, summary, cases, evidence, gate: { pass: result.decision === "passes", reasons: result.reasons, decision: result.decision }, ...(missing.length ? { missing } : {}) };
+  return { ...first, summary, cases, evidence, gate: { pass: result.decision === "passes", reasons: result.reasons, decision: result.decision }, ...(missing.length ? { missing } : {}), ...(changedRuns.length ? { changedRuns } : {}) };
 }
 
 const WORDS: Record<Status, string> = { pass: "passed", fail: "FAILED", inconclusive: "unknown" };
@@ -311,6 +312,7 @@ export async function decide(daemon: Daemon, { experimentIds, baseline, policy, 
     if (output) await writeFile(output, text, { flag: "wx" }).catch(() => stop("Could not create the report file. Choose a new path that can be written."));
     else write(1, text);
   }
+  if (report.changedRuns) say(changedNote(report.changedRuns));
   const line = `${{ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." }[result.decision]} ${result.summary}`;
   if (format === "text") write(1, `\n${line}\n`); else say(line);
   return result.exitCode;

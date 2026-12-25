@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction } from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import http from "http";
 import fs from "fs";
+import { databaseBeingUpdated } from "./daemon-process";
 import os from "os";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -85,6 +86,7 @@ import { detectProvider, getProviderBaseURL, getProviderHeaders, isSupportedProv
 import { runReplay } from "./replay";
 import { discoverReplayAgents, loadAgentsConfig, saveAgentsConfig, extractContextFromTrace, registerReplayProjectIfPresent, setActiveDaemonPort } from "./agents-config";
 import { resolveBuiltAppDir } from "./ui-assets";
+import { isCallId } from "./call-id";
 import { setReplayTrace } from "./replay-map";
 import { getClaudeSession, getLatestClaudeLoadout, type ClaudeLoadout } from "./claude-sessions";
 import { getCodexSession } from "./codex-sessions";
@@ -746,6 +748,8 @@ function demoChatHtml(): string {
 </html>`;
 }
 
+/** Below the 30 seconds after which `start` gives up, so that the reason is known by then. */
+const OPEN_WAIT_MS = 20_000;
 export async function createServer(port: number, options: { comparisons?: ComparisonRuntimeOptions; playgroundFetch?: PlaygroundFetch; providerCheckFetch?: ProviderCheckFetch } = {}) {
   const app = express();
   // Express 4 ignores a rejected async handler, so the request was never
@@ -772,13 +776,21 @@ export async function createServer(port: number, options: { comparisons?: Compar
     socket.once("close", () => openSockets.delete(socket));
   });
   // The lock comes before the database, so that nobody deletes or updates the database while this daemon does.
-  const lease = await acquireCodingHookOwner(ensureDatabaseFile()).catch((error: unknown) => {
-    // Opening a path that is no usable database says more about it than the refusal of the lock.
-    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") getDrizzleDb();
+  const databaseFile = ensureDatabaseFile();
+  if (!databaseFile) throw new CodingHookOwnerRefusal("occupied");
+  const existed = fs.existsSync(databaseFile);
+  const lease = await acquireCodingHookOwner(databaseFile).catch((error: unknown) => {
+    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") {
+      // An uninstall has just deleted it. Opening it would leave a new one behind.
+      if (existed && !fs.existsSync(databaseFile)) throw new CodingHookOwnerRefusal("occupied");
+      // Opening a path that is no usable database says more about it than the refusal of the lock.
+      getDrizzleDb();
+    }
     throw error;
   });
   let database: ReturnType<typeof getDrizzleDb>["$client"];
-  try { database = getDrizzleDb().$client; } catch (error) { await lease.release(); throw error; }
+  if (databaseBeingUpdated(databaseFile)) console.error(`[runphantom] waiting for another process that writes to ${databaseFile}`);
+  try { database = getDrizzleDb(OPEN_WAIT_MS).$client; } catch (error) { await lease.release(); throw error; }
   const hookOwner = await startCodingHookOwner(database, undefined, { contextTransport: true }, lease);
   let hookController: CodingHookController;
   let clearingHooks = false;
@@ -1378,16 +1390,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
       // silently become "read_file" as more spans arrived.
       const root = traceSpans.find(s => !s.parentSpanId);
 
-      // Record mapping if this trace carries a replayRunId so the
-      // replay system can find this run by its replayRunId
-      const replayRunId = traceSpans.find(s => s.replayRunId)?.replayRunId;
-      if (replayRunId) {
-        setReplayTrace(replayRunId, traceId);
-      }
+      const priorEventId = getRunById(traceId)?.event_id;
 
       // The process keeps its claim on the trace, but gives it a name only when no span ever did.
       const processRunIds = new Set(traceSpans.flatMap(s => s.processRunId ?? [])), [processRunId] = processRunIds;
-      for (const id of processRunIds) setReplayTrace(id, traceId);
       const eventId = traceSpans.find(s => s.eventId)?.eventId
         ?? (processRunId && !getRunById(traceId)?.event_id ? processRunId : undefined);
 
@@ -1401,10 +1407,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
         convo_id: traceSpans.find(s => s.convoId)?.convoId,
         started_at: minStart || now, last_updated_at: maxEnd || now,
       });
-      const seenSpanIds = new Set<string>();
-      for (const s of traceSpans) {
-        if (seenSpanIds.has(s.spanId)) continue;
-        seenSpanIds.add(s.spanId);
+      // The run keeps one event ID. A trace that names more calls has a claim on each. Event IDs of the agent's own are not kept, because there can be any number.
+      for (const id of new Set([priorEventId, ...traceSpans.map(s => s.eventId)])) if (id && isCallId(id)) setReplayTrace(id, traceId);
+      for (const id of new Set([...traceSpans.flatMap(s => s.replayRunIds), ...processRunIds])) setReplayTrace(id, traceId);
+      // The last copy of a step counts, as it does when the copies arrive one after the other.
+      for (const s of new Map(traceSpans.map(span => [span.spanId, span])).values()) {
         spansPersisted++;
         insertSpan({
           id: s.spanId, run_id: traceId, parent_span_id: s.parentSpanId,

@@ -129,11 +129,21 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
   const { notify } = useEvaluationWorkspace();
   const [open, setOpen] = useState(false);
   const [proposed, setProposed] = useState<ExperimentCandidates>();
-  const focus = useReturnFocus(), reasonId = useId();
+  const focus = useReturnFocus(), opener = useRef<HTMLButtonElement>(null), reasonId = useId();
   const blocker = revision.isLoading ? "Loading the selected revision…"
     : !visibleRevision ? "Choose a dataset first."
       : historical ? "Select the latest revision to start an experiment."
         : !visibleRevision.cases.length ? "Add a case first." : null;
+  const location = useLocation(), asked = location.state?.runAndCompare === true;
+  useEffect(() => {
+    if (!asked || blocker) return;
+    // Cleared first, so that a reload or Back does not open the dialog again.
+    void navigate(`${location.pathname}${location.search}`, { replace: true, preventScrollReset: true, state: null });
+    setProposed(undefined);
+    setOpen(true);
+  }, [asked, blocker, location.pathname, location.search, navigate]);
+  /** A link on another page opened the dialog, so the control that would open it here takes the focus. */
+  const closeFocus = (event: Event) => { focus.onCloseAutoFocus(event); if (!event.defaultPrevented && opener.current) { event.preventDefault(); opener.current.focus(); } };
   // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
   const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
   function openResult(path: string, message: string, whileRunning = false) {
@@ -143,10 +153,10 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
     setOpen(false);
     void navigate(path);
   }
-  const button = <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />Run and compare</Button>;
+  const button = <Button ref={opener} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />Run and compare</Button>;
   const hint = (action: ReactNode) => blocker && <div className="evaluation-next-step"><DisabledReason id={reasonId} reason={blocker} />{action}</div>;
   const dialog = <Dialog open={open} onOpenChange={setOpen}>
-    <DialogContent title="Run and compare" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={focus.onCloseAutoFocus}>
+    <DialogContent title="Run and compare" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={closeFocus}>
       <div className="evaluation-dialog-body mt-5">{visibleRevision && <RunAndCompare key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} candidates={proposed} onOpen={openResult} />}</div>
     </DialogContent>
   </Dialog>;

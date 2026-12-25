@@ -342,6 +342,14 @@ async function linuxRow(row: ProcessRow): Promise<ProcessRow | null> {
     return { pid: row.pid, parent: Number(fields[1]), identity: `${row.pid}:${fields[19]}` };
   } catch { return null; }
 }
+/**
+ * Windows keeps the number of a parent that has ended, and gives the number to a new process later. A process that began
+ * before its recorded parent is therefore the child of an earlier process, and no part of this tree.
+ */
+export function beganBefore(child: string, parent: string): boolean {
+  const birth = (identity: string) => identity.slice(identity.indexOf(":") + 1);
+  return birth(child).localeCompare(birth(parent), "en", { numeric: true }) < 0;
+}
 async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<void> {
   const expected = await lease.identity, pid = lease.pid;
   if (!expected || !pid) return;
@@ -349,7 +357,7 @@ async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const liveRow = async (id: number) => {
     const row = byPid.get(id);
-    return row && process.platform === "linux" ? await linuxRow(row) : row;
+    return row && process.platform === "linux" && !row.identity ? await linuxRow(row) : row;
   };
   const anchors = new Set<number>();
   const root = await liveRow(pid);
@@ -369,8 +377,9 @@ async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<
       const parentIdentity = candidate.parent === pid ? expected : lease.descendants.get(candidate.parent);
       if (!row || row.parent !== candidate.parent || parent?.identity !== parentIdentity) continue;
       if (!row.identity) throw refusal("fixture_process_birth");
-      if (lease.descendants.has(row.pid) && lease.descendants.get(row.pid) !== row.identity) throw refusal("fixture_process_identity_lost");
-      if (lease.descendants.size >= MAX_DESCENDANTS) throw refusal("fixture_process_descendant_limit");
+      if (beganBefore(row.identity, parentIdentity!)) continue;
+      // A number that was recorded before has passed to this process, so the earlier one has ended.
+      if (!lease.descendants.has(row.pid) && lease.descendants.size >= MAX_DESCENDANTS) throw refusal("fixture_process_descendant_limit");
       lease.descendants.set(row.pid, row.identity); anchors.add(row.pid); changed = true;
     }
   }
@@ -418,13 +427,16 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
   const rootIdentity = pid ? await processIdentity(pid) : null;
   if (rootIdentity && rootIdentity !== expected) identityFailure ??= refusal("fixture_process_identity_lost");
   const recorded = new Map(lease.descendants); if (pid && expected && (!rootIdentity || rootIdentity === expected)) recorded.set(pid, expected);
+  // Two live processes never share a number, so another birth proves that the recorded process has ended. Children do so
+  // all the time. This process holds the handle of the root, so the number of the root cannot pass on unnoticed.
+  const replaced = (member: number) => { if (member === pid) identityFailure ??= refusal("fixture_process_identity_lost"); };
   const signalOwned = async (signal: "SIGTERM" | "SIGKILL") => {
     let found = false;
     for (const [member, identity] of recorded) {
       withinDeadline();
       const current = await processIdentity(member);
       if (!current) continue;
-      if (current !== identity) { identityFailure ??= refusal("fixture_process_identity_lost"); continue; }
+      if (current !== identity) { replaced(member); continue; }
       found = true;
       if (process.platform === "win32") {
         // taskkill refuses a process that is already exiting, while the process table can still list it. Like a POSIX
@@ -450,7 +462,7 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
     const remaining = await Promise.all([...recorded].map(async ([member, identity]) => {
       const row = rows.get(member), current = row && process.platform === "linux" ? (await linuxRow(row))?.identity : row?.identity;
       if (row && process.platform === "win32" && !current) throw refusal("fixture_process_birth");
-      if (current && current !== identity) { identityFailure ??= refusal("fixture_process_identity_lost"); return false; }
+      if (current && current !== identity) { replaced(member); return false; }
       return !!current;
     }));
     if (!remaining.some(Boolean)) break;

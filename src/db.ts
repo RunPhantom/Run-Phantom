@@ -126,16 +126,16 @@ function databaseFile(dbPath: string): string {
   return path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
 }
 
-/** The real path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
-export function ensureDatabaseFile(): string {
+/** The path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. Null when an uninstall holds the lock and has deleted it. */
+export function ensureDatabaseFile(): string | null {
   const file = databaseFile(resolveDbPath());
+  // A new database would stay behind after the uninstall.
+  if (databaseInUse(file)) return fs.existsSync(file) ? file : null;
   createPrivateDatabase(file);
-  try {
-    if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a"));
-    return fs.realpathSync(file);
-  } catch {
-    return file; // SQLite reports an unusable path with a clearer error.
-  }
+  try { if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a")); } catch { /* SQLite reports an unusable path with a clearer error. */ }
+  // A layered file system, such as a container's, copies a file when it is first opened for writing. The copy counts as another file, so it has to be there before the lock.
+  try { new Database(file, { readwrite: true, create: false }).close(); } catch { /* As above. */ }
+  return file;
 }
 
 /** A daemon can update a large database on a slow disk for this long. Another writer is not known to end, so it is reported early. */
@@ -161,7 +161,8 @@ export function openingError(error: unknown, dbPath: string): Error {
   );
 }
 
-export function getDrizzleDb(): RunPhantomDb {
+/** `waitMs` is how long to wait for another writer. It is only known to end soon where a daemon updates the database. */
+export function getDrizzleDb(waitMs?: number): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
   const dbPath = resolveDbPath(), actualDbPath = databaseFile(dbPath);
   _dbPath = actualDbPath;
@@ -169,7 +170,7 @@ export function getDrizzleDb(): RunPhantomDb {
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
-    const waitMs = databaseInUse(actualDbPath) ? UPDATE_WAIT_MS : REQUEST_WAIT_MS;
+    waitMs ??= databaseInUse(actualDbPath) ? UPDATE_WAIT_MS : REQUEST_WAIT_MS;
     _sqliteDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
     useWriteAheadLog(_sqliteDb, waitMs);
     restrictDatabaseFiles(actualDbPath);

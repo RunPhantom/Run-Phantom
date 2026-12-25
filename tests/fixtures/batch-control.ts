@@ -8,7 +8,7 @@ import { LateStepWatch } from "../../src/evaluations/late-watch";
 import { getExperiment, listExperiments } from "../../src/evaluations/store";
 import type { DatasetRevision, ExecutionBatch, Experiment, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
-import { getReplayTraces, setReplayTrace } from "../../src/replay-map";
+import { _clearReplayTraces, getReplayTraces, setReplayTrace } from "../../src/replay-map";
 import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, origin, play, policy, request, restart, run, send, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
 
 const oneRefund: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 1 };
@@ -217,8 +217,10 @@ await play({
     const claimed = await run(revision), { event } = traces.at(-1)!, second = newTrace({ replayRunId: "of-its-own" } as Dispatch);
     block("UPDATE ON dataset_execution_batches"); await send(second, "Agent", second.root, { "runphantom.replay.run_id": event });
     assert.equal((await experiment(claimed.experimentIds[0])).verdict, "inconclusive");
+    // Other traces push no claim on such a call out of memory. Only the end of the process does.
     for (let index = 0; index < 1000; index++) setReplayTrace(`filler-${index}`, "filler");
-    assert.deepEqual(getReplayTraces(event), []);
+    assert.equal(getReplayTraces(event).length, 2);
+    _clearReplayTraces(); assert.deepEqual(getReplayTraces(event), []);
     await restart();
     assert.equal((await report(claimed.experimentIds[0])).gate.decision, "blocked");
     unblock(); await withdrawn(claimed);

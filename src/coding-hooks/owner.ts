@@ -45,7 +45,11 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
   try {
     try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
     catch (error) { throw new CodingHookOwnerRefusal((error as { code?: string }).code === "SQLITE_BUSY" ? "occupied" : "unavailable"); }
-    held = lstatSync(lockPath);
+    try { held = lstatSync(lockPath); } catch { throw new CodingHookOwnerRefusal("occupied"); }
+    // An uninstall can delete the file while it is opened here. Then the name leads to another file, whose lock is still free.
+    let second: Database | undefined;
+    try { second = new Database(lockPath, { create: false, readwrite: true }); second.exec("PRAGMA busy_timeout=0"); second.exec("BEGIN EXCLUSIVE"); throw new CodingHookOwnerRefusal("occupied"); }
+    catch (error) { if ((error as { code?: string }).code !== "SQLITE_BUSY") throw new CodingHookOwnerRefusal("occupied"); } finally { second?.close(); }
     if (!lockFile(held)) throw new CodingHookOwnerRefusal("invalid_owner_path");
     await new Promise<void>(resolve => setImmediate(resolve));
     const after = ownerPath(databasePath);

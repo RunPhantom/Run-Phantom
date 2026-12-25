@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
+import { newCallId } from "../call-id";
 import { fields, object, boundedText, parseId, parseVersion, canonicalCaseDefinitions, parseRule, EvaluationError } from "./validation";
 import { sanitizeSnapshotText } from "./snapshot";
 import { copyCaseExtras } from "./case-extras";
@@ -71,7 +72,7 @@ export function freezeExecution(revision: DatasetRevision, request: ExecutionDra
     requestDigest: createHash("sha256").update(JSON.stringify([request, canonicalCaseDefinitions(cases)])).digest("hex"),
     dataset: { id: revision.datasetId, name: sanitizeSnapshotText(boundedText(revision.datasetName, "Dataset name", 128)).value ?? "[UNAVAILABLE]", version: revision.version, hash: revision.hash }, request: structuredClone(request),
     createdAt, completedAt: null, status: "queued", reservedCostUsd: reserved / 1_000_000,
-    cases: cases.map(item => ({ case: item, attempts: Array.from({ length: request.maxAttempts }, (_, index) => ({ id: randomUUID(), index,
+    cases: cases.map(item => ({ case: item, attempts: Array.from({ length: request.maxAttempts }, (_, index) => ({ id: newCallId(), index,
       status: "not_started", startedAt: null, completedAt: null, runId: null, actualCostUsd: null, reason: "Not dispatched", sideEffects: "not_dispatched" })),
       grading: { status: "inconclusive", checks: [], runId: null, reason: "Execution has not supplied a complete attributed capture" } })) };
   if (Buffer.byteLength(JSON.stringify(result)) > L.MAX_RECORD_BYTES) throw new EvaluationError("Frozen execution exceeds its retention limit", 413);

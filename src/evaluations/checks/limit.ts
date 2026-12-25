@@ -1,14 +1,18 @@
 import type { CheckModule, CheckOutcome, LimitRule, Snapshot } from "../protocol";
 import { fields, number } from "../validation-primitives";
+import { canonical } from "../run-review/canonical";
+import { isMasked } from "../tool-response";
+import { isToolName } from "../validation-primitives";
 import { compareExact, exactNumber, sumExact, toNumber, type ExactNumber } from "./exact-number";
 import { boundsLabel, oneOf, parseToolName, plural, refuse, shown } from "./parsing";
-import { callsBeyondDoubt, cite, countedOnce, toolInventory, type TimedCall } from "./tool-evidence";
+import { holdsMask } from "./masks";
+import { callsBeyondDoubt, cite, countedOnce, evidenceLoss, toolInventory, type TimedCall } from "./tool-evidence";
 
-const MEASURES = ["modelCalls", "toolCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
+const MEASURES = ["modelCalls", "toolCalls", "sameCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
 
 function parse(value: Record<string, unknown>): LimitRule {
   fields(value, ["kind", "measure", "tool", "min", "max"], "limit rule");
-  const measure = oneOf(value.measure, MEASURES, "measure"), counts = measure === "modelCalls" || measure === "toolCalls";
+  const measure = oneOf(value.measure, MEASURES, "measure"), counts = measure === "modelCalls" || measure === "toolCalls" || measure === "sameCalls";
   const rule: LimitRule = { kind: "limit", measure };
   if (Object.hasOwn(value, "tool")) {
     if (measure === "modelCalls") return refuse("A limit on model calls cannot name a tool");
@@ -16,6 +20,7 @@ function parse(value: Record<string, unknown>): LimitRule {
   }
   if (Object.hasOwn(value, "min")) rule.min = number(value.min, "min", counts);
   if (Object.hasOwn(value, "max")) rule.max = number(value.max, "max", counts);
+  if (measure === "sameCalls" && (rule.min !== undefined || !rule.max)) return refuse("A limit on calls with the same input needs a maximum of at least 1 and takes no minimum");
   if (rule.max === undefined && !rule.min) return refuse(rule.min === 0 ? "A minimum of 0 accepts every run" : "A limit needs a minimum or a maximum");
   if (rule.min !== undefined && rule.max !== undefined && rule.min > rule.max) return refuse("min cannot be above max");
   return rule;
@@ -39,6 +44,81 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   if (rule.min !== undefined && against(rule.min) < 0) return { status: "fail", reason: `${measured.sentence} The minimum is ${rule.min}.`, ...outcome };
   if (rule.max !== undefined && against(rule.max) > 0) return { status: "fail", reason: `${measured.sentence} The maximum is ${rule.max}.`, ...outcome };
   return { status: "pass", reason: measured.sentence, ...outcome };
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const LANGCHAIN_FIELDS = ["input_str", "inputs", "tags", "metadata", "kwargs"];
+/** Some tracers wrap the input in facts about this one call, such as its ID and step number, so no two would ever be the same. */
+function ownInput(value: unknown): unknown {
+  if (!isObject(value)) return value;
+  if (typeof value.input_str === "string" && Object.keys(value).length === LANGCHAIN_FIELDS.length && LANGCHAIN_FIELDS.every(key => Object.hasOwn(value, key))) return value.inputs ?? value.input_str;
+  const { _meta, ...rest } = value;
+  return _meta === undefined ? value : rest;
+}
+const CALL_ID = /^(?:(?:lc_)?tool_?)?call_?id$|^tool_?use_?id$/i, CUT = /[[<(][^\])>]{0,40}\btruncated\b[^\])>]{0,40}[\])>]/i;
+/** Two inputs that look the same prove a repeat only if nothing in them was hidden or cut. */
+function isDoubtful(value: unknown): boolean {
+  if (typeof value === "string") return CUT.test(value) || holdsMask(value);
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, item]) => !Array.isArray(value) && (CALL_ID.test(key) || holdsMask(key)) || isDoubtful(item));
+}
+
+interface RepeatedStep { call: TimedCall; key: string | null; loss: string }
+/** One call can have two steps: they share its ID, or one lies inside the other with the same input. */
+function mayBeOneCall(a: RepeatedStep, b: RepeatedStep): boolean {
+  if (a.call.name !== b.call.name) return false;
+  if ((a.call.sameCallAs ?? a.call.spanId) === (b.call.sameCallAs ?? b.call.spanId)) return true;
+  const inside = (inner: TimedCall, outer: TimedCall) => inner.startedAt >= outer.startedAt && inner.endedAt <= outer.endedAt && (outer.endedAt > outer.startedAt || inner.startedAt === outer.startedAt);
+  return a.key !== null && a.key === b.key && (inside(a.call, b.call) || inside(b.call, a.call));
+}
+interface Repeats { certain: TimedCall[]; steps: TimedCall[]; possible: number; unread: RepeatedStep | null }
+function countRepeats(calls: readonly TimedCall[]): Repeats {
+  const steps = calls.map((call): RepeatedStep => {
+    const loss = evidenceLoss(call.arguments), input = loss === null ? ownInput(call.arguments!.value) : null;
+    return loss !== null ? { call, key: null, loss } : isDoubtful(input) ? { call, key: null, loss: "hold a hidden or shortened value" } : { call, key: `${call.name}\n${canonical(input)}`, loss: "" };
+  });
+  // Every step stands for a call of its own at most, and every cluster for one call at least.
+  const clusters: RepeatedStep[][] = [];
+  for (const step of steps) {
+    const joined = clusters.filter(cluster => cluster.some(other => mayBeOneCall(other, step)));
+    for (const cluster of joined) clusters.splice(clusters.indexOf(cluster), 1);
+    clusters.push([...joined.flat(), step]);
+  }
+  const certain = new Map<string, TimedCall[]>(), every = new Map<string, TimedCall[]>();
+  const add = (into: Map<string, TimedCall[]>, key: string, call: TimedCall) => into.set(key, [...into.get(key) ?? [], call]);
+  for (const cluster of clusters) {
+    const known = cluster.filter(({ key }) => key !== null);
+    if (new Set(known.map(({ key }) => key)).size === 1) add(certain, known[0].key!, known[0].call);
+  }
+  for (const { key, call } of steps) if (key !== null) add(every, key, call);
+  const largest = (from: Map<string, TimedCall[]>, name?: string) => [...from.values()].reduce<TimedCall[]>((best, group) => (name === undefined || group[0].name === name) && group.length > best.length ? group : best, []);
+  const most = largest(every);
+  let possible = most.length, unread: RepeatedStep | null = null;
+  // Every call whose input is unknown may have repeated the most frequent one of its tool.
+  for (const step of steps) {
+    if (step.key !== null) continue;
+    const count = largest(every, step.call.name).length + steps.filter(other => other.key === null && other.call.name === step.call.name).length;
+    if (count > possible) { possible = count; unread = step; }
+  }
+  return { certain: largest(certain), steps: most, possible, unread };
+}
+/** Other calls may be missing, but a recorded step with a clear name and time stays a fact. */
+function recordedCalls(snapshot: Snapshot): TimedCall[] {
+  if (!snapshot.complete || snapshot.toolInventory !== "reconciled" || new Set(snapshot.tools.map(({ spanId }) => spanId)).size !== snapshot.tools.length) return [];
+  return snapshot.tools.filter((call): call is TimedCall => isToolName(call.name) && !isMasked(call.name) && call.startedAt !== null && call.endedAt !== null && call.endedAt >= call.startedAt);
+}
+function evaluateRepeats({ tool, max = 1 }: LimitRule, snapshot: Snapshot): CheckOutcome {
+  const inventory = toolInventory(snapshot, tool === undefined ? undefined : [tool]), expected = { max };
+  const calls = (inventory.calls ?? recordedCalls(snapshot)).filter(call => tool === undefined || call.name === tool), { certain, steps, possible, unread } = countRepeats(calls);
+  const repeated = (group: readonly TimedCall[]) => `${shown(group[0].name)} was called ${plural(group.length, "time")} with the same input.`;
+  if (certain.length > max) return { status: "fail", reason: `${repeated(certain)} The maximum is ${max}.`, actual: certain.length, expected, spanIds: cite(certain) };
+  if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
+  if (steps.length > max) return { status: "inconclusive", reason: `Some steps of ${shown(steps[0].name)} may describe the same call, so repeats cannot be counted.`, expected, spanIds: cite(steps) };
+  if (possible > max && unread) return { status: "inconclusive", reason: `The arguments of a call to ${shown(unread.call.name)} ${unread.loss}, so repeats cannot be counted.`, expected, spanIds: [unread.call.spanId] };
+  const subject = tool === undefined ? "No tool was" : `${shown(tool)} was not`;
+  if (!calls.length) return { status: "pass", reason: tool === undefined ? "No tool was called." : `${shown(tool)} was never called.`, actual: 0, expected };
+  if (possible > certain.length) return { status: "pass", reason: `${subject} called more than ${plural(max, "time")} with the same input.`, expected };
+  return { status: "pass", reason: certain.length > 1 ? repeated(certain) : `${subject} called twice with the same input.`, actual: certain.length, expected, spanIds: certain.length > 1 ? cite(certain) : [] };
 }
 
 function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls, otherAgentAsked }: Snapshot): Measured | string {
@@ -81,15 +161,16 @@ function duration({ startedAt, endedAt }: TimedCall): ExactNumber {
 }
 
 function label({ measure, tool, min, max }: LimitRule): string {
-  const subject = { modelCalls: "Model calls", toolCalls: tool ? `${tool} calls` : "Tool calls", toolTimeTotalMs: tool ? `Total ${tool} time` : "Total tool time", toolTimeSlowestMs: `Slowest ${tool ?? "tool"} call` }[measure];
+  const subject = { modelCalls: "Model calls", toolCalls: tool ? `${tool} calls` : "Tool calls", sameCalls: `${tool ? `${tool} calls` : "Calls"} with the same input`, toolTimeTotalMs: tool ? `Total ${tool} time` : "Total tool time", toolTimeSlowestMs: `Slowest ${tool ?? "tool"} call` }[measure];
   return `${subject}: ${boundsLabel({ min, max })}${measure === "toolTimeTotalMs" || measure === "toolTimeSlowestMs" ? " ms" : ""}`;
 }
 
+const evaluateOnce = countedOnce(evaluate);
 const bound = { type: "number", minimum: 0, description: "Counts need a whole number. At least one bound is required." };
 export const limitCheck: CheckModule<LimitRule> = {
-  kind: "limit", version: "limit:2", parse, evaluate: countedOnce(evaluate), label,
+  kind: "limit", version: "limit:2", parse, evaluate: (rule, snapshot) => rule.measure === "sameCalls" ? evaluateRepeats(rule, snapshot) : evaluateOnce(rule, snapshot), label,
   schema: { type: "object", required: ["kind", "measure"], additionalProperties: false, properties: {
-    kind: { const: "limit" }, measure: { enum: MEASURES, description: "Counts and times include calls that ended in an error. A time limit on a tool that never ran is inconclusive." },
-    tool: { type: "string", minLength: 1, maxLength: 128, description: "Only for the three tool measures. Leave out to measure every tool." }, min: bound, max: bound,
+    kind: { const: "limit" }, measure: { enum: MEASURES, description: "Counts and times include calls that ended in an error. A time limit on a tool that never ran is inconclusive. sameCalls is the most calls of one tool with the same input, takes only max, and finds an agent that loops." },
+    tool: { type: "string", minLength: 1, maxLength: 128, description: "Not for modelCalls. Leave out to measure every tool." }, min: bound, max: bound,
   } },
 };

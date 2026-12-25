@@ -70,6 +70,7 @@ export async function answer(page: Page, answers: Answers): Promise<Sent[]> {
     if (path.startsWith("/fix-checks/")) return reply(route, answers.check ?? states.fixed);
     if (path.endsWith("/fix-brief")) return reply(route, typeof answers.brief === "number" ? answers.brief : { text: answers.brief ?? "# Fix brief\n" });
     if (path === "/code-changes") return reply(route, answers.change ?? code);
+    if (path === "/experiments/experiment-1") return reply(route, { id: "experiment-1", datasetId: "dataset-1" });
     if (path === "/datasets") return reply(route, [{ id: "dataset-1", name: "Support agent", latestVersion: 6, caseCount: 11, createdAt: NOW }, { id: "full", name: "Full", latestVersion: 1, caseCount: 50, createdAt: NOW }]);
     return route.fulfill({ status: 404, json: { error: `No answer for ${path}` } });
   });

@@ -28,7 +28,9 @@ the meantime, you choose which version to keep.
 | Shape | Fields and types of a response, tool input or tool result. Learn it from a run, then edit it. |
 | Tool is called, never called, or the only one allowed | Tool names. Calls that ended in an error count too. |
 | Tool path | The calls in order or in any order, with all, some or none of their arguments. Extra calls can be refused. |
+| Tool is called and works | At least one call that did not end in an error and did not return one. |
 | Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
+| Calls with the same input | At most a number of calls of one tool with exactly the same input. It finds an agent that goes in circles, whichever tool it calls. |
 | Tool input or result | One field, for every call, at least one call or the last call. |
 | Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
 | Steps that fail | None, or a fixed number. |
@@ -41,9 +43,23 @@ Some rules apply to all of them:
   example), or the reply was cut off at the output limit or by a content filter, the agent may have stopped before it could
   make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
   no problem, and neither is a failed tool that the agent dealt with.
+- An agent can put its reply together from what several model calls wrote. The run cannot pass if the text of a cut call
+  stands in the reply, has 20 letters or more and no later call went on with it. Of a part that is missing, because its call
+  failed or was stopped before its first word, Run Phantom knows only if at least two other parts are there, one of them had
+  the same instructions, and all were asked something different.
+- If a tool fails and no model call follows, the run cannot pass, unless the same tool worked afterwards with the same input.
+  That is also so when the agent returns the text of the failed tool.
+- If a model call states no reason for its end, only clear signs of a break are noticed, such as a comma, "and", "the" or an
+  open code block at the end of its text.
+- An exception that is recorded without a status counts as an error if the model call has no reply and states no reason for its end, or if it is on the agent
+  and nothing went on after it. The SDK for Python marks every exception that is recorded by hand as caught, so set the status
+  of the agent as well.
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
   agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
   written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.
+- If a graph or a workflow states as its result what an earlier model call wrote, that call is checked, and not a title made after it.
+  If the last text stands in the result as well, beside the messages, choose the response step yourself. If the result does not
+  show which call replied, the last model call counts.
 - Record what the model calls were shown and wrote. If a model call failed and another model followed, Run Phantom cannot
   tell a second try from a title without it, and such a run may not pass.
 - If a second agent got the same question and its reply is not recorded, choose the response step yourself.
@@ -58,6 +74,7 @@ Some rules apply to all of them:
   Between words, `{}` and a list without objects, such as `[1]`, do not count as JSON.
 - An ignored argument of a tool path can name every entry of a list with a star: `items.*.lineId` ignores the line ID of each item
   and still compares the rest. The number of entries is compared too. To leave out the whole list, ignore `items`.
+- If the checked text is JSON, "contains" and "does not contain" also read the texts inside it, so `€129` is found where JSON writes `\u20ac129`.
 - "Contains" finds text inside longer words too: `4` is found in `14`. With "Whole words and numbers only" (`"wholeWords": true`)
   it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
   two, and beside a mask the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
@@ -67,6 +84,16 @@ Some rules apply to all of them:
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.
+- **A call that must work.** "Tool is called" also counts a call that failed. Choose **Must work** for a call in a tool
+  path, or add **A tool is called and works**. A step marked as failed does not count, and neither does a result that
+  reports an error, such as `{"success": false}`. A retry that works is enough. The check is **Could not check** if the
+  result was not captured, is longer than 4 KB, hides its state behind a mask, or only reads as if something went wrong.
+  For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
+  was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
+  older version saved does not show whether a step recorded an error without ending in one.
+- Calls have the same input when every argument is the same. The order of the fields does not matter. If an input was
+  lost, hidden, shortened or could not be read, and it could change the answer, the check is **Could not check**. So is a
+  repeat that may be one call recorded by two steps, one inside the other.
 - If two steps may be two records of one call, a check that counts calls decides only when one call and two calls give the same answer. That is so if they ran at the same time and share a call ID, or come from two tracing libraries with the same tool and input.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

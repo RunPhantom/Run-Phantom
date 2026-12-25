@@ -61,7 +61,7 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
   const text = (item: unknown, max = 128): item is string => typeof item === "string" && item.length > 0 && item.length <= max;
   const count = (item: unknown): item is number => typeof item === "number" && Number.isSafeInteger(item) && item >= 0 && item <= L.MAX_CASES;
   const status = (item: unknown) => item === "pass" || item === "fail" || item === "inconclusive";
-  if (!keys(value, ["format", "experiment", "dataset", "summary", "gate", "cases", "comparison", "missing", "evidence"])) return false;
+  if (!keys(value, ["format", "experiment", "dataset", "summary", "gate", "cases", "comparison", "missing", "evidence", "changedRuns"])) return false;
   const report = value as EvaluationReport;
   if (report.format !== REPORT_FORMAT || !keys(report.experiment, ["id", "name", "status", "evaluationVersion", "snapshotVersion", "createdAt", "completedAt"])
     || !keys(report.dataset, ["id", "name", "version", "hash"]) || !keys(report.summary, ["total", "pass", "fail", "inconclusive", "passRate"])
@@ -71,7 +71,7 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
     || experiment.evaluationVersion !== EVALUATION_VERSION || experiment.snapshotVersion !== SNAPSHOT_VERSION
     || !Number.isFinite(experiment.createdAt) || !(experiment.completedAt === null || Number.isFinite(experiment.completedAt))) return false;
   if (!text(dataset.id) || !text(dataset.name) || !text(dataset.hash) || !Number.isSafeInteger(dataset.version) || dataset.version < 1) return false;
-  if (![summary.total, summary.pass, summary.fail, summary.inconclusive].every(count) || !validMissing(report.missing) || summary.total !== report.cases.length + (report.missing?.length ?? 0)
+  if (![summary.total, summary.pass, summary.fail, summary.inconclusive].every(count) || !validMissing(report.missing) || !validChanged(report) || summary.total !== report.cases.length + (report.missing?.length ?? 0)
     || summary.total !== summary.pass + summary.fail + summary.inconclusive || summary.passRate !== (summary.total ? summary.pass / summary.total : 0)) return false;
   if (typeof report.gate.pass !== "boolean" || !Array.isArray(report.gate.reasons) || report.gate.reasons.length > 16
     || !report.gate.reasons.every(reason => text(reason, L.MAX_REASON)) || report.gate.pass !== (report.gate.reasons.length === 0)) return false;
@@ -107,6 +107,11 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
   return !report.gate.pass || experiment.status === "completed" && experiment.completedAt !== null && summary.total > 0 && summary.pass === summary.total;
 }
 
+function validChanged({ changedRuns, cases }: EvaluationReport): boolean {
+  if (changedRuns === undefined) return true;
+  const graded = new Set(cases.map(item => item.runId));
+  return Array.isArray(changedRuns) && changedRuns.length > 0 && new Set(changedRuns).size === changedRuns.length && changedRuns.every(id => graded.has(id));
+}
 function validMissing(value: EvaluationReport["missing"]): boolean {
   return value === undefined || Array.isArray(value) && value.length > 0 && value.length <= L.MAX_CASES && value.every(item => !!item && typeof item === "object"
     && Object.keys(item).filter(key => key !== "detail").sort().join() === "id,name,reason" && [item.id, item.name].every(text => typeof text === "string" && text.length > 0 && text.length <= 128)

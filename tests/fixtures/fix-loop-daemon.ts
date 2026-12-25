@@ -19,7 +19,7 @@ import { createServer } from "../../src/server";
 /** A daemon, a registered agent and the Git folder that the agent runs from. What the agent does depends on `agent.json` in that folder. */
 export interface Call { replayRunId: string; systemPrompt?: string; providerOptions?: unknown; messages: Array<{ role: string; content: string }> }
 export interface Step { name: string; args?: unknown; result?: unknown; error?: string }
-export interface Behaviour { reply?: string; /** Only for `registerCommand`. */ startMs?: number; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
+export interface Behaviour { reply?: string; /** Only for `registerCommand`. */ startMs?: number; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; /** Other IDs than the received one, on every step or on the late ones. */ names?: Record<string, string>; lateNames?: Record<string, string>; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
   /** Arguments as the model wrote them, which may be broken. */
   rawArgs?: string;
   /** The agent ends well and says something, but its only model call failed with this message. */
@@ -107,14 +107,14 @@ const agent = http.createServer((req, res) => {
     await hooks.before?.(calls.length);
     const now = JSON.parse(fs.readFileSync(path.join(folder, "agent.json"), "utf8")) as Behaviour | Behaviour[], act = Array.isArray(now) ? now[(calls.length - 1) % now.length] : now;
     if (act.delayMs) await Bun.sleep(act.delayMs);
-    const mark = { "runphantom.event.id": body.replayRunId, "runphantom.replay.run_id": body.replayRunId };
+    const mark = { "runphantom.event.id": body.replayRunId, "runphantom.replay.run_id": body.replayRunId, ...act.names };
     if (act.trace !== false) {
       const trace = act.reuse ?? newTrace(), input = act.input ?? body.messages.at(-1)!.content;
       if (act.holdRootMs) { const sent = await send(trace, input, act, mark, undefined, "steps"); setTimeout(() => { void send(trace, input, act, mark, sent, "root"); }, act.holdRootMs); }
       else {
         const sent = await send(trace, input, act, mark);
         if (act.twinMs) setTimeout(() => { void send(newTrace(), input, failing, mark); }, act.twinMs);
-        if (act.lateSteps) setTimeout(() => { void send(trace, input, { ...act, steps: act.lateSteps }, mark, { ...sent, at: sent.at + 200 }, "steps"); }, act.lateMs ?? 1000);
+        if (act.lateSteps) setTimeout(() => { void send(trace, input, { ...act, steps: act.lateSteps }, { ...mark, ...act.lateNames }, { ...sent, at: sent.at + 200 }, "steps"); }, act.lateMs ?? 1000);
       }
     }
     if (act.hangUp) { res.destroy(); return; }

@@ -13,6 +13,7 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
+import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -147,6 +148,9 @@ const IN_EVENTS = { input: /"name":\s?"gen_ai\.(?:user\.message|content\.prompt|
 /** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. Events that are too large to read can hold it as well. */
 const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || receiptOf(row) === null || IN_EVENTS[side].test(receiptOf(row)!));
 
+/** A text this short can have the length of another one by chance, and nobody sets such a limit. */
+const MIN_LIMIT = 100;
+
 /** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
   if (output === null || stored && !stored.replyLost) return false;
@@ -175,6 +179,20 @@ function askedAgain(first: SpanView, agents: readonly SpanView[], calls: readonl
     normalized.kind === "llm" ? normalized.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" && content.trim() ? [content.trim()] : []) : []);
   const own = new Set(questions(first));
   return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));
+}
+
+/**
+ * When the last exception was recorded on a step whose status nobody set. One that the step caught is no failure. The
+ * SDK for Python says so of every exception that is recorded by hand, so on a model call the missing reply decides.
+ */
+function exceptionAt(receipt: string | null | undefined, onModelCall: boolean): number | null {
+  if (!receipt?.includes('"exception"')) return null;
+  let stored: Partial<OtlpEvidence>;
+  try { stored = JSON.parse(receipt) as Partial<OtlpEvidence>; } catch { return null; }
+  if (stored.status?.code) return null;
+  const caught = ({ attributes }: OtlpEvidence["events"][number]) => attributes?.some(({ key, value }) => key === "exception.escaped" && ("boolValue" in value && !value.boolValue || "stringValue" in value && /^false$/i.test(value.stringValue)));
+  const times = (stored.events ?? []).flatMap((event) => event.name === "exception" && event.timeUnixNano && (onModelCall || !caught(event)) ? [Number(event.timeUnixNano) / 1e6] : []);
+  return times.length ? Math.max(...times) : null;
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
@@ -338,7 +356,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
         const latestOther = lastEnded[0] === view ? lastEnded[1] : lastEnded[0];
         return !latestOther || latestOther.ended! <= view.started!;
       });
-      if (terminal.length === 1 && terminal[0].output !== null) { selected = terminal[0]; source = "terminalGeneration"; }
+      if (terminal.length === 1 && terminal[0].output !== null) {
+        const author = authorOf(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
+        if (author) { selected = author; source = "terminalGeneration"; }
+        else warn("The result of the run holds the texts of two model calls, and either can be the reply; select the response span.");
+      }
       else warn("No unambiguous terminal main-agent response is captured; select the response span.");
     } else warn("Missing attributes prevent proving which generation belongs to the main agent; select the response span.");
   }
@@ -446,9 +468,12 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (emptyReply && !provenEmpty) warn(contradicted ? EMPTY_REPLY_CONTRADICTED : EMPTY_REPLY_UNPROVEN);
   const isCut = (view: SpanView) => isCutStructure(view.output) || Object.entries(view.attrs).some(([key, value]) => isResponseKey(key) && isCutStructure(value, key));
   const writing = mainGenerations.filter((view) => view.complete && view.output !== null).sort((a, b) => b.ended! - a.ended!)[0] as SpanView | undefined;
+  // One limit cuts every attribute to the same length. A reply is then plain text that shows no sign of it, but a message beside it stops inside its JSON.
+  const characters = selected?.output ? [...selected.output].length : 0;
+  const isAtLimit = characters >= MIN_LIMIT && views.some((view) => Object.entries(view.attrs).some(([key, value]) => typeof value === "string" && value !== selected!.output && value.length >= characters && value.length <= characters * 2 && [...value].length === characters && isCutStructure(value, key)));
   // A tool can return a hash, and then the agent may answer with it.
   const doubt = !selected || safeOutput.value === null || emptyReply ? undefined
-    : isCut(selected) || writing && writing !== selected && (isCut(writing) && writing.output === selected.output || typeof writing.output === "string" && typeof selected.output === "string" && isStartOf(selected.output, writing.output)) ? "cut" as const
+    : isAtLimit || isCut(selected) || writing && writing !== selected && (isCut(writing) && writing.output === selected.output || typeof writing.output === "string" && typeof selected.output === "string" && isStartOf(selected.output, writing.output)) ? "cut" as const
     : source === "agentRoot" && isEmptyWrapper(safeOutput.value) && !generations.some((view) => typeof view.output === "string" && view.output.trim() === safeOutput.value!.trim()) ? "empty" as const
     : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
   if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
@@ -478,7 +503,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
-      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) };
+      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false, raised: view.error ? null : exceptionAt(receiptOf(view.row), view.row.span_type === "LLM_GENERATION") })) };
   // Either agent can have had the last word, so both have to have finished.
   const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
   if (complete && ending !== "finished") warn(endingGap({ ending })!);

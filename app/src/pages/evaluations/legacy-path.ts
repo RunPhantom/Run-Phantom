@@ -26,6 +26,8 @@ export function withQuery(path: string, params: URLSearchParams | Record<string,
 export function datasetPath(id: string, version?: number | "latest"): string {
   return withQuery(`${DATASETS_PATH}/${encodeURIComponent(id)}`, version ? { version: String(version) } : {});
 }
+/** Navigation state that opens Run and compare on the dataset page. It is not in the address, so a copied link never opens it. */
+export const RUN_AND_COMPARE = { runAndCompare: true } as const;
 export function casePath(datasetId: string, caseId: string, version: number | "latest"): string {
   return withQuery(`${DATASETS_PATH}/${encodeURIComponent(datasetId)}/cases/${encodeURIComponent(caseId)}`, { version: String(version) });
 }

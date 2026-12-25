@@ -16,6 +16,8 @@ export interface ParsedSpan {
   inputTokens?: number; outputTokens?: number; attributes: Record<string, string | number | boolean | string[]>;
   eventId?: string; eventName?: string; userId?: string; convoId?: string;
   replayRunId?: string;
+  /** Every replay ID on this step. More than one means that it names two calls. */
+  replayRunIds: string[];
   /** The run that whoever started the sending process gave it. Its spans can name themselves differently. */
   processRunId?: string;
   otlpEvidence: OtlpEvidence;
@@ -82,6 +84,13 @@ const ID_KEYS = new Set(["runphantom.event.id", "ai.telemetry.metadata.runphanto
 function attributeValue(key: string, value: any): string | number | boolean | undefined {
   const digits: unknown = ID_KEYS.has(key) ? value?.intValue : undefined;
   return typeof digits === "string" && /^-?\d{1,19}$/.test(digits) && !Number.isSafeInteger(Number(digits)) ? digits : anyValue(value);
+}
+
+/** Traceloop can nest its association properties in one attribute. They are read as if each had its own. */
+function withAssociations(attrs: any[]): any[] {
+  const prefix = "traceloop.association.properties", keys = new Set(attrs.map((a: any) => a?.key));
+  const nested = attrs.flatMap((a: any) => a?.key === prefix ? a.value?.kvlistValue?.values ?? [] : []).filter((a: any) => typeof a?.key === "string" && !keys.has(`${prefix}.${a.key}`));
+  return nested.length ? [...attrs, ...nested.map((a: any) => ({ key: `${prefix}.${a.key}`, value: a.value }))] : attrs;
 }
 
 function getAttr(attrs: any[], key: string): string | number | boolean | undefined {
@@ -293,7 +302,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
   for (const rs of body.resourceSpans) {
     for (const ss of rs.scopeSpans ?? []) {
       for (const s of ss.spans ?? []) {
-        const attrs = s.attributes ?? [];
+        const attrs = withAssociations(s.attributes ?? []);
         const tags = ambiguousTags?.has(s) ? "[UNAVAILABLE]" : capturedTags(attrs, s.droppedAttributesCount);
         // BigInt() throws SyntaxError on anything non-numeric, so a single bad
         // timestamp from one exporter used to abort the whole batch with a 500.
@@ -387,7 +396,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const eventName = first(attrs, "ai.telemetry.metadata.runphantom.eventName", "runphantom.event.name", "traceloop.association.properties.event_name") as string | undefined;
         const userId = first(attrs, "ai.telemetry.metadata.runphantom.userId", "runphantom.user.id", "traceloop.association.properties.user_id", "user.id") as string | undefined;
         const convoId = idText(first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id"));
-        const replayRunId = replayRunIdOf(key => getAttr(attrs, key));
+        const replayRunIds = [...replayRunIdsOf(key => getAttr(attrs, key))], [replayRunId] = replayRunIds;
 
         const processRunId = resourceRunId(rs.resource?.attributes);
 
@@ -409,7 +418,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
           outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
           attributes: tags === undefined ? allAttrs : { ...allAttrs, tags },
-          eventId, eventName, userId, convoId, replayRunId, ...(processRunId ? { processRunId } : {}),
+          eventId, eventName, userId, convoId, replayRunId, replayRunIds, ...(processRunId ? { processRunId } : {}),
           otlpEvidence,
           ...(match.captureVisibility ? { captureVisibility: match.captureVisibility } : {}),
           normalized: match.normalized,

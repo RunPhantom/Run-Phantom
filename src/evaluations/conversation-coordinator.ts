@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { newCallId } from "../call-id";
 import type { ChatMessage, ConversationAgent } from "./conversation-agent";
 import { foldStatuses, type ConversationRecord, type ConversationTurn } from "./conversation-protocol";
 import { loadSnapshot } from "./loader";
@@ -23,7 +23,7 @@ export interface PlayContext {
   turnTimeoutMs: number; traceWaitMs: number; quietMs: number;
 }
 export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
-  ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
+  ({ index, turnId: newCallId(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
 
 interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; evidence: TurnEvidence }
 type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true; runId?: string };

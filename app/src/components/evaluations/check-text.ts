@@ -34,17 +34,19 @@ export function checkSentence(rule: Rule): string {
       return `${rule.provider === "local" ? "Local model" : rule.provider === "openai" ? "OpenAI" : "Anthropic"} judge ${rule.model} scores at least ${rule.threshold}`;
   }
 }
+const repeated = (max: number | undefined) => max === 1 ? "twice" : `more than ${max} times`;
 function newSentence(rule: NewCodeRule): string {
   if (rule.kind === "calls") {
-    const names = rule.calls.map(call => call.name), shown = names.length > 6 ? [...names.slice(0, 6), `${names.length - 6} more`] : names;
+    const names = rule.calls.map(call => `${call.name}${!call.succeeded ? "" : rule.calls.length > 1 ? " (must work)" : " without an error"}`), shown = names.length > 6 ? [...names.slice(0, 6), `${names.length - 6} more`] : names;
     if (rule.order === "same") return `Calls ${shown.length > 1 ? `${shown.slice(0, -1).join(", ")}, then ${shown.at(-1)}` : shown[0]}${rule.extra === "forbid" ? ", and nothing else" : ""}`;
     return `Calls ${rule.extra === "forbid" ? "exactly " : ""}${new Intl.ListFormat("en").format(shown)}${names.length > 1 ? ", in any order" : ""}`;
   }
+  if (rule.kind === "limit" && rule.measure === "sameCalls") return `${rule.tool ? `${rule.tool} is not` : "No tool is"} called ${repeated(rule.max)} with the same input`;
   if (rule.kind === "limit") {
     const { measure, tool, min, max } = rule, bounds = max === undefined ? `at least ${number(min!)}` : min === undefined ? `at most ${number(max)}` : min === max ? `exactly ${number(max)}` : `between ${number(min)} and ${number(max)}`;
     const calls = (max ?? min) === 1 ? "call" : "calls", often = bounds === "exactly 1" ? "exactly once" : `${bounds} ${calls === "call" ? "time" : "times"}`;
     return { modelCalls: `Makes ${bounds} model ${calls}`, toolCalls: tool ? `${tool} is called ${often}` : `Makes ${bounds} tool ${calls}`,
-      toolTimeTotalMs: `${tool ? `All ${tool} calls` : "All tool calls"} together take ${bounds} ms`, toolTimeSlowestMs: `The slowest ${tool ?? "tool"} call takes ${bounds} ms` }[measure];
+      sameCalls: "", toolTimeTotalMs: `${tool ? `All ${tool} calls` : "All tool calls"} together take ${bounds} ms`, toolTimeSlowestMs: `The slowest ${tool ?? "tool"} call takes ${bounds} ms` }[measure];
   }
   if (rule.kind === "reported") return `Your own check ${rule.name} passes${rule.minScore === undefined ? "" : ` with a score of at least ${rule.minScore}`}`;
   return checkFor(rule.kind).label(rule);
@@ -67,6 +69,7 @@ export function explainCheck(rule: Rule, { status, reason, actual, expected }: P
 export function caseNameFor(rule: Rule, failedTools: readonly string[] = []): string {
   if (rule.kind === "errors" && rule.max === 0 && failedTools.length) return `${list(failedTools)} ${failedTools.length === 1 ? "works" : "work"} without an error`;
   if (rule.kind === "tools" && rule.operation === "sequence" && rule.names.length === 2) return `${rule.names[0]} comes before ${rule.names[1]}`;
+  if (rule.kind === "calls" && rule.calls.length === 1 && rule.calls[0].succeeded && !rule.calls[0].args && rule.extra === "allow") return `${rule.calls[0].name} works`;
   return checkSentence(rule);
 }
 export const stepName = (snapshot: Pick<Snapshot, "tools">, spanId: string): string | null => snapshot.tools.find(tool => tool.spanId === spanId)?.name ?? null;
