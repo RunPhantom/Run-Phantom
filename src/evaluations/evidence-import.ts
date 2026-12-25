@@ -77,6 +77,7 @@ export class EvidenceImportService {
   }
   #failure(entry: ImportEntry, code: EvidenceImportFailureCode, authority: EvidenceOwner = entry.owner): void {
     try { if (entry.admission && !entry.admission.reused) authority.store.fail(entry.admission.job.id, entry.admission.publicationToken, code); }
+    catch (error) { entry.owner.store.release(entry.admission!.job.id, entry.admission!.publicationToken); throw error; }
     finally { entry.controller.abort(code); entry.worker?.cancel(); entry.ready?.reject(new EvidenceUploadError(code === "upload_timeout" ? "upload_timeout" : "upload_aborted", 409)); entry.ready = undefined; }
   }
   #release(entry: ImportEntry): void {
@@ -143,6 +144,8 @@ export class EvidenceImportService {
         this.#release(entry);
         return { job: owner.store.getJob(captured.admission.job.id), reused: true, timings: this.timings(owner, captured.admission.job.id) };
       }
+      // The upload may have taken minutes. Refused only after this, it would go on and be saved if the right came back in time.
+      owner.database.transaction(() => owner.authorize("import", captured.request.attachment)).immediate();
       entry.worker = this.#supervisor.submit({ jobId: captured.admission.job.id, publicationToken: captured.admission.publicationToken,
         scopeGeneration: captured.admission.job.scopeGeneration, sources: captured.sources.map((source, index) => ({ ...source, dialect: captured.request.sources[index].dialect })), isCurrent: () => this.#current(entry) });
       void this.#complete(entry, captured.sources, entry.worker.result);

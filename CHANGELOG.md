@@ -309,6 +309,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- An evidence upload to a shared project is refused for good when the member lost
+  the right to import meanwhile. It could be saved after the refusal, and two
+  such uploads blocked every other one until a restart.
 - A run that crashed counts as a failed run. **Home** could say that no run failed
   while a crashed run was there, and `runphantom runs --failed` and `last-failed`
   did not find it. A long list of failed steps now always ends with the last one.
