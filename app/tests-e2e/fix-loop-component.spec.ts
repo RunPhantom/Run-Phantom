@@ -56,7 +56,7 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   await expect(run).toBeDisabled();
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
   await expect(panel(page).getByText("Up to 6 judge calls")).toBeVisible();
-  await expect(panel(page).getByText("Receives the case input, the response and your requirements.")).toBeVisible();
+  await expect(panel(page).getByText("Receives the case input, the messages, the response and your requirements.")).toBeVisible();
   await panel(page).getByRole("checkbox", { name: "Send this to OpenAI. It uses your saved key, and there is no cost limit." }).check();
   await run.click();
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });

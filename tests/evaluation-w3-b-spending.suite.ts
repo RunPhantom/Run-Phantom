@@ -352,7 +352,7 @@ describe("before permission", () => {
     expect(sent).toHaveLength(0); expect(await api("/judge-trials")).toMatchObject({ body: [] });
   });
   test("a score check lists what it really sends", () => {
-    expect(judgeInputs({ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 }, "rubric:2")).toEqual(["request", "response", "requirements"]);
+    expect(judgeInputs({ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 }, "rubric:2")).toEqual(["request", "messages", "response", "requirements"]);
   });
   test("a start without permission names the limit that the check needs", () => {
     const revision = dataset([[rule()]]);

@@ -200,7 +200,7 @@ describe("declarative evaluation rules", () => {
       [{ kind: "output", operation: "contains", value: '"items"' }, "pass"], [{ kind: "output", operation: "notContains", value: "absent" }, "pass"],
       [{ kind: "output", operation: "equals", value: "wrong" }, "fail"],
     ];
-    for (const [rule, status] of rules) expect(evaluateRule(rule, snapshot)).toMatchObject({ status, source: "code", evaluatorVersion: rule.kind === "jsonPath" ? "jsonpath:1" : "code:2", spanIds: ["root"] });
+    for (const [rule, status] of rules) expect(evaluateRule(rule, snapshot)).toMatchObject({ status, source: "code", evaluatorVersion: rule.kind === "jsonPath" ? "jsonpath:1" : rule.kind === "output" && rule.operation === "notContains" ? "forbidden:1" : "code:2", spanIds: ["root"] });
     expect(evaluateRule({ kind: "json" }, complete()).status).toBe("fail");
     expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" })])).status).toBe("inconclusive");
     const recorded = span("generation", { attributes: JSON.stringify({ "gen_ai.completion": "Nothing to say." }) });

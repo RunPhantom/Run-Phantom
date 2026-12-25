@@ -58,7 +58,7 @@ function asBefore(value: unknown): Record<string, any> {
   return JSON.parse(REWORDED.reduce((text, [now, before]) => text.replaceAll(now, before), JSON.stringify(stripped)));
 }
 /**
- * What an earlier build made of the same runs. Two things were meant to change since: tool checks have a new version, and a run
+ * What an earlier build made of the same runs. Three things were meant to change since: tool checks and a text that must not appear have a new version, and a run
  * without a recorded model call no longer reads as one that called no tools.
  */
 function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number }): unknown {
@@ -66,7 +66,7 @@ function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: num
   if (typeof value === "string") {
     // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
     if (/^(?:\{"evaluationVersion"|\[")/.test(value)) return JSON.stringify(asEarlierBuild(JSON.parse(value), seen));
-    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3)\b/g, version => { seen.versions++; return version.replace(/\d$/, digit => String(Number(digit) - 1)); });
+    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3|forbidden:1)\b/g, version => { seen.versions++; return version === "forbidden:1" ? "code:2" : version.replace(/\d$/, digit => String(Number(digit) - 1)); });
   }
   if (!value || typeof value !== "object") return value;
   const { modelCallMissing, ...fields } = value as Record<string, unknown>;

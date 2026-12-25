@@ -4,6 +4,7 @@ import { sanitizeWithReport } from "../verification/serialization";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
+import { forbidsText } from "./checks/absent-text";
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "../pricing/repeated-calls";
@@ -30,7 +31,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
-export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
+export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snapshot["earlierText"]>, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
   let room = limit - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
@@ -44,6 +45,7 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     // Without room for the mark, the response must not decide anything.
     if (size(snapshot) > limit) { delete snapshot.output.masked; snapshot.output.complete = false; }
   }
+  keepEarlierText(snapshot, earlier, limit);
   markRepeats(snapshot, spans, limit);
   room = limit - size(snapshot);
   const counted = snapshot.complete ? countModelCalls(spans) : null;
@@ -71,6 +73,13 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     tool.result = result; room -= cost(result);
   }
   return snapshot;
+}
+
+function keepEarlierText(snapshot: Snapshot, { complete, items }: NonNullable<Snapshot["earlierText"]>, limit: number): void {
+  const kept = snapshot.earlierText = { complete, items: [...items] };
+  while (kept.items.length && (size(kept.items) > L.MAX_EARLIER_TEXT_BYTES || size(snapshot) > limit)) { kept.items.pop(); kept.complete = false; }
+  // Without room even for the mark, the response must not decide anything.
+  if (size(snapshot) > limit) { delete snapshot.earlierText; snapshot.output.complete = false; }
 }
 
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
@@ -224,6 +233,7 @@ function plain(value: EvidenceValue): unknown {
 }
 
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
+const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
@@ -244,6 +254,10 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
   const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
+  // The mark stays, because nothing may take a missing text for one that nobody wrote.
+  const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };
+  give(cases.filter(item => !item.case.rules.some(readsWords)), shedWords);
   give(cases.filter(item => !item.case.rules.some(rule => rule.kind === "reported")), snapshot => { delete snapshot.reportedChecks; });
   give(cases, dropRest);
+  give(cases, shedWords);
 }

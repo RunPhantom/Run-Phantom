@@ -10,7 +10,7 @@ Choose **Model judge** as the rule type of a case. There are three ways to judge
 |---|---|---|
 | Separate requirements | Met, not met or cannot tell, for up to six requirements | What you choose below |
 | One general rubric | Yes or no for the whole rubric | What you choose below |
-| A score from 0 to 1 | One score, compared with your passing score | The case input and the response only |
+| A score from 0 to 1 | One score, compared with your passing score | The case input, the response, and what the agent wrote to the user before it |
 
 With the first two, the judge always receives the agent's own system prompt, the messages and the response. You choose whether it also receives the tool steps, the tool results and the expected answer of the case.
 
@@ -20,6 +20,7 @@ With the first two, the judge always receives the agent's own system prompt, the
 - Messages from earlier turns and messages sent during the run are included. An image, or a conversation that is too long or whose order is not clear, makes the check inconclusive. Text of other model calls, such as one that sorts requests, is sent under its own name and does not count as a message from the user.
 - The judge does not decide on part of the evidence. If a tool result was redacted, shortened or not captured, nothing is sent and the check is inconclusive. Only a long or sensitive text of a helper call is replaced by a note with its length.
 - If a check says that not every tool step could be confirmed, turn off the tool steps in it. The judge can then still answer the requirements that do not depend on them.
+- If a message that the agent wrote before its reply was not recorded, the judge is told so, and answers "cannot tell" when such a message could have broken a requirement. A score is given on what was recorded.
 - With the tool steps, the judge also sees which calls failed, even when you leave the tool results out.
 - If you leave the tool steps out, the judge is told so, and answers "cannot tell" when a requirement depends on them.
 - Reasoning is medium for OpenAI reasoning models. You can choose low.

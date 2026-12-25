@@ -9,7 +9,7 @@ export const judgeCalls = ({ perRun, original }: FixCheckPlan["judge"], runs: nu
 export const judgeQuestion = ({ judge, checks }: FixCheckPlan, runs: number) => JSON.stringify([judgeCalls(judge, runs), judge.limit, checks.filter(check => check.judge).map(check => check.rule)]);
 /** A judge that only scores the answer. */
 function scoringTargets(checks: FixCheckPlan["checks"]): JudgeLimit["targets"] {
-  const targets = new Map(checks.flatMap(({ rule }) => rule.kind === "rubric" ? [[`${rule.provider}:${rule.model}`, { provider: rule.provider, model: rule.model, sends: ["request", "response", "requirements"] } satisfies JudgeLimit["targets"][number]] as const] : []));
+  const targets = new Map(checks.flatMap(({ rule }) => rule.kind === "rubric" ? [[`${rule.provider}:${rule.model}`, { provider: rule.provider, model: rule.model, sends: ["request", "messages", "response", "requirements"] } satisfies JudgeLimit["targets"][number]] as const] : []));
   return [...targets.values()];
 }
 

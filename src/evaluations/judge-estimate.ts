@@ -2,7 +2,7 @@ import { callCeiling } from "./judge-consent";
 import { NO_KEY, scoreGap } from "./judge";
 import { getEffectiveSecret } from "../secret-store";
 import { readLocalJudge } from "./judge-local";
-import { judgeEvidence, judgeInputs, requirementsRequest, scoreRequest } from "./judge-request";
+import { earlierMessages, judgeEvidence, judgeInputs, requirementsRequest, scoreRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { loadSnapshot } from "./loader";
 import type { CaseResult, JudgeEstimate, JudgeInput, RubricRule } from "./protocol";
@@ -32,7 +32,7 @@ export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }
   }
   const gap = scoreGap(snapshot, item.input);
   if (gap !== null || rule.provider === "local" || snapshot.output.value === null) return { gap: gap ?? "The response of this run is not complete" };
-  const { promptBytes, maxOutputTokens } = scoreRequest({ ...rule, provider: rule.provider }, item.input, snapshot.output.value);
+  const { promptBytes, maxOutputTokens } = scoreRequest({ ...rule, provider: rule.provider }, item.input, snapshot.output.value, earlierMessages(snapshot));
   return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: true, evidence: false };
 }
 const usd = (microusd: number | null): number | null => microusd === null ? null : microusd / 1_000_000;

@@ -39,7 +39,7 @@ function sendable(value: unknown): Value {
 /** Only what is sent counts. A new name for the run makes no answer an old one. */
 function fingerprint(readable: Sees, { tools, snapshot }: JudgeView): string {
   const steps = snapshot.tools.map(({ name, error, arguments: args, result }) => [name, error, args?.value ?? null, result?.value ?? null]);
-  return createHash("sha256").update(JSON.stringify([readable, tools, steps, snapshot.input, snapshot.output.value, "context" in snapshot ? snapshot.context : null])).digest("hex").slice(0, 32);
+  return createHash("sha256").update(JSON.stringify([readable, tools, steps, snapshot.input, snapshot.output.value, "context" in snapshot ? snapshot.context : null, ...(snapshot.earlierText?.items.length ? [snapshot.earlierText.items.map(({ text }) => text)] : [])])).digest("hex").slice(0, 32);
 }
 function refusal({ status, snapshot, author }: ReviewEvidence): string | null {
   if (status.status === "live" || status.status === "quiet") return "This run is still working.";
@@ -65,7 +65,7 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   if (bytes > MAX_ALL_BYTES) results = false;
   const { snapshot } = evidence, definitions = new Map(evidence.modelCalls.flatMap(call => call.exchange.tools.map(tool => [tool.name, tool] as const)));
   const readable: Sees = !path ? "none" : results ? "results" : "path";
-  const view: JudgeView = { tools: mask([...definitions.values()].map(({ name, description }) => ({ name, description }))), snapshot: { ...snapshot, input: mask(snapshot.input), output: { ...snapshot.output, value: mask(snapshot.output.value) }, ...("context" in snapshot ? { context: mask(snapshot.context) } : {}), tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
+  const view: JudgeView = { tools: mask([...definitions.values()].map(({ name, description }) => ({ name, description }))), snapshot: { ...snapshot, input: mask(snapshot.input), output: { ...snapshot.output, value: mask(snapshot.output.value) }, ...("context" in snapshot ? { context: mask(snapshot.context) } : {}), ...(snapshot.earlierText ? { earlierText: mask(snapshot.earlierText) } : {}), tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
   return { view, readable, refused: refusal(evidence), fingerprint: fingerprint(readable, view), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
 }
 

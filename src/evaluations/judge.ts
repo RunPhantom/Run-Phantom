@@ -1,7 +1,7 @@
 import { getEffectiveSecret } from "../secret-store";
 import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
+import { earlierMessages, judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { emptyReplyGap } from "./empty-reply";
@@ -177,8 +177,8 @@ export async function evaluateRubric(
     if (snapshot.output.spanId) spanIds.push(snapshot.output.spanId);
     key = getEffectiveSecret(rule.provider);
     if (!key) return finish("inconclusive", NO_KEY);
-    const candidateOutput = snapshot.output.value;
-    if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput].some((text) => text.includes(key!))) {
+    const candidateOutput = snapshot.output.value, earlier = earlierMessages(snapshot);
+    if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput, ...earlier].some((text) => text.includes(key!))) {
       expected = { provider: rule.provider, model: rule.model, rubric: "[REDACTED]", threshold: rule.threshold };
       return finish("inconclusive", "Model judge input contains a provider credential");
     }
@@ -195,7 +195,7 @@ export async function evaluateRubric(
       if (options.signal?.aborted) controller.abort();
       if (controller.signal.aborted) await abort;
       const judge = async (): Promise<{ score: number; reason: string }> => {
-        const request = scoreRequest(rule, frozenCaseInput, candidateOutput);
+        const request = scoreRequest(rule, frozenCaseInput, candidateOutput, earlier);
         // Results made without limits stay exactly as they were saved before keys existed.
         if (options.admit) judgeKey = judgeKeyOf(rule, request);
         settle = options.admit?.({ provider: rule.provider, model: rule.model, promptBytes: request.promptBytes, maxOutputTokens: request.maxOutputTokens });

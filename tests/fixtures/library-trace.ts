@@ -18,7 +18,7 @@ export function otlp(steps: readonly LibraryStep[], traceId = TRACE) {
 }
 export function storedSpans(steps: readonly LibraryStep[]): SnapshotSpan[] {
   return parseOtlpRequest(otlp(steps)).map(span => ({ id: span.spanId, run_id: TRACE, parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null,
-    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model ?? null, provider: span.provider ?? null, input_tokens: span.inputTokens ?? null, output_tokens: span.outputTokens ?? null, attributes: JSON.stringify(span.attributes) }) as SnapshotSpan);
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model ?? null, provider: span.provider ?? null, input_tokens: span.inputTokens ?? null, output_tokens: span.outputTokens ?? null, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence) }) as SnapshotSpan);
 }
 export const libraryRun = (steps: readonly LibraryStep[]) => snapshotRun({ id: TRACE, name: "shop", last_updated_at: 10 }, storedSpans(steps));
 export const verdict = (rule: Rule, steps: readonly LibraryStep[]): Status => evaluateRule(rule, libraryRun(steps)).status;

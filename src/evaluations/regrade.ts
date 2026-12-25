@@ -206,7 +206,7 @@ function findSame({ requested, revision }: Source, request: RegradeRequest): str
       || JSON.stringify(summary.judgeConsent ?? null) !== JSON.stringify(request.judgeConsent ?? null)) return null;
     // A rule can have become stricter since. A saved pass that the same evidence no longer gives must not come back.
     const holds = ({ caseId, snapshot, checks, case: { rules } }: CaseResult) => checks.every((check, index) => check.status !== "pass" || (isJudge(rules[index]) ? withholdPass(check, snapshot, true)
-      : evaluateRule(rules[index], snapshot, !assigned.has(caseId) || endingUnknown(snapshot) ? { frozenEvidence: true } : {})).status === "pass");
+      : evaluateRule(rules[index], snapshot, !assigned.has(caseId) || endingUnknown(snapshot) || !snapshot.earlierText ? { frozenEvidence: true } : {})).status === "pass");
     const { batch } = summary;
     if (batch) {
       const all = store.batchPasses(batch.id);

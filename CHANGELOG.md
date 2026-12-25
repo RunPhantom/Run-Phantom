@@ -314,6 +314,15 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   libraries record counts once in tokens, cost and steps. Streamed Anthropic
   replies and handoffs of the OpenAI Agents SDK no longer leave checks undecided.
   ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- **Response does not contain some text** reads everything that the agent wrote to
+  its user, also before a tool call, and names the step that holds the text. It
+  cannot decide when a part of these messages was not recorded. Results of this
+  check from earlier versions have to be graded again before you compare them. A
+  model judge that gives a score now sees these messages too.
+  ([#NEW](https://github.com/RunPhantom/Run-Phantom/pull/NEW))
+- Two starts of Run Phantom at the same moment no longer both fail because each
+  took the other for a running daemon.
+  ([#NEW](https://github.com/RunPhantom/Run-Phantom/pull/NEW))
 - Private keys, passwords in JSON or `NAME=value` form and database logins are
   removed from text for team storage, search results and summaries by a model.
   Keys of more providers are recognized everywhere.

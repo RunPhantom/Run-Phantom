@@ -27,6 +27,7 @@ import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 import { isPromptRun, markPromptRun } from "./prompt-run-evidence";
 
@@ -578,7 +579,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     size = bytes(JSON.stringify(snapshot));
   }
   if (size > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
-  addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
+  const nearestAgent = (view: SpanView) => (view.row.span_type === "AGENT_ROOT" ? view : agentOf(view))?.row.id ?? null;
+  const spoken = new Map(views.map((view, index): [string, WordSpan] => [view.row.id, { id: view.row.id, started: view.started, ended: view.ended, agent: nearestAgent(view), cut: () => hasCutEvents(view, requests[index].events),
+    told: () => view.normalized.kind === "llm" && view.normalized.messages.length ? view.normalized.messages.flatMap(({ role, content }) => role === "assistant" && typeof content === "string" ? [content] : []) : null }]));
+  const repliers = [...new Set([selected && nearestAgent(selected), innerAgent?.row.id, ...(agentRoots.length === 1 ? [agentRoots[0].row.id] : [])])].filter((id): id is string => !!id);
+  const earlier = isPromptRun(views.map((view) => view.attrs)) || run.prompt_only ? { complete: true, items: [] }
+    : earlierText(requests, spoken, { value: selected?.output ?? null, spanId: selected?.row.id ?? null, agents: repliers }, toolRows.map((view) => ({ startedAt: view.started })), (value) => { const safe = sanitizeSnapshotText(value); return safe.redacted || safe.truncated ? null : safe.value; }, !!gap?.noModel);
+  addSnapshotExtras(snapshot, earlier, views.map(({ row, complete, output, outputSource }, index) =>
     ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
