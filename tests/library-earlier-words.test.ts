@@ -223,3 +223,55 @@ describe("a model judge", () => {
     expect(system(root, chat(2, 1, 80, "tool-calls", null), tool(3, 81, 110), answer)).toContain("were not recorded"); expect(system(root, first(PROMISE), tool(3, 81, 110), answer)).not.toContain("were not recorded");
   });
 });
+
+describe("what a provider puts beside the words", () => {
+  const model = (values: object, id = 2, at = 1, end = 80): LibraryStep => ({ id, parent: 1, name: "messages", at, end, scope: "openinference.instrumentation.anthropic", values: { "openinference.span.kind": "LLM", "llm.model_name": "claude-haiku-4-5", ...values } });
+  const words = { type: "text", text: "I will look that up." }, use = { type: "tool_use", id: asked.id, name: asked.name, input: asked.arguments }, ends = [tool(3, 81, 110), answer];
+  test.each<[string, object[]]>([
+    ["a result of an MCP server", [{ type: "mcp_tool_use", id: "mcptoolu_1", name: "s", server_name: "x", input: {} }, { type: "mcp_tool_result", tool_use_id: "mcptoolu_1", is_error: false, content: [{ type: "text", text: "money back policy" }] }]],
+    ["a result of a hosted editor", [{ type: "text_editor_code_execution_tool_result", tool_use_id: "srvtoolu_1", content: { type: "text_editor_code_execution_view_result", content: "money back policy" } }]],
+    ["a hosted search", [{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "money back" } }, { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [{ type: "web_search_result", title: "money back", url: "https://example.test" }] }]],
+  ])("%s is not what the agent wrote", (_, blocks) => {
+    const content = [words, ...blocks, use];
+    for (const values of [{ "output.value": { type: "message", role: "assistant", content } }, { "llm.request.type": "chat", "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.content": JSON.stringify(content), "gen_ai.completion.0.finish_reason": "tool_use" }]) {
+      const snapshot = libraryRun([root, model(values), ...ends]);
+      expect(JSON.stringify(snapshot.earlierText)).not.toContain("money"); expect(evaluateRule(rule, snapshot).status).toBe("pass"); expect(evaluateRule(without("look that up"), snapshot).status).toBe("fail");
+    }
+  });
+  test("a part with the answer of a hosted tool is not either", () => {
+    expect(judged(root, chat(2, 1, 80, "tool-calls", [said("I will look."), { type: "server_tool_call_response", id: "srv_1", content: PROMISE }, asked]), ...ends).status).toBe("pass");
+  });
+  test("a list of the tools of a server hides no words", () => {
+    const list = { type: "mcp_list_tools", id: "mcpl_1", server_label: "shop", tools: [{ name: "track", input_schema: {} }] }, message = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+    const steps = (text: string) => [root, model({ "output.value": { object: "response", status: "completed", output: [list, message(text), { type: "function_call", name: asked.name, call_id: asked.id, arguments: "{}" }] } }), ...ends];
+    expect(judged(...steps("I will look.")).status).toBe("pass"); expect(judged(...steps(PROMISE)).status).toBe("fail");
+  });
+  test("a call that failed and was tried again wrote nothing", () => {
+    const failed: LibraryStep = { ...chat(2, 1, 40, "", null), values: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o-mini", "gen_ai.input.messages": question }, failed: "429 Rate limit" };
+    expect(judged(root, failed, answer).status).toBe("pass");
+    expect(judged(root, failed, chat(4, 41, 80, "tool-calls", [said("I will look."), asked]), ...ends).status).toBe("pass");
+  });
+  test("a response of several messages counts whole when the agent returned the last one", () => {
+    expect(judged(root, chat(9, 200, 290, "stop", [said(PROMISE), said(REPLY)]))).toMatchObject({ status: "fail", spanIds: [spanId(9)] });
+    expect(judged(root, chat(9, 200, 290, "stop", [said("Good news."), said(REPLY)])).status).toBe("pass");
+    // Of several choices the user got one.
+    expect(judged(root, chat(9, 200, 290, "stop", null, { "gen_ai.request.choice.count": 2, "gen_ai.output.messages": [...messages(said(REPLY)), ...messages(said(PROMISE))] })).status).not.toBe("fail");
+  });
+  test("a draft is recognised when the next call holds it with other line breaks", () => {
+    const told = (...parts: object[]) => ({ "gen_ai.input.messages": [...question, { role: "assistant", parts }, { role: "user", parts: [said("Again.")] }] });
+    for (const [written, held] of [[`${PROMISE}  \n\nBye.`, [said(`${PROMISE}\n\nBye.`)]], [PROMISE, [said("You will get your "), said("money back today.")]]] as const) {
+      expect(judged(root, chat(2, 1, 80, "stop", [said(written)]), chat(9, 200, 290, "stop", [said(REPLY)], told(...held))).status).toBe("inconclusive");
+    }
+  });
+  test("words that look like a request beside a real one are for the user", () => {
+    expect(judged(root, chat(2, 1, 80, "tool-calls", [said("Next steps.\nAction: You get your money back."), asked]), ...ends).status).toBe("fail");
+  });
+  test("a title that a side call returns through a tool leaves it open", () => {
+    const side = chat(5, 1, 40, "tool-calls", [said(PROMISE), { ...asked, id: "call_title_00000001", name: "set_title" }]);
+    expect(judged(root, side, chat(2, 41, 80, "tool-calls", [said("I will look."), asked]), ...ends).status).toBe("inconclusive");
+  });
+  test("a result that is sent as a message of the user does not start another turn", () => {
+    const whole = [...question, { role: "assistant", parts: [said(PROMISE), asked] }, { role: "user", parts: [{ type: "tool_call_response", id: asked.id, response: "ok" }] }, ...messages(said(REPLY))];
+    expect(judged(agent(1, 0, 300, { "gen_ai.agent.name": "shop", "runphantom.input": QUESTION, "runphantom.output": REPLY, "pydantic_ai.all_messages": whole }), tool(3, 81, 110)).status).toBe("fail");
+  });
+});

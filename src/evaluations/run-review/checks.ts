@@ -34,7 +34,7 @@ export function requirementCheck(requirements: ReadonlyArray<{ id: string; text:
 export const noFailedStep = (): Candidate => ({ rule: { kind: "errors", max: 0 }, sentence: "No step fails", limit: "It counts every failed step, also one that worked on a second try or that the reply admits." });
 export const isCalled = (name: string): Candidate => ({ rule: { kind: "tools", operation: "required", names: [name] }, sentence: `${shown(name)} is called` });
 export const replyContains = (value: string): Candidate => ({ rule: { kind: "output", operation: "contains", value }, sentence: `The reply contains “${value}”`, limit: "It asks for this exact text, so change it when the right value changes." });
-export const replyLacks = (value: string): Candidate => ({ rule: { kind: "output", operation: "notContains", value }, sentence: `The reply does not contain “${value}”`, limit: "It recognises this exact text only. Another wrong value passes it." });
+export const replyLacks = (value: string): Candidate => ({ rule: { kind: "output", operation: "notContains", value }, sentence: `The agent never writes “${value}”`, limit: "It recognises this exact text only. Another wrong value passes it." });
 
 export function calledOnce(name: string, args: unknown, times: number, inputs: readonly unknown[] = []): Candidate[] {
   const beside = isCalled(name).rule, atAll = ", and is called at all", groupBy = subjectOf(args, inputs);
