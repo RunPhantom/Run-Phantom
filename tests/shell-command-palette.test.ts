@@ -296,6 +296,14 @@ describe("run matching beyond the recent list", () => {
     expect(buildSections(matchingRunCommands(older, "conflict ledger"), "conflict ledger").flatMap(section => section.rows)).toHaveLength(2);
   });
 
+  test("finds a run by what it was asked, and shows it", () => {
+    const asked = [...runs, { ...run(5, "support_agent"), input_preview: "Where is order 4471?" }, { ...run(6, "support_agent"), input_preview: "x".repeat(200) }];
+    const found = matchingRunCommands(asked, "order 4471");
+    expect(found.map(command => [command.id, command.label])).toEqual([["run:run-005", "support_agent"]]);
+    expect(commandDetail(found[0]!)).toStartWith("Where is order 4471? · ");
+    expect(commandDetail(matchingRunCommands(asked, "xxxx")[0]!)!.split(" · ")[0]).toHaveLength(60);
+  });
+
   test("never repeats a recent run, skips scattered-letter matches and caps the list", () => {
     expect(matchingRunCommands(runs, "Order lookup 21")).toEqual([]);
     expect(matchingRunCommands(runs, "lgr")).toEqual([]);

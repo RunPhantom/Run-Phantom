@@ -192,6 +192,8 @@ export function sideProblems(experiments: readonly Experiment[], fold: FoldedPas
     // Counting only the results or also the missing cases describes the same evidence, so both are accepted.
     if (summary.total !== results.length && summary.total !== results.length + missing) problems.add("countMismatch");
     if (!missing && (["pass", "fail", "inconclusive"] as const).some(name => summary[name] !== stored(name))) problems.add("countMismatch");
+    // A prompt run never gets a passing verdict, so this one matches results that all pass.
+    if (experiment.origin === "promptRun" && verdict === "inconclusive") continue;
     if (verdict === "pass" ? stored("pass") !== results.length
       : !missing && results.every(result => caseVerdict(result) === "pass") || verdict === null && status === "completed") problems.add("verdictMismatch");
   }

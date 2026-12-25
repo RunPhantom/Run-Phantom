@@ -94,13 +94,15 @@ const message = (role: string, content: string) => JSON.stringify([{ role, parts
 /** Call it once for each run of your agent. All steps then appear in one run. */
 export function startRun(agent: string, input: string) {
   const traceId = hex(16), rootId = hex(8), runStartedAt = Date.now();
+  // Set by "runphantom eval exec", which starts your agent once for each test case.
+  const testRun = process.env.RUNPHANTOM_RUN_ID;
   async function send(spanId: string, name: string, attributes: Record<string, string | number>, startedAt: number, error?: string) {
     const span = {
       traceId, spanId, ...(spanId === rootId ? {} : { parentSpanId: rootId }), name, kind: 1,
       status: error ? { code: 2, message: error } : { code: 1 },
       startTimeUnixNano: \`\${startedAt}000000\`,
       endTimeUnixNano: \`\${Date.now()}000000\`,
-      attributes: Object.entries(attributes).map(([key, v]) => ({ key, value: value(v) })),
+      attributes: Object.entries({ ...attributes, ...(testRun ? { "runphantom.event.id": testRun } : {}) }).map(([key, v]) => ({ key, value: value(v) })),
     };
     const resource = { attributes: [{ key: "service.name", value: value(agent) }] };
     const response = await fetch(ENDPOINT, {
@@ -135,6 +137,8 @@ await run.step("chat ${EXAMPLE_MODEL}", {
   "gen_ai.request.model": "${EXAMPLE_MODEL}",
   "gen_ai.input.messages": message("user", question),
   "gen_ai.output.messages": message("assistant", answer),
+  // For tokens and cost, add the counts from your model's reply:
+  // "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, startedAt);
 // After a tool call:
 // await run.step("execute_tool lookup_order", {
@@ -165,6 +169,8 @@ class Run:
     def __init__(self, agent, input):
         self.agent, self.input, self.started_ns = agent, input, time.time_ns()
         self.trace_id, self.root_id = secrets.token_hex(16), secrets.token_hex(8)
+        # Set by "runphantom eval exec", which starts your agent once for each test case.
+        self.test_run = os.environ.get("RUNPHANTOM_RUN_ID")
 
     def step(self, name, attributes, started_ns, error=None):
         """Call it after each model or tool call."""
@@ -181,6 +187,8 @@ class Run:
         }, self.started_ns, error)
 
     def _send(self, span_id, name, attributes, started_ns, error):
+        if self.test_run:
+            attributes = {**attributes, "runphantom.event.id": self.test_run}
         span = {
             "traceId": self.trace_id, "spanId": span_id, "name": name, "kind": 1,
             "status": {"code": 2, "message": error} if error else {"code": 1},
@@ -206,6 +214,8 @@ run.step("chat ${EXAMPLE_MODEL}", {
     "gen_ai.request.model": "${EXAMPLE_MODEL}",
     "gen_ai.input.messages": message("user", question),
     "gen_ai.output.messages": message("assistant", answer),
+    # For tokens and cost, add the counts from your model's reply:
+    # "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, started)
 # After a tool call:
 # run.step("execute_tool lookup_order", {

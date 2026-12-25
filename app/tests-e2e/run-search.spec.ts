@@ -137,6 +137,56 @@ test("the results table explains each match, remembers searches and opens from t
   await expect(grid.locator(row(1))).toBeVisible();
 });
 
+test("fast typing keeps every letter, each result shows its input, and Enter moves on to the results", async ({ page, request, runPhantom }) => {
+  await seedSearchRuns(request, runPhantom.url);
+  await page.goto(`${runPhantom.url}/search`);
+  const box = page.getByLabel("Search captured runs", { exact: true }), grid = page.getByRole("grid", { name: "Matching runs", exact: true });
+  await expect(grid.locator(row(0)).locator("[data-run-input]")).toHaveText("amber-only request");
+  await box.focus();
+  await page.keyboard.type("amber-only request");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("amber-only request");
+  await expect(page).toHaveURL(/q=amber-only\+request$/);
+  await expect(grid).toBeFocused();
+  await expect(grid.locator("[data-run-id]")).toHaveCount(1);
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/search/${runId(0)}\\?q=amber-only\\+request$`));
+
+  await page.goto(`${runPhantom.url}/runs`);
+  const filter = page.getByLabel("Search runs", { exact: true });
+  await filter.fill("Shared");
+  await filter.press("Enter");
+  await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeFocused();
+  await expect(filter).toHaveValue("Shared");
+
+  // Editing the text again takes the Enter back, also when the text ends up the same.
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.getByRole("grid", { name: "Runs", exact: true })).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/runs\?.*q=Shared/, async route => { await held; await route.continue(); });
+  await filter.fill("Shared");
+  await filter.press("Enter");
+  await page.keyboard.type(" x");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  release();
+  await expect(page.getByText(/^2 matching runs$/).first()).toBeVisible();
+  await expect(filter).toBeFocused();
+  await page.unrouteAll({ behavior: "wait" });
+
+  // Without a result there is nowhere to go, so the next key must still reach the field.
+  for (const [path, field] of [["/runs", filter], ["/search", box]] as const) {
+    await page.goto(`${runPhantom.url}${path}`);
+    await field.fill("nothing matches");
+    await field.press("Enter");
+    await expect(page.getByText("No matching runs", { exact: true }).or(page.getByText("No runs match these filters", { exact: true })).first()).toBeVisible();
+    await page.keyboard.type("gr");
+    await expect(field).toHaveValue("nothing matchesgr");
+  }
+});
+
 test("search distinguishes loading, failures, empty workspace, and no matching results", async ({ page, request, runPhantom }) => {
   let failSearch = true;
   let releaseResponse!: () => void;

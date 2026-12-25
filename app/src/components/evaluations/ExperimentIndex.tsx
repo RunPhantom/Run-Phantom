@@ -10,7 +10,7 @@ import { MAX_TRIALS } from "../../../../src/evaluations/trials-protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { judgeUsd } from "./JudgeCost";
 import { CopyText, OUTCOME_WORDS } from "./outcome";
-import { batchName, batchText, EXPERIMENT_LIST_LIMIT, experimentRows, isWhole, previousComparable, rowState } from "./overview-model";
+import { allPromptsPassed, batchName, batchText, EXPERIMENT_LIST_LIMIT, experimentRows, isWhole, previousComparable, rowState } from "./overview-model";
 import { experimentLabels, gateCommand } from "./results-model";
 
 const PAGE_SIZE = 8;
@@ -105,7 +105,7 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
               <td className="results-pick"><label><input type="checkbox" checked={chosen.includes(item.id)} aria-label={`Select ${batchName(item)}`} onChange={() => toggle(item.id)} /></label></td>
               <th scope="row"><button id={`experiment-${item.id}`} type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${batchName(item)}`} onClick={() => onOpen(item.id)}>{batchName(item)}</button><span className="evaluation-meta evaluation-execution-state">{several?.status ?? statusLabel[item.status]}</span>{(!!labels.length || several && state === "completed") && <span className="results-labels">{several && state === "completed" && <span className="results-label">{item.batch!.passes} runs per case</span>}{labels.map(label => <span key={label} className="results-label">{label}</span>)}</span>}</th>
               <td><span className="evaluation-compact-label" aria-hidden="true">Dataset</span><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
-              <td><span className="evaluation-compact-label" aria-hidden="true">Result</span><span className="evaluation-outcome" data-outcome={verdict ?? "pending"}>{verdict ? OUTCOME_WORDS[verdict] : several?.note ?? (state === "cancelled" ? "Stopped" : "Not finished")}</span></td>
+              <td><span className="evaluation-compact-label" aria-hidden="true">Result</span><span className="evaluation-outcome" data-outcome={verdict ?? "pending"}>{!several && allPromptsPassed(item) ? "All cases passed" : verdict ? OUTCOME_WORDS[verdict] : several?.note ?? (state === "cancelled" ? "Stopped" : "Not finished")}</span></td>
               <td><span className="evaluation-compact-label" aria-hidden="true">Pass rate</span>{several ? <span className="evaluation-numeric">{several.rate}</span> : item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{unchecked > 0 && <span className="evaluation-meta">{unchecked} could not be checked</span>}{item.summary.judgeSpend && <span className="evaluation-meta">Judge {item.summary.judgeSpend.costUsd === null ? "cost not reported" : judgeUsd(item.summary.judgeSpend.costUsd)}</span>}</td>
               <td><span className="evaluation-compact-label" aria-hidden="true">Changes</span>{!previous ? <span className="evaluation-meta" title="No earlier comparable result in this list.">—</span>
                 : comparisons.isError ? <button type="button" className="evaluation-meta" aria-label={`Retry comparison for ${item.name}`} onClick={() => void comparisons.refetch()}>Retry comparison</button>

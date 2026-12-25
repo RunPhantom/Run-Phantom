@@ -163,8 +163,8 @@ export class PromptRuns {
     return remaining < Math.min(...calls) ? `The spending limit for ${name} has ${dollars(remaining)} left, which does not cover one call.` : null;
   }
   /** The judge gets the rules that the model was given. Here they are the prompt itself and not a system prompt. */
-  static #context(instructions: string): AgentContext {
-    return { systemPrompt: UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
+  static #context(instructions: string | null): AgentContext {
+    return { systemPrompt: instructions === null || UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
   }
   /** Which judge checks can be asked, found out with a whole answer of any text, and why the others cannot. */
   static #judges({ prompt, dataset, filled }: Plan, variables: PromptRunPreviewRequest["variables"]) {
@@ -177,7 +177,7 @@ export class PromptRuns {
         if (rule.kind !== "rubric") return false;
         const gap = judgeGap(rule, snapshot, item.input, item.expectedAnswer);
         if (gap === null) return true;
-        const reason = isStepJudge(rule) ? STEP_JUDGE : hidden && evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? "This prompt has a hidden part, such as [REDACTED], so the judge cannot see its rules." : gap;
+        const reason = isStepJudge(rule) ? STEP_JUDGE : hidden && evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? "A part of this prompt is hidden, such as [REDACTED], or looks like a password, so the judge cannot see all of its rules." : gap;
         silent.set(reason, (silent.get(reason) ?? new Set()).add(item.id)); return false;
       });
       if (rules.length) asked.push({ ...item, rules });

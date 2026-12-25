@@ -48,6 +48,8 @@ describe("runs table cells", () => {
     expect(partial.title).toContain("1 call did not report counts");
     expect(tokensCell(row({ input_tokens: null, output_tokens: null, known_input_tokens: null, known_output_tokens: null, llm_calls: 1 })))
       .toMatchObject({ text: "—", unknown: true, title: "Tokens unknown: the model call did not report token counts" });
+    expect(tokensCell(row({ input_tokens: null, output_tokens: null, known_input_tokens: null, known_output_tokens: null, llm_calls: 2 })).title)
+      .toBe("Tokens unknown: the 2 model calls did not report token counts");
     expect(tokensCell(row({ llm_calls: 0 }))).toMatchObject({ text: "—", title: "No model calls in this run" });
   });
 

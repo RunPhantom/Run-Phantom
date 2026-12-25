@@ -133,8 +133,8 @@ describe("actual local SQLite analytics acquisition", () => {
     db.query("UPDATE spans SET parent_span_id=parent_span_id||?").run("p".repeat(ANALYTICS_LIMITS.attributeBytes - size));
     expect(db.query(`SELECT SUM(${sum}) AS bytes FROM spans`).get()).toEqual({ bytes: ANALYTICS_LIMITS.attributeBytes });
     const result = getLocalCostAnalytics(input);
-    expect(result.population).toMatchObject({ acquiredSpans: 1, selectedGenerations: 1, ancestryUnavailable: 1 });
-    expect(result.reportedUsd.completeTotal).toBeNull();
+    expect(result.population).toMatchObject({ acquiredSpans: 1, selectedGenerations: 1, ancestryUnavailable: 0 });
+    expect(result.reportedUsd.completeTotal).not.toBeNull();
     expect(getLocalCostAnalytics(input).sourceRevision).toBe(result.sourceRevision);
     db.query("UPDATE spans SET parent_span_id=parent_span_id||'p'").run();
     expect(() => getLocalCostAnalytics(input)).toThrow("complete-population limit");

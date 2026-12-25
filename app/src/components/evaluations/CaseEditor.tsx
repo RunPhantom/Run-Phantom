@@ -82,8 +82,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   // A suggestion that arrives while someone is in the field would mix with what they type, so it waits until they leave.
   const datasetName = newName ?? (naming ? "" : agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
-  const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");
-  const caseName = name ?? (suggestedName || frozenName);
+  // Named after its first check until someone writes a name, so a check that was removed leaves no name behind.
+  const suggestedName = !saved && ready.length ? caseNameFor(ready[0], failedTools).slice(0, L.MAX_NAME) : "", caseName = name ?? suggestedName;
 
   const savedTags = saved?.tags ?? [], tagList = tags === null ? savedTags : splitTags(tags, savedTags);
   const draft = (rules: Rule[]): DatasetCaseDraft => ({ name: caseName.trim(), ...(runId ? { sourceRunId: runId } : {}), ...(runId && spanId ? { sourceSpanId: spanId } : {}), ...(ownInput ? { input } : {}), tags: tagList, rules, ...(saved || answer ? { expectedAnswer: answer } : {}) });
@@ -97,7 +97,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
 
   function change(update: (list: Check[]) => Check[]) {
     // The first edit takes over the suggestions, so a late answer can no longer replace them.
-    if (edited === null && suggestedName) setFrozenName(suggestedName);
     setChecks(list => update(list ?? automatic));
     setProblem(null);
   }
@@ -131,7 +130,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (busy || readOnly) return;
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
-    if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
     if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
@@ -141,6 +139,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (loose && looseCheck) { setPane("checks"); setEditing(looseCheck); return stop(loose.dataset.unfinished!, () => loose.focus()); }
     const wrong = reads.findIndex(read => !read.ok);
     if (wrong >= 0) { setPane("checks"); setEditing(checks[wrong].id); return stop(`Finish check ${wrong + 1} or remove it.`); }
+    if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
     if (tagList.length > L.MAX_TAGS || tagList.some(tag => tag.length > 64)) return stop(`Use at most ${L.MAX_TAGS} tags of up to 64 characters.`);
     if (!saved && datasetId === NEW_DATASET && !datasetName.trim()) return stop("Name the new dataset.");
     setBusy(true); setProblem(null);

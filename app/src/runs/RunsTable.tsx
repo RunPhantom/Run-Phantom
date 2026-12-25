@@ -53,6 +53,8 @@ export interface RunsTableProps {
   selectable?: boolean;
   /** Column headers sort the list; off when the order is fixed (search relevance). */
   sortable?: boolean;
+  /** Shows the input beside the name of the run, for a table without an input column. */
+  inputWithName?: boolean;
   rowHref?: (id: string) => string;
   /** A second line under each row spanning every column, such as why a search result matched. */
   renderDetail?: (row: RunListRow) => ReactNode;
@@ -77,7 +79,7 @@ function Cell({ cell, className, mono = true }: { cell: CellText; className?: st
 
 export function RunsTable(props: RunsTableProps) {
   const { rows, total, columns: chosenColumns, density, filters, shortIds, selected, activeIndex, flashIds, hasMore, loadingMore, loadMoreError, scrollRef, gridRef } = props;
-  const { label = "Runs", selectable = true, sortable = true, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, onNarrowHiddenChange, onRowMenu } = props;
+  const { label = "Runs", selectable = true, sortable = true, inputWithName = false, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, onNarrowHiddenChange, onRowMenu } = props;
   const lineHeight = ROW_HEIGHT[density];
   const rowHeight = lineHeight + (renderDetail ? detailHeight : 0);
   const [viewport, setViewport] = useState({ top: 0, height: 800, width: 0 });
@@ -256,6 +258,7 @@ export function RunsTable(props: RunsTableProps) {
               rowHeight={rowHeight}
               lineHeight={lineHeight}
               selectable={selectable}
+              inputWithName={inputWithName}
               href={rowHref(row.id)}
               detail={renderDetail?.(row)}
               shortId={shortIds.get(row.id) ?? row.id}
@@ -287,13 +290,14 @@ export function RunsTable(props: RunsTableProps) {
   );
 }
 
-function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, href, detail, shortId, selected, active, flash, maxDuration, onMenu, onClick, onToggle }: {
+function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, inputWithName, href, detail, shortId, selected, active, flash, maxDuration, onMenu, onClick, onToggle }: {
   row: RunListRow;
   index: number;
   columns: readonly RunsTableColumn[];
   rowHeight: number;
   lineHeight: number;
   selectable: boolean;
+  inputWithName: boolean;
   href: string;
   detail: ReactNode;
   shortId: string;
@@ -350,9 +354,10 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
           case "run":
             return (
               <div key={column} role="gridcell" className="rp-run-cell flex min-w-0 items-center gap-2 overflow-hidden px-2">
-                <Link to={href} tabIndex={-1} data-run-name className="min-w-0 flex-[1_1_auto] truncate font-medium text-rp-ink hover:text-rp-blue hover:underline" onClick={event => event.stopPropagation()}>
+                <Link to={href} tabIndex={-1} data-run-name className={cn("min-w-0 truncate font-medium text-rp-ink hover:text-rp-blue hover:underline", inputWithName && row.input_preview ? "flex-[0_1_auto]" : "flex-[1_1_auto]")} onClick={event => event.stopPropagation()}>
                   {name}
                 </Link>
+                {inputWithName && row.input_preview && <span data-run-input className="min-w-0 flex-[1_1_0] truncate text-[12px] text-rp-ink-muted" title={row.input_preview}>{row.input_preview}</span>}
                 <span data-run-short-id className="rp-run-short-id min-w-[5ch] max-w-[9ch] flex-[0_4_auto] truncate font-mono text-[11px] text-rp-ink-subtle" title={row.id}>{shortId}</span>
                 {sample && <span className="shrink-0 rounded-sm border border-rp-line px-1 font-mono text-[11px] uppercase leading-4 tracking-[0.06em] text-rp-ink-subtle">Sample</span>}
               </div>
@@ -372,7 +377,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
           case "steps":
             return <div key={column} role="gridcell" className="px-2 text-right font-mono text-[12px] tabular-nums text-rp-ink" title={`${row.span_count ?? 0} captured steps`}>{row.span_count ?? 0}</div>;
           case "duration": {
-            const cell = durationCell(row, status.status === "live" || status.status === "quiet" ? "Still running" : "Duration unknown: the run has no finished steps");
+            const cell = durationCell(row, status.status === "live" || status.status === "quiet" ? "Still running" : "Duration unknown: the run never recorded its end");
             const share = row.duration_ms !== null && maxDuration > 0 ? row.duration_ms / maxDuration : 0;
             return (
               <div key={column} role="gridcell" className="rp-duration-cell flex min-w-0 items-center justify-end gap-2 px-2 text-[12px]">

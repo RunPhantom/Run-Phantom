@@ -153,6 +153,22 @@ test("a name with a space can be typed, and spaces around it are dropped", async
   await expect(row(page, 1)).toContainText("Your own check ledger matches order passes");
 });
 
+test("a case is named after its first check until someone names it", async ({ page, request, runPhantom: { url } }) => {
+  await captureRefund(request, url, "twice");
+  await page.goto(newCase(url, "twice"));
+  const name = page.getByRole("textbox", { name: "Case name", exact: true });
+  await expect(name).toHaveValue(/^issue_refund is called at most once/);
+  await row(page, 1).getByRole("button", { name: /^Remove check/ }).click();
+  await expect(name).toHaveValue("");
+  const check = await addCheck(page, "Response does not contain some text");
+  await expect(check.getByRole("textbox", { name: "Text", exact: true })).toBeFocused();
+  await page.keyboard.type("sorry");
+  await expect(name).toHaveValue("Response does not contain “sorry”");
+  await name.fill("Never says sorry");
+  await addCheck(page, "No step fails");
+  await expect(name).toHaveValue("Never says sorry");
+});
+
 test("the whole case can be written with the keyboard", async ({ page, request, runPhantom: { url } }) => {
   await captureRefund(request, url, "good");
   await page.goto(newCase(url, "good"));

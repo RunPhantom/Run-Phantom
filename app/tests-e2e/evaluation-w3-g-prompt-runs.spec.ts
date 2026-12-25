@@ -237,6 +237,40 @@ test("the form follows a dataset that changes elsewhere", async ({ page, local: 
   await expect(page.getByRole("figure")).toContainText("new text", { timeout: 15_000 }); await expect(page.getByText("1 case, revision 2")).toBeVisible();
 });
 
+test("an open form never moves to another dataset by itself", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"), first = await dataset(page, url, "Refund questions", [{ name: "One", input: "first text", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); const select = page.getByRole("combobox", { name: "Dataset", exact: true }), limit = page.getByLabel("Cost limit (USD)"), send = page.getByRole("button", { name: "Send 1 prompt", exact: true });
+  await limit.fill("1"); await expect(send).toBeEnabled(); const other = await dataset(page, url, "Order questions", [1, 2, 3].map(index => ({ name: `Order ${index}`, input: `other ${index}`, rules: [says("Controlled")] })));
+  await expect(select.getByRole("option", { name: "Order questions" })).toHaveCount(1, { timeout: 15_000 }); await expect(select).toHaveValue(first.datasetId); await expect(page.getByRole("figure")).toContainText("first text"); await expect(limit).toHaveValue("1"); await expect(send).toBeEnabled();
+  const removed = await page.request.delete(`${url}/api/evaluations/datasets/${first.datasetId}`); expect(removed.ok()).toBe(true);
+  await expect(page.getByRole("alert")).toContainText("The dataset you chose was removed", { timeout: 15_000 }); await expect(limit).toHaveValue("0"); await expect(select).toHaveValue(""); await expect(page.getByRole("button", { name: /^Send/ })).toBeDisabled(); await look(page, "dataset-removed");
+  await select.selectOption(other.datasetId); await expect(page.getByRole("alert")).toHaveCount(0); await expect(page.getByText("3 calls")).toBeVisible(); await expect(limit).toHaveValue("0");
+});
+
+test("applied checks stay on their case, and say when it is gone", async ({ page, local: { url } }) => {
+  await prompt(page, url, "Greeting", "Say hello"); const steps: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: { toolPath: true } }, mine = await dataset(page, url, "Mine", [{ name: "Greets", input: "x", rules: [says("Controlled"), steps] }]);
+  await page.goto(`${url}/prompts`); await page.getByRole("button", { name: "Greeting Revision 1", exact: true }).click(); await page.getByRole("button", { name: "Compare models", exact: true }).click(); const workspace = page.getByTestId("comparison-workspace"), select = workspace.getByRole("combobox", { name: "Dataset", exact: true });
+  await workspace.getByLabel("gpt-4.1", { exact: false }).check(); const compare = async () => { await workspace.getByRole("button", { name: "Run comparison", exact: true }).click(); await page.getByRole("button", { name: "Confirm run comparison", exact: true }).click(); await expect(select).toBeVisible(); };
+  await compare(); await workspace.getByRole("button", { name: "Apply 2 checks", exact: true }).click(); await expect(page.getByRole("article", { name: "Checks for gpt-4.1" })).toContainText("This one reads tool steps, and a prompt has none.");
+  const newer = await dataset(page, url, "Newer", [{ name: "Other", input: "y", rules: [says("Controlled")] }]); await page.getByRole("button", { name: "Write", exact: true }).click(); await page.waitForTimeout(2100); await page.getByRole("button", { name: "Compare models", exact: true }).click(); await workspace.getByLabel("gpt-4.1", { exact: false }).check(); await compare();
+  await expect(select.getByRole("option", { name: "Newer" })).toHaveCount(1); await expect(select).toHaveValue(mine.datasetId); await expect(workspace.getByText("is gone, so another one is shown")).toHaveCount(0);
+  const removed = await page.request.delete(`${url}/api/evaluations/datasets/${mine.datasetId}`); expect(removed.ok()).toBe(true); await page.getByRole("button", { name: "Write", exact: true }).click(); await page.waitForTimeout(2100); await page.getByRole("button", { name: "Compare models", exact: true }).click(); await workspace.getByLabel("gpt-4.1", { exact: false }).check(); await compare();
+  await expect(workspace.getByText("The dataset that you used before is gone, so another one is shown.")).toBeVisible(); await select.selectOption(newer.datasetId).catch(() => undefined); await look(page, "checks-dataset-gone");
+});
+
+test("opening a revision and filling in a prompt keep the keyboard focus", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "Hello"); await revise(page, url, source, "Hello again"); await page.goto(`${url}/prompts?prompt=${source.id}`);
+  for (const name of ["Revision 1", "Revision 2"]) { const button = page.getByRole("region", { name: "Prompt history" }).getByRole("button", { name, exact: true }); await button.focus(); await page.keyboard.press("Enter"); await expect(button).toHaveAttribute("aria-pressed", "true"); await expect(button).toBeFocused(); }
+  const compile = page.getByRole("button", { name: "Compile revision 2", exact: true }); await compile.focus(); await page.keyboard.press("Enter"); await expect(page.getByTestId("prompt-compiled")).toHaveText("Hello again"); await expect(compile).toBeFocused();
+});
+
+test("a prompt run whose answers all passed is not shown as unchecked", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt"); await page.getByRole("link", { name: "Open results" }).click();
+  await expect(page.getByText("All cases passed", { exact: true })).toBeVisible(); await expect(page.getByText("Could not check", { exact: true })).toHaveCount(0); await expect(page.getByText("Prompt run", { exact: true })).toBeVisible(); await look(page, "all-passed");
+  await page.goto(`${url}/evaluations/experiments`); await expect(page.getByRole("row", { name: /Refund reply · revision 1/ })).toContainText("All cases passed");
+});
+
 test("watching agents is not disturbed by a prompt run over many cases", async ({ page, local: { url } }) => {
   const source = await prompt(page, url, "Refund reply", "{{message}}"), saved = await dataset(page, url, "Questions", Array.from({ length: 40 }, (_, index) => ({ name: `Case ${index}`, input: `question ${index}`, rules: [says("refunded")] })));
   const agent = async (id: string, input: string) => { await post(page, `${url}/api/import-run`, { format: "runphantom-trace/v1", run: { id, name: "Support agent", started_at: Date.now(), last_updated_at: Date.now() }, spans: [{ id: `${id}-root`, run_id: id, name: "Support agent", span_type: "AGENT_ROOT", status: "ERROR", input_payload: input, output_payload: "Order received.", attributes: "{}", start_time_ms: 1, end_time_ms: 2, duration_ms: 1 }], liveEvents: [], annotations: [] }); };

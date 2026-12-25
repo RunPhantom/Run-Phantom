@@ -135,6 +135,17 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     searchRef.current?.focus({ preventScroll: true });
   }, [setActiveIndex, setParams]);
 
+  // Enter moves on to the results once they are there. With none, or after more typing, the field keeps the focus.
+  const [submitted, setSubmitted] = useState<string | null>(null), committedFilters = useRef(filtersKey);
+  useEffect(() => {
+    // The table starts to load only after the render that brings new filters, so that render still has the old rows.
+    const settled = committedFilters.current === filtersKey && !data.refreshing && data.status !== "loading";
+    committedFilters.current = filtersKey;
+    if (submitted === null || !settled || (filters.q ?? "") !== submitted) return;
+    setSubmitted(null);
+    if (rows.length && document.activeElement === searchRef.current && searchRef.current?.value.trim() === submitted) gridRef.current?.focus({ preventScroll: true });
+  }, [data.refreshing, data.status, filters.q, filtersKey, rows, submitted]);
+
   const openMenu = useCallback((row: RunListRow) => setMenu(previous => previous?.id === row.id ? null : row), []);
   const open = useCallback((id: string) => navigate(runPath(id)), [navigate]);
 
@@ -289,6 +300,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             searchRef={searchRef}
             onChange={setFilters}
             onClear={clearFilters}
+            onSubmit={text => { if (isMobile && text !== null) searchRef.current?.blur(); else setSubmitted(text); }}
             trailing={isMobile ? viewActions : undefined}
           />
           {!isMobile && (
