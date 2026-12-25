@@ -59,6 +59,7 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
   const decision = result?.decision ?? "noDecision", reasons = result?.reasons ?? report.gate.reasons;
   const lines = [`Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`];
   if (report.changedRuns?.length) lines.push("", changedNote(report.changedRuns));
+  if (report.baselineFile) lines.push("", `Compared with the baseline file that was approved on ${new Date(report.baselineFile.approvedAt).toISOString().slice(0, 10)}.`);
   if (evidence && evidence.passes > 1) lines.push("", `Each case ran ${evidence.passes} times. The requirements below count every run.`);
   if (evidence?.removedCases.length) lines.push("", `${removedSentence(evidence.removedCases.length)}. The JSON and JUnit reports name them.`);
   if (evidence && result?.requirements.length) {

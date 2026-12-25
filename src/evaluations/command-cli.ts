@@ -8,12 +8,13 @@ import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-ver
 import { commandEnvironment, shellEnvironment } from "./command-environment";
 import { CommandProcess, findProgram, type Exit } from "./command-process";
 import { COMMAND_LIMITS as C, type CommandEnd, type CommandSession, type CommandSessionRequest } from "./command-run-protocol";
-import { apply, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, sayJudges, Stop, stop, stopLate, type Flags, type Kind, type ReportFormat } from "./cli";
+import { requireBaseline } from "./baseline-file-disk";
+import { apply, approvedHere, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, sayJudges, sayWhichBaseline, Stop, stop, stopLate, type Flags, type Kind, type ReportFormat } from "./cli";
 import { decimalSum } from "./decimal";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import { tightenGate } from "./gate";
 import type { CodeChangeView } from "./fix-loop-protocol";
-import { EVALUATION_LIMITS, type Baseline, type DatasetCase, type DatasetRevision, type Experiment, type GatePolicy, type JudgeConsent, type SyncResult } from "./protocol";
+import { EVALUATION_LIMITS, type DatasetCase, type DatasetRevision, type Experiment, type GatePolicy, type JudgeConsent, type SyncResult } from "./protocol";
 import { isMustPass } from "./tag-results";
 import { EvaluationError } from "./validation-primitives";
 
@@ -48,7 +49,8 @@ OPTIONS
     --apply                Save the file as a new revision when the saved dataset differs from it.
     --allow-judges, --max-judge-calls N, --max-judge-cost-usd X
                            Allow checks that use a model judge. They have their own limit.
-    --baseline             approved, or the ID of an earlier experiment.
+    --baseline             file for the baseline file beside the dataset file, which works on every machine,
+                           approved for the one approved on this machine, or the ID of an earlier experiment.
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
     --format, --output     Write a json, junit or markdown report. Without --output it goes to standard output, and everything
@@ -288,7 +290,6 @@ const how = ({ exitCode, signal }: Extract<Exit, { started: true }>, timedOut: b
 
 const OTHER_BASELINE = "give the ID of an earlier experiment";
 
-const approvedBaseline = async (daemon: Daemon, datasetId: string) => (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null);
 /** What is different in the code explains a changed result better than anything else that is known here. */
 async function printCodeChange(daemon: Daemon, baseline: string | undefined, candidate: string): Promise<void> {
   const change = baseline && await daemon.find<CodeChangeView>(`${EVALUATIONS}/code-changes?${new URLSearchParams({ baseline, candidate })}`).catch(() => null);
@@ -316,16 +317,17 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   const rubrics = chosen.reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0), runs = (chosen.length - silent.length) * plan.runs;
   if (rubrics && !plan.judges) stop(`${plural(rubrics, "check")} in this file ${rubrics === 1 ? "uses" : "use"} a model judge. Add --allow-judges, --max-judge-calls and --max-judge-cost-usd to allow it.`);
   if (!runs) stop("None of these cases has an input, so there is nothing to send to your command.");
+  const file = plan.baseline === "file" ? await requireBaseline(flags.file, dataset) : null;
   await daemon.connect();
   const preview = await daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset });
   printDifference(preview);
   if (preview.datasetId !== null && differs(preview) && !flags.on.has("--apply")) stop("The saved dataset differs from the file. Add --apply to save the file as a new revision, or update the file.");
 
   // A baseline that does not exist must be found before anything is saved or started.
-  if (plan.baseline) {
+  if (plan.baseline && !file) {
     if (plan.baseline !== "approved" && !await daemon.find(`${EVALUATIONS}/experiments/${encodeURIComponent(plan.baseline)}`)) stop("The baseline experiment does not exist on this machine.");
     if (plan.baseline === "approved" && preview.datasetId === null) stop(`This dataset is new, so it has no approved baseline yet. Leave out --baseline the first time.`);
-    if (plan.baseline === "approved" && !await approvedBaseline(daemon, preview.datasetId!)) stop(`This machine has no approved baseline for this dataset. Approve one in the app, or ${OTHER_BASELINE}.`);
+    if (plan.baseline === "approved" && !await approvedHere(daemon, preview.datasetId!)) stop(`This machine has no approved baseline for this dataset. Approve one in the app, or ${OTHER_BASELINE}, or use --baseline file.`);
   }
 
   say(); say(`${dataset.name}: ${plural(chosen.length, "case")}${wantedKeys ? ` of ${dataset.cases.length}` : ""}, ${plural(runs, "run")} of your command`);
@@ -344,17 +346,18 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   const datasetId = (differs(preview) ? await apply(daemon, dataset, preview) : preview).datasetId!;
   const revision = await daemon.read<DatasetRevision>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}`);
   if (preview.fromVersion !== null && !differs(preview) && revision.version !== preview.fromVersion) stop("The dataset changed while this command ran. Run it again.");
-  const baseline = plan.baseline && await findBaseline(daemon, plan.baseline, revision, OTHER_BASELINE), cases = wantedKeys ? revision.cases.filter(item => item.key !== undefined && wantedKeys.has(item.key)) : revision.cases;
+  const baseline = file ?? (plan.baseline && await findBaseline(daemon, plan.baseline, revision, OTHER_BASELINE)), cases = wantedKeys ? revision.cases.filter(item => item.key !== undefined && wantedKeys.has(item.key)) : revision.cases;
   say();
   const runner = new Runner(daemon, plan, { program: found.path, args: words.slice(1), cwd, env }, cases.filter(item => item.input !== null), interrupt);
   const { session, early } = await runner.run({ datasetId, version: revision.version, datasetHash: revision.hash, label: commandLabel(words), runsPerCase: plan.runs, minPassing: plan.needs, traceWaitMs: plan.traceWaitMs, ...(plan.traceWaitFull ? { traceWaitFull: true as const } : {}),
     ...(wantedKeys ? { caseIds: cases.map(item => item.id) } : {}), ...(rubrics && plan.judges ? { judgeConsent: plan.judges } : {}) });
   say();
-  const code = await decide(daemon, { experimentIds: session.experimentIds, baseline, policy, format: plan.format, output: plan.output, confirm: async () => {
+  const code = await decide(daemon, { experimentIds: session.experimentIds, baseline, policy, format: plan.format, output: plan.output, compared: () => sayWhichBaseline(daemon, flags.file, datasetId, plan.baseline, file), confirm: async () => {
     const { lateCases } = await daemon.read<CommandSession>(`${SESSIONS}/${session.id}`);
     if (lateCases.length) stopLate(lateCases, plan);
   } });
-  if (baseline) await printCodeChange(daemon, baseline === "approved" ? (await approvedBaseline(daemon, datasetId))?.experimentId : baseline, session.experimentIds[0]);
+  // The file does not say which code it was approved for. Git does.
+  if (typeof baseline === "string" && baseline) await printCodeChange(daemon, baseline === "approved" ? (await approvedHere(daemon, datasetId))?.experimentId : baseline, session.experimentIds[0]);
   if (early !== null) say(`Stopped early. ${early}`);
   say(`Open the result: ${daemon.origin}/evaluations/experiments/${session.experimentIds.at(-1)}`);
   interrupt.throwIfStopped();

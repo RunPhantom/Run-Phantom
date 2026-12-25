@@ -1,5 +1,5 @@
 import { apiJson, jsonInit } from "./request";
-import type { DatasetOverview, MarkedCaseHistory, RefusalCode, ReleaseView } from "../../../src/evaluations/experiments-protocol";
+import type { DatasetOverview, MarkedCaseHistory, RefusalCode, ReleaseView, SavedBaselineFile } from "../../../src/evaluations/experiments-protocol";
 import type { ApproveBaselineRequest, Baseline, DatasetHistory, Experiment, GatePolicy, RegradePlan, RegradeRequest } from "../../../src/evaluations/protocol";
 
 export type { DatasetOverview, MarkedCaseHistory, MarkedHistoryEntry, ReleaseView } from "../../../src/evaluations/experiments-protocol";
@@ -32,6 +32,7 @@ export const experimentsApi = {
   regrade,
   baselines: (datasetId: string, signal?: AbortSignal) => apiJson<Baseline[]>(`${dataset(datasetId)}/baselines`, fresh(signal)),
   approve: (datasetId: string, request: ApproveBaselineRequest) => apiJson<Baseline>(`${dataset(datasetId)}/baselines`, jsonInit("POST", request)),
+  baselineFile: (datasetId: string, approvedBy = "") => apiJson<SavedBaselineFile>(`${dataset(datasetId)}/baselines/current/file${approvedBy.trim() ? `?${new URLSearchParams({ approvedBy })}` : ""}`, fresh()),
   endBaseline: (datasetId: string) => done(`${dataset(datasetId)}/baselines/current`),
   gate: (datasetId: string, signal?: AbortSignal) => apiJson<{ gate: GatePolicy | null }>(`${dataset(datasetId)}/gate`, fresh(signal)),
   saveGate: (datasetId: string, gate: GatePolicy) => apiJson<GatePolicy>(`${dataset(datasetId)}/gate`, jsonInit("PUT", gate)),

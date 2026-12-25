@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatasetFileV2, DatasetRevision, ExecutionBatch, Rule } from "../../src/evaluations/protocol";
@@ -35,6 +35,8 @@ async function expectCode(code: number, args: string[], text: RegExp) {
   assert.match(result.out + result.err, text);
   return result;
 }
+/** Moves the approval of this machine into the past, as on a machine that has not seen the newest one. */
+const ageApproval = () => { db().query("UPDATE evaluation_baselines SET approved_at=approved_at-86400000 WHERE ended_at IS NULL").run(); };
 const revisions = async () => (await api<Array<{ latestVersion: number }>>("/api/evaluations/datasets")).map(item => item.latestVersion);
 
 await play({
@@ -133,6 +135,59 @@ await play({
     db().query("UPDATE evaluation_experiments SET summary=json_set(summary,'$.error','Interrupted by daemon restart') WHERE id=?").run(await regrade("Second"));
     const sent = calls.length;
     await expectCode(2, [...GO, "--baseline", "approved"], /Regrade it in the app first/);
+    assert.equal(calls.length, sent);
+  },
+
+  async repository() {
+    // Order 2 fails and is accepted, which the gate of the file allows.
+    const value = file(3, {}, { gate: { minPassRate: 0.5, mustPassTags: [] } }), kept = path.join(directory, "refunds.baseline.json"), SAVE = ["baseline", target]; save(value);
+    let wrong = ["Order 2"];
+    agent.reply = answer(body => wrong.includes(body.userMessage) ? "no" : "ok");
+    const datasets = () => api<Array<{ id: string }>>("/api/evaluations/datasets");
+    const approve = async (more = {}) => {
+      const [{ id }] = await datasets(), revision = await api<DatasetRevision>(`/api/evaluations/datasets/${id}`), saved = await run(revision);
+      await api(`/api/evaluations/datasets/${id}/baselines`, 201, { version: revision.version, experimentId: saved.experimentIds[0], acceptFailures: true, ...more });
+    };
+    const fresh = async () => { for (const { id } of await datasets()) await api(`/api/evaluations/datasets/${id}`, 204, undefined, "DELETE"); };
+
+    await expectCode(2, SAVE, /This machine has no dataset with the key/);
+    await expectCode(1, GO, /Without a baseline, every case must pass/);
+    await expectCode(2, SAVE, /This machine has no approved baseline/);
+    await approve({ note: "First" });
+    // Nothing is written without a clear yes.
+    await expectCode(0, SAVE, /does not exist yet\.\nNothing was written/); assert.equal(existsSync(kept), false);
+    await expectCode(0, [...SAVE, "--apply", "--approved-by", "Dana"], /Saved .*refunds\.baseline\.json/);
+    const text = readFileSync(kept, "utf8");
+    await expectCode(0, [...SAVE, "--apply"], /already holds this baseline/); assert.equal(readFileSync(kept, "utf8"), text);
+    for (const secret of ["Order 1", "Case 1", "local", directory, os.hostname(), (await datasets())[0].id]) assert.equal(text.includes(secret), false, secret);
+
+    // The same decisions here and on a machine that has never seen this dataset.
+    const answers: Array<[string[], number, RegExp]> = [[["Order 2"], 0, /Passed\. 2 of 3 cases passed and no result got worse\. 1 case also failed/], [["Order 1"], 1, /Blocked\. 1 regression/], [[], 0, /Passed\. All 3 cases passed/]];
+    for (const baseline of ["approved", "file"]) {
+      if (baseline === "file") await fresh();
+      for (const [broken, code, words] of answers) { wrong = broken; await expectCode(code, [...GO, "--baseline", baseline], words); }
+    }
+    const output = path.join(directory, "with-file.md"), shown = await expectCode(0, [...GO, "--baseline", "file", "--format", "markdown", "--output", output], /Baseline: .*refunds\.baseline\.json, approved \d{4}-\d\d-\d\d by Dana\.\nPassed/);
+    assert.match(readFileSync(output, "utf8"), /Compared with the baseline file that was approved on/); assert.doesNotMatch(readFileSync(output, "utf8") + shown.out, /Dana/);
+    // Neither baseline stands in for the other, and the one that is left out is named.
+    await expectCode(2, [...GO, "--baseline", "approved"], /This machine has no approved baseline/);
+    await expectCode(0, GO, /refunds\.baseline\.json was not used\. Add --baseline file/);
+    wrong = ["Order 1"]; await approve(); wrong = [];
+    await expectCode(0, [...GO, "--baseline", "file"], /This machine has another approved baseline, which was not used/);
+    await expectCode(0, [...GO, "--baseline", "approved"], /Baseline: the one approved on this machine.*refunds\.baseline\.json was not used/);
+
+    // A newer approval in the file is never replaced by an older one, and each changed verdict is named.
+    await expectCode(0, SAVE, /changed {2}case-1, from pass to fail\n {2}changed {2}case-2, from fail to pass/); assert.equal(readFileSync(kept, "utf8"), text);
+    await expectCode(0, [...SAVE, "--apply"], /Saved/); const newer = readFileSync(kept, "utf8");
+    ageApproval(); await expectCode(2, [...SAVE, "--apply"], /holds a newer approval/); assert.equal(readFileSync(kept, "utf8"), newer);
+
+    // Without a baseline that fits, nothing is sent.
+    const sent = calls.length;
+    for (const [change, words] of [
+      [() => writeFileSync(kept, newer.replace('"fail"', '"pass"')), /edited or is damaged/], [() => writeFileSync(kept, newer.slice(0, -40)), /not valid JSON/],
+      [() => writeFileSync(kept, newer.replace("baseline/v1", "baseline/v0")), /has the format/], [() => rmSync(kept), /There is no baseline file at/],
+      [() => { writeFileSync(kept, newer); value.cases[0].input = "Order 9"; save(value); }, /has changed since the baseline file was approved/], [() => { value.cases.pop(); save(value); }, /removed: case-3/],
+    ] as const) { change(); await expectCode(2, [...GO, "--apply", "--baseline", "file"], words); }
     assert.equal(calls.length, sent);
   },
 

@@ -2,17 +2,23 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDrizzleDb } from "../db";
 import { evaluation_baselines as baselines, evaluation_datasets as datasets } from "../db/schema";
+import { baselineFileOf, baselineFileProblem, baselineSide, formatBaselineFile, parseBaselineFile, singleLine } from "./baseline-file";
 import { foldPasses, sideProblems } from "./batch-fold";
 import { COMPARISON_PROBLEMS, comparisonProblem, type ComparisonProblem, type ComparisonSide } from "./compare-new-cases";
+import { exportFile } from "./dataset-file-store";
 import { evaluatorVersion } from "./evaluator-versions";
+import type { SavedBaselineFile } from "./experiments-protocol";
 import { gatePolicyProblem } from "./gate-policy";
 import { EVALUATION_LIMITS as L, type ApproveBaselineRequest, type Baseline, type Experiment, type GatePolicy } from "./protocol";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { planRegrade } from "./regrade";
 import { sanitizeSnapshotText } from "./snapshot";
+import type { EvaluationReport } from "./report";
+import type { EvaluationService } from "./service";
 import * as store from "./store";
 import { boundedText, EvaluationError, fields, object, parseId, parseVersion } from "./validation";
 
+const OWN_BASELINE = "This experiment is the approved baseline. Choose another one to compare with it.";
 const safeText = (text: string) => sanitizeSnapshotText(text).value ?? "[UNAVAILABLE]";
 const fromRow = (row: typeof baselines.$inferSelect): Baseline => ({ id: row.id, datasetId: row.dataset_id, version: row.version, hash: row.hash, experimentId: row.experiment_id,
   note: row.note, knownFailures: row.known_failures, approvedAt: row.approved_at, endedAt: row.ended_at });
@@ -72,6 +78,28 @@ export function approveBaseline(datasetId: string, value: unknown): Baseline {
   return fromRow(row);
 }
 
+/** The approved baseline as a file for a repository. Only reads: whoever asked writes the text where it belongs. */
+export function exportBaseline(datasetId: string, approvedBy?: unknown): SavedBaselineFile {
+  const name = approvedBy === undefined ? undefined : singleLine(approvedBy, "The name of who approved it").trim();
+  if (name !== undefined && safeText(name) !== name) throw new EvaluationError("The name of who approved it contains credentials or unavailable data");
+  store.datasetSettings(parseId(datasetId));
+  const baseline = currentBaseline(datasetId);
+  if (!baseline) throw new EvaluationRefusal("noBaseline", "This machine has no approved baseline for this dataset. Approve a finished experiment in the app first.");
+  const experiment = store.getExperiment(baseline.experimentId), problem = approvalProblem(experiment);
+  if (problem) throw new EvaluationError(`The approved baseline can no longer be used. ${problem}`, 409);
+  const dataset = exportFile(datasetId);
+  return { baselineId: baseline.id, fileName: `${dataset.key}.baseline.json`, text: formatBaselineFile(baselineFileOf(experiment, dataset, store.getRevision(datasetId), { ...baseline, approvedBy: name })) };
+}
+
+/** The report of an experiment against the baseline file of a repository. Saves nothing. */
+export function reportWithFile(service: EvaluationService, id: string, value: unknown): EvaluationReport {
+  const file = parseBaselineFile(value), { datasetId, datasetVersion } = store.getExperiment(parseId(id)), { approvedAt, approvedBy, digest } = file;
+  if (currentBaseline(datasetId)?.experimentId === id) throw new EvaluationError(OWN_BASELINE, 409);
+  const problem = baselineFileProblem(file, exportFile(datasetId, datasetVersion));
+  if (problem) throw new EvaluationError(problem, 409);
+  return { ...service.reportWith(id, baselineSide(file, store.getRevision(datasetId, datasetVersion))), baselineFile: { approvedAt, ...(approvedBy ? { approvedBy } : {}), digest } };
+}
+
 export function endBaseline(datasetId: string): void {
   store.datasetSettings(parseId(datasetId));
   if (!getDrizzleDb().update(baselines).set({ ended_at: Date.now() }).where(current(datasetId)).returning({ id: baselines.id }).all().length) {
@@ -102,7 +130,7 @@ const currentChecks = ({ results }: Experiment) => results.every(({ checks, case
 export function approvedFor(candidateId: string): string {
   const candidate = store.getExperiment(parseId(candidateId)), baseline = currentBaseline(candidate.datasetId);
   if (!baseline) throw new EvaluationRefusal("noBaseline", "This dataset has no approved baseline.");
-  if (baseline.experimentId === candidateId) throw new EvaluationError("This experiment is the approved baseline. Choose another one to compare with it.", 409);
+  if (baseline.experimentId === candidateId) throw new EvaluationError(OWN_BASELINE, 409);
   const approved = store.getExperiment(baseline.experimentId), right = sideOf(candidate), problem = comparisonProblem(sideOf(approved), right);
   if (problem === null || !REGRADE_SOLVES.has(problem)) return approved.id;
   if (candidate.datasetVersion < approved.datasetVersion) {

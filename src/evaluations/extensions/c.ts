@@ -1,5 +1,5 @@
 import type { Request, Response, Router } from "express";
-import { approveBaseline, approvalProblem, endBaseline, listBaselines, resolveBaseline, setGate } from "../baselines";
+import { approveBaseline, approvalProblem, endBaseline, exportBaseline, listBaselines, resolveBaseline, setGate } from "../baselines";
 import { caseHistory, datasetHistory, forgetHistory, parseLimit } from "../case-history";
 import type { ReleaseView } from "../experiments-protocol";
 import { forgetOverview, overview } from "../overview";
@@ -38,6 +38,7 @@ export const createCExtension: CreateExtension = ({ evaluations }) => {
       change("post", "/experiments/:id/regrade", 202, req => startRegrade(evaluations, id(req), req.body));
       get("/experiments/:id/release", req => release(id(req), req.query.baseline));
       get("/datasets/:id/baselines", req => listBaselines(id(req)));
+      get("/datasets/:id/baselines/current/file", req => exportBaseline(id(req), req.query.approvedBy));
       change("post", "/datasets/:id/baselines", 201, req => approveBaseline(id(req), req.body));
       change("delete", "/datasets/:id/baselines/current", 204, req => endBaseline(id(req)));
       get("/datasets/:id/gate", req => ({ gate: store.datasetSettings(id(req)).gate }));
