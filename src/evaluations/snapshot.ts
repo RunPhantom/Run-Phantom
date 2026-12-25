@@ -14,7 +14,7 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
-import { askedCalls, asksFor, framedInput, handoffTool, isGraphState } from "./framework-tools";
+import { askedCalls, asksFor, framedInput, graphStepsWithoutAgents, handoffTool } from "./framework-tools";
 import { authorOf } from "./stated-reply";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
@@ -204,9 +204,10 @@ function exceptionAt(receipt: string | null | undefined, onModelCall: boolean): 
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
-export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanId?: string): Snapshot {
+export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
-  if (spans.length > L.MAX_SPANS) throw new EvaluationError("Trace contains too many spans for evaluation", 413);
+  if (captured.length > L.MAX_SPANS) throw new EvaluationError("Trace contains too many spans for evaluation", 413);
+  const spans = graphStepsWithoutAgents(captured);
   if (outputSpanId !== undefined) parseId(outputSpanId);
   const parents = new Map<string, string | null>();
   for (const row of spans) {
@@ -343,7 +344,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   const agentsWith = (text: "input" | "output") => {
     // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
-    const own = agentRoots.filter((view) => view[text] !== null && !isGraphState(view.attrs, view[text]) && (agentRoots.length === 1 || !onlyInMessages(view, text)));
+    const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
     return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
   };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
@@ -376,7 +377,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       if (terminal.length === 1 && terminal[0].output !== null) {
         const author = authorOf(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
         if (author) { selected = author; source = "terminalGeneration"; }
-        else warn("The result of the run holds the texts of two model calls, and either can be the reply. Choose the response step.");
+        else warn("The result of the run does not show which model call wrote the reply. Choose the response step.");
       }
       else warn("It is not clear which step holds the reply of the agent. Choose the response step.");
     } else warn("Details of some steps are missing, so it is not clear which model call belongs to the main agent. Choose the response step.");
@@ -590,7 +591,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {
-    const definitions = deriveCapturedAgentDefinitions(spans, Math.min(remaining, AGENT_DEFINITION_LIMITS.metadataBytes));
+    const definitions = deriveCapturedAgentDefinitions(captured, Math.min(remaining, AGENT_DEFINITION_LIMITS.metadataBytes));
     if (definitions) snapshot.agentDefinitions = definitions;
   }
   addAgentContext(snapshot, context, L.MAX_SNAPSHOT);

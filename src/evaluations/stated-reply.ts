@@ -31,6 +31,7 @@ function read(value: unknown, found: Stated, depth = 0): Stated {
 }
 const parsed = (text: string): unknown => { if (/^[[{"]/.test(text)) try { return JSON.parse(text); } catch { /* It is the text itself. */ } return text; };
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const sameWords = (text: string) => wordsOf(text).join(" ");
 const RUN_OF_WORDS = 4;
 const runsOf = (text: string): string[] => { const words = wordsOf(text); return words.slice(RUN_OF_WORDS - 1).map((_, at) => words.slice(at, at + RUN_OF_WORDS).join(" ")); };
 /** Whether the state holds something of this text, such as its fields, a part of it or the text with sources added. */
@@ -53,7 +54,8 @@ function resultOf(value: unknown, depth = 0): string | null {
 /**
  * Which model call wrote the reply that a graph or a workflow states as its result. Its last call can have made a title or
  * checked the answer. `last` is kept unless the result is what another call wrote and holds nothing of the last one. Null
- * when the last text stands word for word beside that reply: it can be a title as well as the answer to a draft.
+ * when the last text stands word for word beside that reply: it can be a title as well as the answer to a draft. Null as well when
+ * no model call wrote the reply.
  */
 export function authorOf<T>(stated: string | null, last: T, calls: readonly T[], textOf: (call: T) => string | null): T | null {
   const whole = stated?.trim() ?? "", own = textOf(last)?.trim() ?? "";
@@ -61,7 +63,8 @@ export function authorOf<T>(stated: string | null, last: T, calls: readonly T[],
   const value = parsed(whole), state = read(value, { last: [], texts: [], keys: [] }), [end] = state.last;
   const said = state.last.length === 1 && end.byAgent && !end.asks ? end.text : state.last.length ? null : resultOf(value);
   const author = said && said !== own ? calls.filter((call) => call !== last && textOf(call)?.trim() === said).at(-1) : undefined;
-  if (!author) return last;
+  // A guard can put a text of its own in place of what the model wrote. Then no model call holds what the user read.
+  if (!author) return state.last.length && said && ![own, said].some((text, at, both) => sameWords(text).includes(sameWords(both[1 - at]))) && !leavesTrace(own, state) ? null : last;
   if (state.last.length && state.texts.includes(own)) return null;
   return state.last.length && leavesTrace(own, state) ? last : author;
 }

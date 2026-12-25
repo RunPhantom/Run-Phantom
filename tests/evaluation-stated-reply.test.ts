@@ -30,7 +30,7 @@ describe("a graph that states its reply and then makes a title", () => {
   test("cannot be checked when the title stands beside the messages", () => {
     const captured = titled(JSON.stringify({ messages: [human, ai(REPLY)], title: TITLE }));
     expect(captured.output).toMatchObject({ value: null, source: "unavailable" });
-    expect(captured.warnings.join(" ")).toContain("holds the texts of two model calls");
+    expect(captured.warnings.join(" ")).toContain("does not show which model call wrote the reply");
     expect(status(without("cannot be refunded"), captured)).toBe("inconclusive");
   });
   test("keeps the last call when the state holds something of it, or does not say which call replied", () => {

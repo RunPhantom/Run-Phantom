@@ -81,12 +81,21 @@ export function handoffTool(attributes: Fields, step: string): string | null {
     ? `transfer_to_${target.replace(/[^a-zA-Z0-9_]/gu, "_").toLowerCase()}` : null;
 }
 
-/**
- * Whether an agent step holds the whole state of a LangGraph graph. OpenInference writes that state as the input and the output of
- * every graph and node it takes for an agent. The question and the reply are single messages in it, and the model calls state them.
- */
-export function isGraphState(attributes: Fields, text: string | null): boolean {
-  if (attributes["otel.scope.name"] !== OPENINFERENCE || text === null) return false;
+/** Whether a text is the whole state of a LangGraph graph. OpenInference writes it as the input and the output of a graph and its nodes. */
+function isGraphState(text: unknown): boolean {
   const state = parse(text);
   return isObject(state) && Array.isArray(state.messages);
+}
+/**
+ * OpenInference calls every step of LangChain an agent whose name holds the word "agent". In a graph that says nothing about who does
+ * the work: the graph, one of its nodes, both or none can have such a name. All of them are read as plain steps then, so that the
+ * model calls and the state of the outermost step decide, whatever the names are.
+ */
+export function graphStepsWithoutAgents<T extends { span_type: string | null; attributes: string | null }>(steps: T[]): T[] {
+  const labelled = new Set(steps.filter(step => {
+    const attributes = step.span_type === "AGENT_ROOT" && step.attributes?.includes(OPENINFERENCE) ? parse(step.attributes) : null;
+    return isObject(attributes) && attributes["otel.scope.name"] === OPENINFERENCE;
+  }));
+  const inGraph = [...labelled].some(step => { const { "input.value": input, "output.value": output } = parse(step.attributes) as Fields; return isGraphState(input) || isGraphState(output); });
+  return inGraph ? steps.map(step => labelled.has(step) ? { ...step, span_type: "TRACE" } : step) : steps;
 }
