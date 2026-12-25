@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRequire } from "node:module";
 import { DatasetRows } from "../app/src/components/evaluations/EvaluationOverview";
-import { datasetRows, experimentRefreshInterval, experimentRows, percent, previousComparable, rowState } from "../app/src/components/evaluations/overview-model";
+import { datasetRows, experimentRefreshInterval, experimentRows, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
 import type { Dataset, ExperimentSummary } from "../src/evaluations/protocol";
 
 function experiment(id: string, overrides: Partial<ExperimentSummary> = {}): ExperimentSummary {
@@ -11,10 +11,6 @@ function experiment(id: string, overrides: Partial<ExperimentSummary> = {}): Exp
     summary: { total: 4, pass: 4, fail: 0, inconclusive: 0, passRate: 1 }, error: null, ...overrides,
   };
 }
-test("a prompt run whose checks all passed reads as passed, and one with an open check does not", () => {
-  const shown = (pass: number, inconclusive: number, origin?: "promptRun") => { const item = experiment("a", { origin, verdict: "inconclusive", summary: { total: 2, pass, fail: 0, inconclusive, passRate: pass / 2 } }); return rowState({ experiment: item, passes: [item] }).verdict; };
-  expect([shown(2, 0, "promptRun"), shown(1, 1, "promptRun"), shown(1, 0, "promptRun"), shown(2, 0)]).toEqual(["pass", "inconclusive", "inconclusive", "inconclusive"]);
-});
 const dataset = (id: string): Dataset => ({ id, name: id, latestVersion: 2, caseCount: 4, createdAt: 0 });
 const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
 const { renderToStaticMarkup } = appRequire("react-dom/server");

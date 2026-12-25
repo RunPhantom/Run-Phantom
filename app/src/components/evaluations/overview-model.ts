@@ -65,16 +65,11 @@ export function experimentRows(experiments: readonly ExperimentSummary[]): Exper
   });
 }
 
-/** A passing prompt run is stored as inconclusive so that it never decides a release, but its own checks did pass. */
-export const shownVerdict = ({ origin, verdict, summary }: Pick<ExperimentSummary, "origin" | "verdict" | "summary">): Status | null =>
-  origin === "promptRun" && verdict === "inconclusive" && summary.total > 0 && summary.pass === summary.total ? "pass" : verdict;
-
 export interface RowState { state: "active" | "completed" | "cancelled" | "stopped"; /** Null until the row has a result that counts. */ verdict: Status | null }
-export function rowState({ experiment }: ExperimentRow): RowState {
-  const { status, batchResult } = experiment;
+export function rowState({ experiment: { status, verdict, batchResult } }: ExperimentRow): RowState {
   if (batchResult) return batchResult.state === "finished" ? { state: "completed", verdict: batchResult.fail ? "fail" : batchResult.inconclusive || !batchResult.total ? "inconclusive" : "pass" }
     : { state: batchResult.state === "running" ? "active" : "stopped", verdict: null };
-  return status === "queued" || status === "running" ? { state: "active", verdict: null } : { state: status, verdict: status === "completed" ? shownVerdict(experiment) : null };
+  return status === "queued" || status === "running" ? { state: "active", verdict: null } : { state: status, verdict: status === "completed" ? verdict : null };
 }
 /** How a row with several passes reads. A batch that did not finish says so before any number. */
 export function batchText({ experiment, passes }: ExperimentRow): { status: string; rate: string; note: string | null } {
