@@ -79,7 +79,7 @@ describe("evaluation snapshot provenance", () => {
       const snapshot = snapshotRun(run, [span("generation", { parent_span_id: null, input_payload: null,
         attributes: JSON.stringify({ "ai.prompt.messages": JSON.stringify(messages) }) })]);
       expect(snapshot.input).toBeNull();
-      expect(snapshot.warnings.some((warning) => warning.includes("non-text"))).toBe(true);
+      expect(snapshot.warnings.some((warning) => warning.includes("more than text"))).toBe(true);
     }
   });
   test("supported adapter families reject discarded non-text content while preserving all-text input", () => {
