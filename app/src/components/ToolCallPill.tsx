@@ -6,6 +6,7 @@ import { argsPreview, displayPayload, fmt, trunc, tryJson } from "../utils/helpe
 import { getNormalizedTool, type Span } from "../utils/types";
 import { toolFailed } from "./conversation-steps";
 import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
+import { stepDurationMs } from "../../../src/step-time";
 
 function approxTokens(s: string | null | undefined): string | null {
   if (!s || s.length < 20) return null;
@@ -25,6 +26,7 @@ export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Sp
   const inResult = err && span.status !== "ERROR";
   const name = getNormalizedTool(span)?.name ?? span.name;
   const pending = span.status === "UNSET" && !span.end_time_ms;
+  const took = stepDurationMs(span);
   const icon = pending ? <Spinner style={{ marginRight: 3 }} /> : err ? <AlertCircle /> : <Check />;
   const preview = argsPreview(span.input_payload);
   const resultTokens = approxTokens(span.output_payload);
@@ -87,7 +89,7 @@ export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Sp
         {preview && (
           <span className="max-w-[220px] truncate text-[11px] font-normal text-rp-ink-muted" title={preview}>({preview})</span>
         )}
-        {span.duration_ms > 0 && <span className="rp-num ml-0.5 text-[11px] font-normal text-rp-ink-muted">{fmt(span.duration_ms)}</span>}
+        {!!took && <span className="rp-num ml-0.5 text-[11px] font-normal text-rp-ink-muted">{fmt(took)}</span>}
         {resultTokens && <span className="rp-num text-[11px] font-normal text-rp-ink-muted">{resultTokens}</span>}
         {inResult && <span className="text-[11px] font-normal">failed in its result</span>}
         <Chevron open={open} size={10} />
@@ -100,7 +102,7 @@ export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Sp
           <div className="flex items-center gap-2 border-b border-rp-line px-3 py-2">
             {err && <span className="rounded-sm bg-rp-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.08em] text-rp-danger">ERROR</span>}
             <span className={cn("font-mono text-[12px] font-medium", err ? "text-rp-danger" : "text-rp-ink")}>{name}</span>
-            {span.duration_ms > 0 && <span className="rp-meta">{fmt(span.duration_ms)}</span>}
+            {!!took && <span className="rp-meta">{fmt(took)}</span>}
             {resultTokens && <span className="rp-meta">{resultTokens}</span>}
           </div>
           {err && span.output_payload && (

@@ -87,6 +87,14 @@ describe("actual private TeamStore cost analytics", () => {
     db.exec("PRAGMA foreign_keys=ON"); db.query("DELETE FROM projects WHERE id=?").run(f.scope.projectId); db.close();
     expect(() => f.store.pricingAnalytics(f.scope, f.request)).toThrow("Resource not found");
   });
+  test("a project with more steps than a shared service can add up is refused", () => {
+    const f = team(); f.ingest();
+    const persisted = new Database(join(f.directory, "team.sqlite"));
+    const span = persisted.query("SELECT * FROM spans WHERE project_id=?").get(f.scope.projectId) as Record<string, string | number | null>, names = Object.keys(span);
+    const insert = persisted.query(`INSERT INTO spans(${names.join(",")}) VALUES(${names.map(() => "?").join(",")})`);
+    try { persisted.transaction(() => { for (let i = 0; i < ANALYTICS_LIMITS.teamSpans; i++) insert.run(...names.map(name => name === "id" ? `copy-${i}` : span[name])); })(); } finally { persisted.close(); }
+    expect(() => f.store.pricingAnalytics(f.scope, f.request)).toThrow("complete-population limit");
+  });
   test("private projection byte refusal precedes acquisition and still reauthorizes", () => {
     const f = team(); f.ingest();
     const persisted = new Database(join(f.directory, "team.sqlite"));
@@ -165,6 +173,18 @@ describe("actual local SQLite analytics acquisition", () => {
     const db = local();
     db.transaction(() => { for (let i = 0; i < ANALYTICS_LIMITS.spans; i++) db.query("INSERT INTO spans(run_id,id,name,span_type,start_time_ms) VALUES('run',?,'Context','INTERNAL',1)").run(`context-${i}`); })();
     expect(() => getLocalCostAnalytics(input)).toThrow("complete-population limit");
+  });
+  test("a month of daily use is added up in full", () => {
+    const db = local(), runs = 2_000; db.query("DELETE FROM spans").run();
+    const insert = db.query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,start_time_ms,model,provider,input_tokens,output_tokens,attributes) VALUES('run',?,?,'Synthetic',?,1000,'fixture-model','fixture-provider',?,?,?)");
+    db.transaction(() => { for (let i = 0; i < runs; i++) {
+      insert.run(`agent-${i}`, null, "AGENT_ROOT", null, null, null);
+      for (let step = 0; step < 4; step++) insert.run(`call-${i}-${step}`, `agent-${i}`, "LLM_GENERATION", 2, 3, JSON.stringify({ "gen_ai.usage.cost_usd": .25 }));
+      for (let step = 0; step < 4; step++) insert.run(`tool-${i}-${step}`, `agent-${i}`, "TOOL_CALL", null, null, null);
+    } })();
+    const result = getLocalCostAnalytics(input);
+    expect(result.population).toMatchObject({ acquiredSpans: 18_000, selectedGenerations: 8_000 });
+    expect([result.tokens.input.completeTotal, result.tokens.output.completeTotal, result.reportedUsd.completeTotal]).toEqual([16_000, 24_000, 2_000]);
   });
   test("a window that is refused while it is read does not break the next one", () => {
     const db = local(), text = JSON.stringify({ note: "x".repeat(3_900) }), add = db.prepare("INSERT INTO spans(run_id,id,name,span_type,start_time_ms,model,provider,input_tokens,output_tokens,attributes) VALUES('busy',?,'Synthetic','LLM_GENERATION',50000000,'fixture-model','fixture-provider',1,1,?)");

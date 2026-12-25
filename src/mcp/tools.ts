@@ -60,7 +60,7 @@ const TOOLS = [
   {
     name: "query_traces",
     description:
-      "Run one read-only SQLite SELECT over local Run Phantom trace data. CTEs are not allowed. Required: sql. Use for discovery, joins, counts, filtering, and lightweight previews before reading payload bytes. Main tables: runs(id,event_id,name,event_name,user_id,convo_id,started_at,last_updated_at,metadata), runs_with_hints(id,event_id,name,event_name,user_id,convo_id,started_at,last_updated_at,metadata,model,finished,span_count,live_event_count,payload_total_chars), spans(id,run_id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,duration_ms,model,provider,input_tokens,output_tokens,attributes), live_events(id,trace_id,span_id,type,content,timestamp,metadata), annotations(id,run_id,span_id,kind,note,source,created_at). Prefer runs_with_hints for discovery. Select ids, metadata, counts, lengths, and SUBSTR previews; use get_span_payload for full payloads.",
+      "Run one read-only SQLite SELECT over local Run Phantom trace data. CTEs are not allowed. Required: sql. Use for discovery, joins, counts, filtering, and lightweight previews before reading payload bytes. Main tables: runs(id,event_id,name,event_name,user_id,convo_id,started_at,last_updated_at,metadata), runs_with_hints(id,event_id,name,event_name,user_id,convo_id,started_at,last_updated_at,metadata,model,finished,span_count,live_event_count,payload_total_chars), spans(id,run_id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,duration_ms,model,provider,input_tokens,output_tokens,attributes), live_events(id,trace_id,span_id,type,content,timestamp,metadata), annotations(id,run_id,span_id,kind,note,source,created_at). Prefer runs_with_hints for discovery. A step whose end_time_ms is 0 or null never recorded its end, so its duration is unknown; leave it out of sums and averages. Select ids, metadata, counts, lengths, and SUBSTR previews; use get_span_payload for full payloads.",
     inputSchema: {
       type: "object",
       required: ["sql"],
@@ -103,7 +103,7 @@ const TOOLS = [
   },
   {
     name: "get_run_outline",
-    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews (a long run keeps its first and last steps, and spans_omitted counts the rest), live-event histogram, detected sub-agents, error spans shortlist (the first 50; errors_total counts all), and annotations. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
+    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews (a long run keeps its first and last steps, and spans_omitted counts the rest), live-event histogram, detected sub-agents, error spans shortlist (the first 50; errors_total counts all), and annotations. duration_ms is null for a step without a recorded end, and for the run while its outermost step has none. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
     inputSchema: {
       type: "object",
       required: ["run_id"],
@@ -161,7 +161,7 @@ const TOOLS = [
   },
   {
     name: "get_span_context",
-    description: "Return lightweight skeletons around one span. Required: span_id. Includes nearby siblings before and after by start time, plus the parent by default. Each skeleton has id, parent_id, name, span_type, status, start_time_ms, duration_ms, tokens, and model. Use after finding a span of interest to see immediate local context without reloading the whole run outline or payloads.",
+    description: "Return lightweight skeletons around one span. Required: span_id. Includes nearby siblings before and after by start time, plus the parent by default. Each skeleton has id, parent_id, name, span_type, status, start_time_ms, duration_ms (null without a recorded end), tokens, and model. Use after finding a span of interest to see immediate local context without reloading the whole run outline or payloads.",
     inputSchema: {
       type: "object",
       required: ["span_id"],

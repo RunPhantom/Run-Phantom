@@ -60,7 +60,7 @@ export interface FixCheckPlan {
   /** The checks as they read on the original run. A judge check that has no answer yet is inconclusive. */
   checks: GradedCheck[];
   /** Model calls for one repeat, and for grading the original run first when it has no answer. */
-  judge: { perRun: number; original: number; limit?: JudgeLimit; /** The price of the dearest single answer. */ minimumUsd?: number };
+  judge: { perRun: number; original: number; limit?: JudgeLimit; /** What must be left of a limit to grade one new run. */ minimumUsd?: number };
   /** Why the check cannot start, or null. */
   problem: string | null;
   /** For a person who starts the agent from a terminal. Null when that cannot answer this source either. */

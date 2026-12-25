@@ -29,7 +29,7 @@ function useEmptyStart(onChange: (value: JudgeAllowance | null) => void) {
  * permission never carries over to something the person has not seen.
  */
 export function ConsentFields({ calls, maximumCostUsd, targets, onChange, allowReuse = false, minimumUsd = 0 }: {
-  /** The price of the dearest single call. A lower limit pays for nothing. */ minimumUsd?: number;
+  /** The lowest limit that is of use. A lower one is refused. */ minimumUsd?: number;
   calls: number; maximumCostUsd: number | null; targets: ReadonlyArray<{ provider: RubricRule["provider"]; model: string; sends: readonly JudgeInput[] }>;
   onChange: (value: JudgeAllowance | null) => void; allowReuse?: boolean;
 }) {

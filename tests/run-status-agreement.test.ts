@@ -97,7 +97,8 @@ describe("one run status model", () => {
     expect(overview.kpis.failureRate.value).toBe(2 / 4);
     expect(overview.kpis.errorRate.value).toBe(3 / 4);
     expect(sorted(overview.liveRuns.map(item => item.runId))).toEqual(["live", "quiet"]);
-    expect(sorted(overview.recentFailures.map(item => item.runId))).toEqual(["failed", "replay-failed", "with-errors"]);
+    expect(sorted(overview.recentFailures.map(item => item.runId))).toEqual(sorted(Object.keys(expected).filter(id => ["failed", "completed_with_errors", "interrupted"].includes(runOutcome(expected[id])))));
+    expect(overview.recentFailures.map(item => item.status)).toContain("interrupted");
     expect(overview.timeseries.reduce((sum, bucket) => sum + bucket.finished, 0)).toBe(4);
   });
 

@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { redactText } from "../verification/serialization";
-import { failureSignature, runFailureSignature, SIGNATURE_VERSION, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
+import { failureSignature, firstFailures, runFailureSignature, SIGNATURE_VERSION, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
 import type { Rule, RuleResult } from "./protocol";
 import { FAILURE_DAYS, FAILURE_LIMITS as F, type FailurePattern, type FailurePatterns, type UngroupedRun } from "./standing-protocol";
 import type { RunHead } from "./standing-runs";
@@ -59,6 +59,8 @@ export function failureFields(span: Pick<SpanRow, "attributes" | "oversized" | "
   };
 }
 
+/** One line that fits a list. */
+const inOneLine = (message: string) => { const line = message.replace(/\s+/g, " ").trim(), letters = [...line.slice(0, 1_200)]; return letters.length > 300 ? `${letters.slice(0, 299).join("").trimEnd()}…` : line; };
 interface Failed { run: RunHead; signature: FailureSignature | null; checks: Array<{ id: string; name: string; rule: Rule }> }
 type Mark = Map<string, number>;
 
@@ -72,18 +74,21 @@ export class FailurePatternReader {
   #signature(run: RunHead): FailureSignature {
     const hit = this.#signatures.get(run.id);
     if (hit?.writes === run.writes && hit.agent === run.agent) return hit.signature;
+    const signature = runFailureSignature(run.agent ?? "", this.#steps(run.id), redact);
+    if (this.#signatures.size >= 2 * F.MAX_RUNS) this.#signatures.delete(this.#signatures.keys().next().value!);
+    this.#signatures.set(run.id, { writes: run.writes, agent: run.agent, signature });
+    return signature;
+  }
+
+  #steps(runId: string): TraceStep[] {
     const spans = this.db.query(`SELECT id,parent_span_id parent,name,status,start_time_ms startedAt,
       CASE WHEN status='ERROR' AND octet_length(attributes)<=${MAX_ATTRIBUTE_BYTES} THEN attributes END attributes,coalesce(octet_length(attributes)>${MAX_ATTRIBUTE_BYTES},0) oversized,
       CASE WHEN status='ERROR' AND octet_length(output_payload)<=${MAX_OUTPUT_BYTES} THEN output_payload END output,
       CASE WHEN status='ERROR' AND octet_length(otlp_evidence)<=${MAX_ATTRIBUTE_BYTES} THEN otlp_evidence END evidence
-      FROM spans WHERE run_id=? LIMIT 5001`).all(run.id) as SpanRow[];
+      FROM spans WHERE run_id=? LIMIT 5001`).all(runId) as SpanRow[];
     const none: FailureFields = { errorClass: null, errorCode: null, httpStatus: null, message: null };
-    const steps = spans.map((span): TraceStep => ({ id: span.id, parentId: span.parent, name: span.name, startedAt: span.startedAt, failed: span.status === "ERROR",
+    return spans.map((span): TraceStep => ({ id: span.id, parentId: span.parent, name: span.name, startedAt: span.startedAt, failed: span.status === "ERROR",
       ...(span.status === "ERROR" ? failureFields(span) : none) }));
-    const signature = runFailureSignature(run.agent ?? "", steps, redact);
-    if (this.#signatures.size >= 2 * F.MAX_RUNS) this.#signatures.delete(this.#signatures.keys().next().value!);
-    this.#signatures.set(run.id, { writes: run.writes, agent: run.agent, signature });
-    return signature;
   }
 
   #failed(from: number): { runs: Failed[]; total: number } {
@@ -106,20 +111,21 @@ export class FailurePatternReader {
   /** Every group in the period, most runs first, with the counts that say what is not in them. */
   #read(from: number): { groups: FailurePattern[]; scanned: number; total: number; ungrouped: UngroupedRun[] } {
     return this.db.transaction(() => {
-      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), ungrouped: UngroupedRun[] = [];
-      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">) => {
+      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), times = new Map<string, string>(), ungrouped: UngroupedRun[] = [];
+      const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "timeVaries" | "message" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">, time = "") => {
         const group = groups.get(key);
         newest.set(key, Math.max(newest.get(key) ?? -Infinity, run.startedBy));
-        if (!group) { groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
+        if (!group) { times.set(key, time); groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
         group.runs++;
+        if (times.get(key) !== time) group.timeVaries = true;
         group.firstSeen = Math.min(group.firstSeen, run.startedAt);
         group.lastSeen = Math.max(group.lastSeen, run.startedAt);
         if (group.exampleRunIds.length < F.MAX_EXAMPLES) group.exampleRunIds.push(run.id);
       };
       for (const { run, signature, checks } of runs) {
         if (signature?.grouped) {
-          const { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse, key } = signature;
-          add(run, key, { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse });
+          const { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse, key, times: time } = signature;
+          add(run, key, { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse }, time);
         }
         const counted = new Set<string>();
         for (const check of checks) {
@@ -140,10 +146,16 @@ export class FailurePatternReader {
     })();
   }
 
-  report(days: FailurePatterns["days"], now = this.now()): FailurePatterns {
+  /** `messages` adds what the newest run of each group recorded, if its messages could be compared. */
+  report(days: FailurePatterns["days"], messages = false, now = this.now()): FailurePatterns {
     const from = now - days * 86_400_000, { groups, scanned, total, ungrouped } = this.#read(from);
+    const shown = groups.slice(0, F.MAX_GROUPS);
+    if (messages) for (const group of shown) {
+      const message = group.messageUse === "compared" && group.exampleRunIds.length ? firstFailures(this.#steps(group.exampleRunIds[0]))?.[0].message : null;
+      if (message) group.message = inOneLine(message);
+    }
     const datedEarlier = this.checks.runs.select(`r.started_at<? AND a.last_at>=? AND (${FAILED_STEP_SQL} OR ${FAILED_CHECK_SQL})`, [from, from]).length;
-    return { days, scannedRuns: scanned, failedRuns: total, ungrouped: ungrouped.length, hasMore: total > scanned || groups.length > F.MAX_GROUPS, groups: groups.slice(0, F.MAX_GROUPS), ungroupedExamples: ungrouped.slice(0, F.MAX_EXAMPLES), datedEarlier };
+    return { days, scannedRuns: scanned, failedRuns: total, ungrouped: ungrouped.length, hasMore: total > scanned || groups.length > F.MAX_GROUPS, groups: shown, ungroupedExamples: ungrouped.slice(0, F.MAX_EXAMPLES), datedEarlier };
   }
   mark(key: string, resolved: boolean, now = this.now()): FailurePattern {
     if (!/^[0-9a-f]{64}$/.test(key)) throw new EvaluationError("Invalid error pattern");

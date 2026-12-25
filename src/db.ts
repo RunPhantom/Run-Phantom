@@ -23,6 +23,7 @@ import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
 import { databaseInUse } from "./daemon-process";
 import { matchPattern, PatternError } from "./pattern-matcher";
+import { recordedEndSql, runDurationMs, stepDurationMs, stepDurationSql, type StepTimes } from "./step-time";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -781,7 +782,7 @@ export function reassignAnnotations(fromRunId: string, toRunId: string): number 
   return rows.length;
 }
 
-export function insertSpan(span: { id: string; run_id: string; parent_span_id?: string; name: string; span_type?: string; status?: string; input_payload?: string; output_payload?: string; start_time_ms: number; end_time_ms: number; duration_ms: number; model?: string; provider?: string; input_tokens?: number; output_tokens?: number; attributes?: string; otlp_evidence?: string }) {
+export function insertSpan(span: { id: string; run_id: string; parent_span_id?: string; name: string; span_type?: string; status?: string; input_payload?: string; output_payload?: string; start_time_ms: number; end_time_ms: number; duration_ms: number | null; model?: string; provider?: string; input_tokens?: number; output_tokens?: number; attributes?: string; otlp_evidence?: string }) {
   const row = {
     id: span.id,
     run_id: span.run_id,
@@ -807,8 +808,20 @@ export function insertSpan(span: { id: string; run_id: string; parent_span_id?: 
     // Identity is (run_id, id): OTel only guarantees a SpanId is unique within its
     // trace, so two traces may legitimately share one. Conflicting on the composite
     // key keeps re-ingest idempotent per run while letting both runs keep their span.
-    .onConflictDoUpdate({ target: [schema.spans.run_id, schema.spans.id], set: row })
+    .onConflictDoUpdate({
+      target: [schema.spans.run_id, schema.spans.id], set: row,
+      // Exporters send some steps twice, at their start and at their end, and the first copy can arrive last. It must not
+      // open a finished step again.
+      setWhere: drizzleSql`excluded.end_time_ms <> 0 OR COALESCE(${schema.spans.end_time_ms}, 0) = 0`,
+    })
     .run();
+}
+
+/** Whether the run has already stored each of these steps with its end, so that copies without one say nothing new. */
+export function stepsAreFinished(runId: string, spanIds: readonly string[]): boolean {
+  const ids = [...new Set(spanIds)];
+  const { finished } = rawQuery(`SELECT COUNT(*) AS finished FROM spans WHERE run_id = ? AND ${recordedEndSql()} IS NOT NULL AND id IN (SELECT value FROM json_each(?))`).get(runId, JSON.stringify(ids)) as { finished: number };
+  return finished === ids.length;
 }
 
 /**
@@ -824,7 +837,7 @@ export function runInTransaction<T>(fn: () => T): T {
   return getDrizzleDb().transaction(() => fn()) as T;
 }
 
-export function upsertEventSpan(span: { id: string; run_id: string; name: string; span_type?: string; status?: string; input_payload?: string; output_payload?: string; start_time_ms: number; end_time_ms: number; duration_ms: number; model?: string; attributes?: string }) {
+export function upsertEventSpan(span: { id: string; run_id: string; name: string; span_type?: string; status?: string; input_payload?: string; output_payload?: string; start_time_ms: number; end_time_ms: number; duration_ms: number | null; model?: string; attributes?: string }) {
   getDrizzleDb()
     .insert(schema.spans)
     .values({
@@ -853,7 +866,7 @@ export function upsertEventSpan(span: { id: string; run_id: string; name: string
         output_payload: drizzleSql`COALESCE(excluded.output_payload, ${schema.spans.output_payload})`,
         start_time_ms: drizzleSql`MIN(excluded.start_time_ms, ${schema.spans.start_time_ms})`,
         end_time_ms: drizzleSql`MAX(excluded.end_time_ms, ${schema.spans.end_time_ms})`,
-        duration_ms: drizzleSql`MAX(excluded.end_time_ms, ${schema.spans.end_time_ms}) - MIN(excluded.start_time_ms, ${schema.spans.start_time_ms})`,
+        duration_ms: drizzleSql`CASE WHEN MAX(excluded.end_time_ms, ${schema.spans.end_time_ms}) <> 0 THEN MAX(excluded.end_time_ms, ${schema.spans.end_time_ms}) - MIN(excluded.start_time_ms, ${schema.spans.start_time_ms}) END`,
         model: drizzleSql`COALESCE(excluded.model, ${schema.spans.model})`,
         attributes: drizzleSql`COALESCE(excluded.attributes, ${schema.spans.attributes})`,
       },
@@ -962,9 +975,9 @@ function attachNormalized<T extends {
   output_payload: string | null;
   attributes: string | null;
   id?: string; run_id?: string; otlp_evidence?: string | null;
-}>(span: T): T & { normalized: NormalizedSpan } {
+} & StepTimes>(span: T): T & { normalized: NormalizedSpan } {
   const match = normalizeStoredSpan(span);
-  return { ...span, normalized: match.normalized, ...(match.captureVisibility ? { captureVisibility: match.captureVisibility } : {}) };
+  return { ...span, duration_ms: stepDurationMs(span), normalized: match.normalized, ...(match.captureVisibility ? { captureVisibility: match.captureVisibility } : {}) };
 }
 
 export function getRunWithSpans(runId: string) {
@@ -1064,7 +1077,7 @@ export interface SpanMetaRow {
  * so the result is at least deterministic and stable across calls.
  */
 export function getSpanMeta(spanId: string, runId?: string): SpanMetaRow | null {
-  return getDrizzleDb()
+  const row = getDrizzleDb()
     .select({
       id: schema.spans.id,
       run_id: schema.spans.run_id,
@@ -1091,7 +1104,8 @@ export function getSpanMeta(spanId: string, runId?: string): SpanMetaRow | null 
     .where(runId ? and(eq(schema.spans.id, spanId), eq(schema.spans.run_id, runId)) : eq(schema.spans.id, spanId))
     .orderBy(desc(schema.runs.last_updated_at))
     .limit(1)
-    .get() ?? null;
+    .get();
+  return row ? { ...row, duration_ms: stepDurationMs(row) } : null;
 }
 
 export function getRunById(runId: string) {
@@ -1454,7 +1468,8 @@ export interface OutlineSpan {
   name: string;
   span_type: string | null;
   status: string;
-  duration_ms: number;
+  /** Null when the step recorded no end. */
+  duration_ms: number | null;
   tokens: { in: number; out: number };
   model: string | null;
   input_preview: string;
@@ -1546,7 +1561,6 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
       (SELECT COALESCE(SUM(LENGTH(COALESCE(s.input_payload, '')) + LENGTH(COALESCE(s.output_payload, ''))), 0)
        FROM spans s WHERE s.run_id = r.id) AS payload_total_chars,
       (SELECT s.model FROM spans s WHERE s.run_id = r.id AND s.model IS NOT NULL LIMIT 1) AS model,
-      (SELECT MAX(end_time_ms) - MIN(start_time_ms) FROM spans s WHERE s.run_id = r.id) AS duration_ms,
       /*
        * Run-level status: ERROR if any root failed, OK if every root reached
        * a terminal status, else UNSET (still in flight). Same multi-root
@@ -1627,7 +1641,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
     name: s.name,
     span_type: s.span_type,
     status: s.status ?? "UNSET",
-    duration_ms: s.duration_ms ?? 0,
+    duration_ms: stepDurationMs(s),
     tokens: { in: s.input_tokens ?? 0, out: s.output_tokens ?? 0 },
     model: s.model,
     input_preview: s.input_chars > cap ? s.input_head.slice(0, cap) + "…" : s.input_head,
@@ -1755,7 +1769,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
     .all();
 
   return {
-    run: { ...(run as Record<string, unknown>), agent: runAgentFor(run as RunForAgent) },
+    run: { ...(run as Record<string, unknown>), duration_ms: runDurationMs(rawSpans), agent: runAgentFor(run as RunForAgent) },
     summary,
     ...(spans.length > maxSpans ? { spans: [...spans.slice(0, Math.ceil(maxSpans / 2)), ...spans.slice(spans.length - Math.floor(maxSpans / 2))], spans_omitted: spans.length - maxSpans } : { spans }),
     live_events: { count: eventBounds.cnt, first_ts: eventBounds.first_ts, last_ts: eventBounds.last_ts, types },
@@ -1792,7 +1806,7 @@ export interface SpanSkeleton {
   span_type: string | null;
   status: string;
   start_time_ms: number;
-  duration_ms: number;
+  duration_ms: number | null;
   tokens: { in: number; out: number };
   model: string | null;
   input_chars: number;
@@ -1825,7 +1839,7 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
     const pat = `%${escapeLike(f.has_payload_match.toLowerCase())}%`;
     params.push(pat, pat);
   }
-  if (typeof f.min_duration_ms === "number") { where.push("duration_ms >= ?"); params.push(f.min_duration_ms); }
+  if (typeof f.min_duration_ms === "number") { where.push(`${stepDurationSql()} >= ?`); params.push(f.min_duration_ms); }
   if (typeof f.min_tokens === "number") {
     where.push("(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) >= ?");
     params.push(f.min_tokens);
@@ -1839,9 +1853,9 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
   const orderBy = (({
     start_asc: "start_time_ms ASC",
     start_desc: "start_time_ms DESC",
-    duration_desc: "duration_ms DESC",
+    duration_desc: `${stepDurationSql()} DESC`,
     tokens_desc: "(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) DESC",
-  } as const) as Record<string, string>)[opts.sort ?? "start_asc"] ?? "start_time_ms ASC";
+  }) as Record<string, string>)[opts.sort ?? "start_asc"] ?? "start_time_ms ASC";
 
   const sql = `
     SELECT id, parent_span_id, name, span_type, status,
@@ -1866,7 +1880,7 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
     span_type: s.span_type,
     status: s.status ?? "UNSET",
     start_time_ms: s.start_time_ms,
-    duration_ms: s.duration_ms ?? 0,
+    duration_ms: stepDurationMs(s),
     tokens: { in: s.input_tokens ?? 0, out: s.output_tokens ?? 0 },
     model: s.model,
     input_chars: s.input_chars,
@@ -1900,7 +1914,7 @@ export function countSpansFiltered(runId: string, opts: ListSpansOpts = {}): num
     const pat = `%${escapeLike(f.has_payload_match.toLowerCase())}%`;
     params.push(pat, pat);
   }
-  if (typeof f.min_duration_ms === "number") { where.push("duration_ms >= ?"); params.push(f.min_duration_ms); }
+  if (typeof f.min_duration_ms === "number") { where.push(`${stepDurationSql()} >= ?`); params.push(f.min_duration_ms); }
   if (typeof f.min_tokens === "number") {
     where.push("(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) >= ?");
     params.push(f.min_tokens);
@@ -2179,7 +2193,7 @@ function spanRowToContextSkeleton(s: any) {
     span_type: s.span_type,
     status: s.status ?? "UNSET",
     start_time_ms: s.start_time_ms,
-    duration_ms: s.duration_ms ?? 0,
+    duration_ms: stepDurationMs(s),
     tokens: { in: s.input_tokens ?? 0, out: s.output_tokens ?? 0 },
     model: s.model,
   };

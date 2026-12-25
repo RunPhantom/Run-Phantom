@@ -178,4 +178,26 @@ describe("isolated team store", () => {
     expect(store.getRun(scope, traceId).run.status).toBe("failed");
     expect(store.metrics(scope).traces).toMatchObject({ total: 1, running: 0, failed: 1, terminal: 1 });
   });
+  test("a step without a recorded end has no duration, and its late first copy does not open a finished run", () => {
+    const { store, scope, dir } = fixture();
+    const key = store.createKey(scope, { label: "exporter that sends steps twice" });
+    const context = store.getIngestContext(hashTeamToken(key.token))!;
+    const submit = (...spans: unknown[]) => store.ingest(context, normalizeTeamIngest(Buffer.from(JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] })), "json", key.token));
+    const start = { traceId, spanId, name: "agent", startTimeUnixNano: "1800000000000000000", endTimeUnixNano: "0" }, end = { ...start, endTimeUnixNano: "1800000001000000000" };
+    const run = () => store.getRun(scope, traceId);
+    for (const step of [start, { ...start, startTimeUnixNano: undefined }, { ...start, status: { code: 2 } }]) {
+      submit(step);
+      expect(run().run).toMatchObject({ status: "running", durationMs: null });
+      expect(run().spans.items[0]).toMatchObject({ endedAt: null, durationMs: null });
+    }
+    submit(end);
+    const db = new Database(join(dir, "team.sqlite"), { readonly: true });
+    const bytes = () => db.query("SELECT evidence_bytes AS n FROM projects WHERE id=?").get(scope.projectId);
+    const before = bytes();
+    submit(start);
+    submit(end, start);
+    expect(run().run).toMatchObject({ status: "completed", durationMs: 1000 });
+    expect(bytes()).toEqual(before);
+    db.close();
+  });
 });

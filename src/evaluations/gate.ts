@@ -246,7 +246,10 @@ export function decideGate(evidence: GateEvidence, limits: GateLimits = {}): Gat
     const unused = tagResults(cases.map(({ tags }) => ({ tags, status: "inconclusive" })), policy.mustPassTags).filter(row => row.mustPass && !row.total);
     // A case that never ran may have carried the tag, so its absence is not yet a typo.
     const maybe = cases.some(item => item.tags === null);
-    need("mustPass", "Must-pass cases pass", open.some(item => item.status === "fail") || unused.length && !maybe ? "notMet" : open.length || unused.length ? "unknown" : "met", open);
+    // The affected cases name every case without a run, because its missing tags could be the ones that matter.
+    const untagged = cases.filter(item => item.status === "noRun" && item.tags === null);
+    need("mustPass", "Must-pass cases pass", open.some(item => item.status === "fail") || unused.length && !maybe ? "notMet" : open.length || unused.length || maybe ? "unknown" : "met",
+      cases.filter(item => open.includes(item) || untagged.includes(item)));
     if (open.length) block(`${open.length} must-pass case(s) did not pass.`, `${countOf(open.length, "must-pass case")} did not pass.`);
     if (unused.length) {
       const shown = unused.slice(0, 2).map(row => JSON.stringify(row.tag)).join(" or ");

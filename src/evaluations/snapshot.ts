@@ -20,6 +20,7 @@ import { isMasked, isWithheld } from "./tool-response";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
+import { recordedEnd } from "../step-time";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
@@ -258,7 +259,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const outputSource: ToolResultEvidence["source"] = row.output_payload !== null ? "outputPayload" : adapterOutput !== undefined ? "adapterOutput"
       : typeof attrs["runphantom.output"] === "string" ? "runphantomOutput" : null;
     const started = finite(row.start_time_ms), ended = finite(row.end_time_ms);
-    const complete = started !== null && ended !== null && ended >= started && ended > 0;
+    const complete = started !== null && recordedEnd(row) !== null && ended !== null && ended >= started;
     const status = typeof row.status === "string" ? row.status.toUpperCase() : "";
     const error = status === "ERROR" || normalized.kind === "tool" && normalized.resultIsError;
     const usage = (aliases: readonly string[], fallback?: unknown) => attrsAvailable ? finite(first(attrs, aliases, fallback), true) : null;

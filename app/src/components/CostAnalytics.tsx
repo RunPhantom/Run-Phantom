@@ -7,6 +7,7 @@ import type { FrozenRateRevision } from "../../../src/pricing/protocol";
 import { parseJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../../../src/json-keys";
 import { getPricingSnapshot, subscribePricing, type PricingSnapshot } from "../utils/costs";
+import { ApiError } from "../api/request";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Select, Textarea } from "./ui/input";
@@ -193,7 +194,7 @@ export function CostAnalyticsWorkspace({ scopeKey, title, load, footer, modelHre
         {result.error && (
           <div role="alert" className="rounded-lg border border-rp-danger-border bg-rp-danger-soft p-4">
             <p className="text-14 font-semibold text-rp-danger">Cost and usage did not load.</p>
-            <p className="mt-1 text-13 text-rp-ink-muted">{result.error instanceof Error ? result.error.message : "Cost analytics unavailable"}</p>
+            <p className="mt-1 text-13 text-rp-ink-muted">{result.error instanceof ApiError && result.error.status === 413 ? "This period holds more steps than one report can add up. Choose a shorter period." : result.error instanceof Error ? result.error.message : "Cost analytics unavailable"}</p>
             <Button className="mt-3" size="sm" variant="outline" onClick={() => void result.refetch()}>Try again</Button>
           </div>
         )}

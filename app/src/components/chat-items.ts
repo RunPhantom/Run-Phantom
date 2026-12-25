@@ -3,6 +3,10 @@ import { messagesFromSpan } from "../utils/messageParsing";
 import { parseSpanAttributes, spanFinishReasons, spanReasoningTokens, stoppedEarlyReason } from "../utils/span-evidence";
 import type { LiveEvent, Span, SubAgent } from "../utils/types";
 import { extractLiveToolArgs } from "./chat-flow-live";
+import { recordedEnd } from "../../../src/step-time";
+
+/** A reply that is written after the work inside its step comes last while the end of that step is unknown. */
+const endOrLast = (span: Span) => recordedEnd(span) ?? Infinity;
 
 export type ToolGroupItem = { type: "tool"; span: Span } | { type: "sub_agent"; agent: SubAgent };
 export type LiveToolItem =
@@ -157,7 +161,7 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     } else if (span.output_payload) {
       // A span that wraps the whole loop (ai.generateText with tool children
       // and no per-call output) holds the answer written after those tools.
-      all.push({ type: "llm_out", span, time: wrapsToolCalls(span) ? span.end_time_ms : span.start_time_ms });
+      all.push({ type: "llm_out", span, time: wrapsToolCalls(span) ? endOrLast(span) : span.start_time_ms });
     } else {
       // No answer text: say why when the span reports it.
       const error = span.status === "ERROR" ? spanErrorReason(span) || null : null;
@@ -192,16 +196,16 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     const root = roots.find(span => span.input_payload && PROMPT_SPAN_TYPES.has(span.span_type ?? "") && !agentByRoot.has(span.id));
     const content = root?.input_payload ?? fallbackInput ?? null;
     if (content) {
-      const earliest = Math.min(...all.map(item => item.time), reply?.end_time_ms ?? Infinity);
+      const earliest = Math.min(...all.map(item => item.time), reply ? endOrLast(reply) : Infinity);
       all.push({ type: "user_msg", content, time: Math.min(root?.start_time_ms ?? earliest, earliest), fromAgentInput: true });
     }
   }
 
   // A text_delta is superseded only when an llm_out item renders the same text
   // in its place, i.e. the delta arrived before that span ended.
-  const renderedLLMEndTimes = all.flatMap(item => item.type === "llm_out" ? [item.span.end_time_ms] : []);
-  const replySpans = all.flatMap(item => item.type === "llm_out" || item.type === "llm_stop" ? [item.span] : [])
-    .sort((a, b) => (a.end_time_ms - a.start_time_ms) - (b.end_time_ms - b.start_time_ms));
+  const renderedLLMEndTimes = all.flatMap(item => item.type === "llm_out" ? [recordedEnd(item.span) ?? -Infinity] : []);
+  const replySpans = all.flatMap(item => (item.type === "llm_out" || item.type === "llm_stop") && recordedEnd(item.span) !== null ? [{ start: item.span.start_time_ms, end: recordedEnd(item.span)! }] : [])
+    .sort((a, b) => (a.end - a.start) - (b.end - b.start));
 
   const completedCounts = new Map<string, number>();
   for (const s of spans) {
@@ -230,9 +234,9 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     } else if (evt.type === "reasoning" || evt.type === "reasoning-delta" || evt.type === "reasoning_delta") {
       // Reasoning streamed during a model call precedes that call's reply,
       // which is placed at the call's start.
-      const call = replySpans.find(span => span.start_time_ms <= evt.timestamp && evt.timestamp <= span.end_time_ms);
+      const call = replySpans.find(span => span.start <= evt.timestamp && evt.timestamp <= span.end);
       all.push(call
-        ? { type: "reasoning", content: evt.content ?? "", time: call.start_time_ms, duringCall: true }
+        ? { type: "reasoning", content: evt.content ?? "", time: call.start, duringCall: true }
         : { type: "reasoning", content: evt.content ?? "", time: evt.timestamp });
     } else if (evt.type === "text_delta") {
       if (!renderedLLMEndTimes.some(t => evt.timestamp <= t)) {
@@ -241,7 +245,7 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     }
   }
 
-  if (reply) all.push({ type: "llm_out", span: reply, time: reply.end_time_ms ?? Infinity });
+  if (reply) all.push({ type: "llm_out", span: reply, time: endOrLast(reply) });
 
   // On a tie the input comes first, then the work, then the reply: a reply is
   // timed at its call's start, so a tool starting in that same millisecond was

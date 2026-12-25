@@ -69,8 +69,8 @@ function loginService(pid: number): void {
   writeFileSync(path.join(profile, "bin", "systemctl"), `#!/bin/sh\n[ "$2" = stop ] || exit 0\nkill ${pid}\nwhile kill -0 ${pid} 2>/dev/null; do sleep 0.05; done\n`, { mode: 0o755 });
 }
 
-async function run(args: string[], env: Record<string, string>) {
-  const child = cli(args, env);
+async function run(args: string[], env: Record<string, string>, stdin: Blob | "ignore" = "ignore") {
+  const child = cli(args, env, stdin);
   const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { stdout, stderr, status };
 }
@@ -103,6 +103,35 @@ test("a second daemon on the same database is refused in one plain sentence", as
     `Another Run Phantom daemon is already using ${database()}; stop it with \`bun x runphantom-dev stop\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`,
   ]);
   expect(await healthyPid(port)).not.toBeNull();
+}, TEST_TIMEOUT_MS);
+
+test("a start with another database is refused instead of using the one that is already open", async () => {
+  const port = await freePort(), env = { RUNPHANTOM_PORT: String(port) };
+  expect((await run(["start"], env)).status).toBe(0);
+  const pid = (await healthyPid(port))!;
+  detached.push(pid);
+  const second = await run(["start"], { ...env, RUNPHANTOM_DB_PATH: database("other.db") });
+  expect([second.status, second.stdout]).toEqual([1, ""]);
+  expect(second.stderr.trim()).toBe(`Run Phantom is already running on :${port}, but it does not use ${database("other.db")}. Stop it with \`bun x runphantom-dev stop\` first. To run both, set RUNPHANTOM_PORT to a free port as well.`);
+  expect([existsSync(database("other.db")), recorded()]).toEqual([false, [String(pid), String(port)]]);
+  expect((await run(["start"], env)).status).toBe(0);
+}, TEST_TIMEOUT_MS);
+
+test("reset changes nothing unless someone says yes, and an input that ends is not a yes", async () => {
+  const env = { RUNPHANTOM_PORT: String(await freePort()) };
+  expect((await run(["start"], env)).status).toBe(0);
+  const pid = (await healthyPid(Number(env.RUNPHANTOM_PORT)))!;
+  detached.push(pid);
+  for (const [stdin, words] of [[new Blob(["n\n"]), "reset cancelled\n"], ["ignore", "nobody answered. Nothing was deleted."]] as const) {
+    const result = await run(["reset"], env, stdin);
+    expect([result.status, result.stdout]).toEqual([1, ""]);
+    expect(result.stderr).toContain(words);
+    expect([alive(pid), existsSync(database())]).toEqual([true, true]);
+  }
+  const uninstall = await run(["uninstall"], env);
+  expect(uninstall.status).toBe(1);
+  expect(uninstall.stderr).toContain("nobody answered. Nothing was removed.");
+  expect(alive(pid)).toBe(true);
 }, TEST_TIMEOUT_MS);
 
 test("a daemon is refused before it opens or upgrades a database that is in use", async () => {
@@ -297,7 +326,7 @@ test("uninstall leaves the daemon of another profile alone when this profile onl
   mkdirSync(other);
   const daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port), HOME: other, USERPROFILE: other, RUNPHANTOM_DB_PATH: database("other.db") });
   await until(() => healthyPid(port));
-  expect((await run(["start"], { RUNPHANTOM_PORT: String(port) })).status).toBe(0);
+  expect((await run(["start"], { RUNPHANTOM_PORT: String(port), RUNPHANTOM_DB_PATH: database("other.db") })).status).toBe(0);
   const removed = await run(["uninstall", "--yes"], {});
   expect(removed).toMatchObject({ status: 0 }); expect(removed.stdout).not.toContain("stopped Run Phantom daemon");
   expect(alive(daemon.pid)).toBe(true); expect(recorded()).toEqual([null, null]);
@@ -405,7 +434,7 @@ test("a daemon too busy to answer keeps its record, and uninstall keeps its data
   expect((await run(["status"], await env())).stdout).toContain(`pid ${pid} alive`);
   // Every command that deletes the database has to notice the busy daemon first.
   if (process.platform !== "win32") {
-    expect((await run(["reset"], { ...await env() })).stderr).toContain("aborting reset");
+    expect((await run(["reset"], { ...await env() }, new Blob(["y\n"]))).stderr).toContain("aborting reset");
     expect(existsSync(file)).toBe(true);
   }
   const removed = await run(["uninstall", "--wipe", "--yes"], { RUNPHANTOM_DB_PATH: file });
@@ -445,7 +474,7 @@ test("stop and reset reach a foreground daemon that started after its port file,
       writeFileSync(state("port"), String(port));
       utimesSync(state("port"), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     }
-    const result = await run([command], { RUNPHANTOM_PORT: String(port) });
+    const result = await run([command], { RUNPHANTOM_PORT: String(port) }, new Blob(["y\n"]));
     expect(result.stdout).toContain(`Run Phantom stopped (pid ${daemon.pid})`);
     expect(result.stderr).not.toContain("aborting");
     expect(alive(daemon.pid)).toBe(false);

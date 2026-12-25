@@ -2,7 +2,7 @@ import { CaptureVisibilityDetails } from "./CaptureVisibilityDetails";
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { compactTokens, displayPayload, fmt, MAX_INLINE_PAYLOAD, plural, trunc, tryJson } from "../utils/helpers";
+import { compactTokens, displayPayload, MAX_INLINE_PAYLOAD, plural, trunc, tryJson } from "../utils/helpers";
 import type { LiveEvent, Span, SubAgent } from "../utils/types";
 import { FlameTimeline } from "./FlameTimeline";
 import { AlertCircle, Check, Chevron, Dots, Spinner } from "./Icons";
@@ -13,7 +13,7 @@ import { useSmoothText } from "../hooks/use-smooth-text";
 import { canEditReplayMessage } from "../utils/messageParsing";
 import { spanCost } from "../../../src/pricing/span-cost";
 import { fmtCost } from "../utils/costs";
-import { countedLlmSpans } from "./run-detail/trace-model";
+import { countedLlmSpans, stepDurationText } from "./run-detail/trace-model";
 import { buildChatItems, subAgentsWithin, type ChatItem } from "./chat-items";
 import { failedSteps, foldTranscript } from "./conversation-steps";
 import { FoldedCalls } from "./FoldedCalls";
@@ -135,7 +135,7 @@ export function SubAgentBlock({ agent, spans, subAgents, onDiveIn }: { agent: Su
             {failed && <span className="inline-flex min-w-3 shrink-[100] items-center gap-1 overflow-hidden whitespace-nowrap font-medium text-rp-danger"><span className="inline-flex size-3 shrink-0"><AlertCircle /></span>failed</span>}
           </span>
           <span className="rp-num min-w-0 text-[11px] text-rp-ink-muted">
-            {plural(agent.tool_count, "tool")} &middot; {fmt(agent.duration_ms)}{tokens > 0 && <> &middot; {compactTokens(tokens)} tok</>}{costText && <> &middot; {costText}</>}
+            {plural(agent.tool_count, "tool")} &middot; {stepDurationText(agent)}{tokens > 0 && <> &middot; {compactTokens(tokens)} tok</>}{costText && <> &middot; {costText}</>}
           </span>
         </button>
         {onDiveIn && (
@@ -178,7 +178,7 @@ function SubAgentBody({ agent, spans, subAgents, onDiveIn, costText, md }: { age
         : <ChatItemList items={items} spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} md={md} asSubAgent />}
       <p className="rp-meta break-words px-4 pt-1 text-[10px]">
         {models.length > 0 && <span title={models.join(", ")}>{models[0]}{models.length > 1 && <> +{models.length - 1} more</>} &middot; </span>}
-        {plural(agent.llm_count, "LLM call")} &middot; {plural(agent.tool_count, "tool")} &middot; {fmt(agent.duration_ms)}
+        {plural(agent.llm_count, "LLM call")} &middot; {plural(agent.tool_count, "tool")} &middot; {stepDurationText(agent)}
         {agent.total_input_tokens > 0 && <> &middot; {agent.total_input_tokens.toLocaleString()} in</>}
         {agent.total_output_tokens > 0 && <> &middot; {agent.total_output_tokens.toLocaleString()} out</>}
         {costText && <> &middot; {costText}</>}
