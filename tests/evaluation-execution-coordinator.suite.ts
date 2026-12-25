@@ -26,5 +26,5 @@ for (const variant of controls) test(`execution capture coordinator with real HT
     expect(code, output).toBe(0);
     expect(output).toContain(`"scenario":"${scenario}"`);
     expect(output).toContain('"providerCalls":0');
-  } finally { clearTimeout(deadline); if (child.exitCode === null) { child.kill("SIGKILL"); await once(child, "close"); } rmSync(directory, { recursive: true, force: true }); }
+  } finally { clearTimeout(deadline); if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await once(child, "close"); } rmSync(directory, { recursive: true, force: true }); }
 }, childWaitMs(15_000));
