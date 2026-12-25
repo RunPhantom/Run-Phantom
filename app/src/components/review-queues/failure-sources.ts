@@ -1,4 +1,5 @@
-import type { CaseResult, Comparison, Experiment, ExperimentSummary, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
+import type { CaseResult, Comparison, Experiment, ExperimentSummary, StandingCheck } from "../../../../src/evaluations/protocol";
+import type { StandingTrendDetail } from "../../../../src/evaluations/standing-protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { ApiError, apiJson, apiJsonOrNull } from "../../api/request";
 import { plural, uniqueRunIdPrefixes } from "../../utils/helpers";
@@ -121,7 +122,7 @@ async function regressionSources(signal: AbortSignal): Promise<Found> {
 }
 
 /** `trends` holds null for a check that could not be read. `skipped` counts the checks that were not asked for. */
-export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "id" | "name">; trend: StandingTrend | null }>, skipped = 0, off = 0): Found {
+export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "id" | "name">; trend: StandingTrendDetail | null }>, skipped = 0, off = 0): Found {
   const gaps: string[] = [], unread = trends.filter(({ trend }) => !trend).length;
   const sources = trends.flatMap(({ check, trend }): FailureSource[] => {
     if (!trend) return [];
@@ -143,7 +144,7 @@ export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "i
   return { sources, gaps, clean: trends.length && !sources.length && !gaps.length ? `No live check failed in the last ${LIVE_DAYS} days.` : null };
 }
 
-const isTrend = (value: StandingTrend | null): value is StandingTrend => !!value && Array.isArray(value.recent) && Array.isArray(value.recentFailures) && Array.isArray(value.days);
+const isTrend = (value: StandingTrendDetail | null): value is StandingTrendDetail => !!value && Array.isArray(value.recent) && Array.isArray(value.recentFailures) && Array.isArray(value.days);
 
 /** A daemon without live checks answers with nothing. Then nothing is said about them. */
 async function liveCheckSources(signal: AbortSignal): Promise<Found> {
@@ -156,7 +157,7 @@ async function liveCheckSources(signal: AbortSignal): Promise<Found> {
   if (!Array.isArray(checks)) return { sources: [], gaps: [], clean: null };
   const enabled = checks.filter(check => check.enabled), asked = enabled.slice(0, MAX_LIVE_CHECKS);
   return readTrends(await Promise.all(asked.map(async check => {
-    const trend = await apiJsonOrNull<StandingTrend>(`${root}/${encodeURIComponent(check.id)}/trend?days=${LIVE_DAYS}`, options);
+    const trend = await apiJsonOrNull<StandingTrendDetail>(`${root}/${encodeURIComponent(check.id)}/trend?days=${LIVE_DAYS}`, options);
     return { check, trend: isTrend(trend) ? trend : null };
   })), enabled.length - asked.length, checks.length - enabled.length);
 }

@@ -303,6 +303,26 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **Create regression case** suggests checks that an agent cannot pass by doing
+  nothing. A check on a tool that failed or ran too often now comes with one that
+  the tool is called, and works. Suggestions also no longer fail a run that makes
+  one correct call for each of two orders.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- Private keys, passwords in JSON or `NAME=value` form and database logins are
+  removed from text for team storage, search results and summaries by a model.
+  Keys of more providers are recognized everywhere.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- The MCP tool `eval_dataset` keeps the cases that come with a new dataset. It
+  answered with success and saved an empty one.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- `runphantom eval prove` says why a new run failed, and the fix brief names the
+  first call past a limit.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
+- **Add regressions and live check failures** in a review queue lists every recent
+  failure, also when the newest runs passed. The review keys keep working after a
+  saved rating, and an error of a model judge says whether the connection or the
+  answer was the problem.
+  ([#317](https://github.com/RunPhantom/Run-Phantom/pull/317))
 - A run that crashed counts as a failed run. **Home** could say that no run failed
   while a crashed run was there, and `runphantom runs --failed` and `last-failed`
   did not find it. A long list of failed steps now always ends with the last one.
