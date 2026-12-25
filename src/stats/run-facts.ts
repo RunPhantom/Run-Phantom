@@ -3,6 +3,7 @@ import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { shortAttributesSql } from "../pricing/attribute-projection";
 import { generationCost, requestModel } from "../pricing/span-cost";
+import { storedCountedElsewhere } from "../pricing/repeated-calls";
 import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
@@ -357,11 +358,12 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
     ? aggregate.max_end - aggregate.min_start : null;
   const byId = new Map(spans.map(span => [span.id, span]));
   const hasRoot = spans.some(span => !span.parent_span_id);
+  const { skipped, open } = storedCountedElsewhere(spans, span => parsedAttributes(span).values);
   const generations: GenerationFact[] = [];
   let firstGeneration: SpanRow | null = null;
   for (const span of spans) {
-    if (span.span_type !== "LLM_GENERATION") continue;
-    const generation = evaluateGeneration(span, byId, hasRoot);
+    if (span.span_type !== "LLM_GENERATION" || skipped.has(span.id)) continue;
+    const generation = evaluateGeneration(span, byId, hasRoot, open);
     if (!generation) continue;
     firstGeneration ??= span;
     generations.push(generation);
@@ -432,13 +434,14 @@ function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; una
 /**
  * Mirrors aggregateCostAnalytics (pricing/analytics.ts) for one generation so
  * run totals agree with the Cost page: nested generations are counted once
- * through their outermost model call, and a broken ancestry makes the call's
+ * through their outermost model call, after countedElsewhere has left out
+ * second records and the sums that the AI SDK adds, and a broken ancestry makes the call's
  * usage unknown. In a run without any root step, a parent that is missing has
  * not ended, so its own usage is in no total and the call counts.
  * tests/run-facts.test.ts pins the two against each other.
  */
-function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean): GenerationFact | null {
-  const structure = ancestry(span, byId, hasRoot);
+function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean, open: ReadonlySet<string>): GenerationFact | null {
+  const structure = ancestry(span, byId, hasRoot, open);
   if (structure === "nested") return null;
   const captured = parsedAttributes(span);
   const values = captured.values;
@@ -456,14 +459,14 @@ function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, h
   return { model, provider, durationMs, inputTokens, outputTokens, costUsd: cost.usd, costSource: cost.source === "reported" ? "reported" : cost.source === "list-price" ? "estimated" : "unknown" };
 }
 
-function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean): "root" | "nested" | "unavailable" {
+function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean, open: ReadonlySet<string>): "root" | "nested" | "unavailable" {
   const seen = new Set<string>();
   let current: SpanRow | undefined = span;
   let nested = false;
   while (current) {
     if (seen.size >= RUN_FACT_LIMITS.ancestryDepth || seen.has(current.id)) return "unavailable";
     seen.add(current.id);
-    if (current !== span && current.span_type === "LLM_GENERATION") nested = true;
+    if (current !== span && current.span_type === "LLM_GENERATION" && !open.has(current.id)) nested = true;
     if (!current.parent_span_id) return nested ? "nested" : "root";
     current = byId.get(current.parent_span_id);
   }

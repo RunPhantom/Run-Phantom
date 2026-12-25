@@ -4,6 +4,7 @@ import { calculateCost } from "./calculator";
 import { TOKEN_CATEGORIES, type FrozenRateRevision, type TokenCategory } from "./protocol";
 import { freezeRateRevision, NOMINAL_CATALOGUE_PROVIDER, NOMINAL_CATALOGUE_TIER, NOMINAL_CATALOGUE_URL, selectRateRevision } from "./rates";
 import { estimateCallListPrice, requestModel, resolveModelIdentity } from "./list-prices";
+import { countedElsewhere, recordedBy, REPORTED_COST_KEYS } from "./repeated-calls";
 import { normalizeUsage } from "./usage";
 
 export const COST_ANALYTICS_VERSION = "runphantom-cost-analytics/1" as const;
@@ -12,7 +13,6 @@ export const COST_ANALYTICS_VERSION = "runphantom-cost-analytics/1" as const;
  * for a busy month, but a team service has other people waiting, so its limit is lower.
  */
 export const ANALYTICS_LIMITS = Object.freeze({ requestBytes: 256 * 1024, rates: 128, spans: 50_000, teamSpans: 10_000, attributeBytes: 16 * 1024 * 1024, projectionBytes: 16 * 1024 * 1024, groups: 1_000, ancestryDepth: 256, windowMs: 31 * 86_400_000 });
-const REPORTED_COST_KEYS = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
 const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
 const OUTPUT_KEYS = ["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
@@ -42,6 +42,8 @@ export interface AnalyticsSpan {
   readonly parentSpanId: string | null;
   readonly kind: string | null;
   readonly startedAt: number | null;
+  /** Without it, two records of one call cannot be told apart from two calls. */
+  readonly endedAt?: number | null;
   readonly model: string | null;
   readonly provider: string | null;
   readonly inputTokens: number | null;
@@ -208,6 +210,11 @@ export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: C
     byId.set(key, span);
     if (!span.parentSpanId) runsWithRoot.add(spanKey(span, ""));
   }
+  const captures = new Map<AnalyticsSpan, ReturnType<typeof attributes>>();
+  for (const span of spans) if (span.kind === "LLM_GENERATION") captures.set(span, attributes(span));
+  const { skipped, open } = countedElsewhere([...captures].map(([span, { values }]) => ({ run: spanKey(span, ""), id: spanKey(span), parent: span.parentSpanId === null ? null : spanKey(span, span.parentSpanId),
+    startedAt: span.startedAt, endedAt: span.endedAt ?? null, inputTokens: span.inputTokens, outputTokens: span.outputTokens, ...recordedBy(values) })),
+  key => { const span = byId.get(key); return span?.parentSpanId ? spanKey(span, span.parentSpanId) : null; });
   const ancestry = (span: AnalyticsSpan): "root" | "nested" | "unavailable" => {
     const seen = new Set<string>();
     let current: AnalyticsSpan | undefined = span;
@@ -216,7 +223,7 @@ export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: C
       const key = spanKey(current);
       if (seen.size >= ANALYTICS_LIMITS.ancestryDepth || seen.has(key) || duplicates.has(key)) return "unavailable";
       seen.add(key);
-      if (current !== span && current.kind === "LLM_GENERATION") nested = true;
+      if (current !== span && current.kind === "LLM_GENERATION" && !open.has(key)) nested = true;
       if (!current.parentSpanId) return nested ? "nested" : "root";
       current = byId.get(spanKey(span, current.parentSpanId));
       if (!current) return runsWithRoot.has(spanKey(span, "")) ? "unavailable" : nested ? "nested" : "root";
@@ -232,11 +239,11 @@ export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: C
     if (span.kind !== "LLM_GENERATION") continue;
     const timed = typeof span.startedAt === "number" && Number.isFinite(span.startedAt) && span.startedAt >= 0 && span.startedAt <= 8_640_000_000_000_000;
     if (timed && (span.startedAt! < request.from || span.startedAt! >= request.to)) { counts.outsideWindow++; continue; }
-    const structure = ancestry(span);
+    const structure = skipped.has(spanKey(span)) ? "nested" : ancestry(span);
     if (structure === "nested") { counts.nestedExcluded++; continue; }
     if (structure === "unavailable") counts.ancestryUnavailable++;
     if (timed) counts.selectedGenerations++; else counts.untimedGenerations++;
-    const captured = attributes(span);
+    const captured = captures.get(span)!;
     const values = { ...captured.values };
     if (!MODEL_KEYS.some(key => hasOwn(values, key)) && span.model !== null) values["gen_ai.response.model"] = span.model;
     if (!INPUT_KEYS.some(key => hasOwn(values, key)) && span.inputTokens !== null) values["gen_ai.usage.input_tokens"] = span.inputTokens;

@@ -3,6 +3,7 @@ import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, lastMessageReasons, readFinish, readShown, readReply } from "./run-review/conversation";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
+import { RESPONSE_IDS } from "../pricing/repeated-calls";
 import { stopsInside } from "./unfinished-text";
 import { isResponseKey } from "./tool-requests";
 
@@ -43,7 +44,6 @@ const lastOf = <T extends EndingStep>(steps: readonly T[]): T | undefined =>
   steps.reduce<T | undefined>((last, step) => !last || endOf(step) > endOf(last) || endOf(step) === endOf(last) && startOf(step) >= startOf(last) ? step : last, undefined);
 const isAfter = (step: EndingStep, earlier: EndingStep) => endOf(step) > endOf(earlier) || startOf(step) >= endOf(earlier) || endOf(step) === endOf(earlier) && startOf(step) > startOf(earlier);
 
-const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
 /** Some libraries state the ID only inside the recorded response, which starts with it. */
 const ID_INSIDE = /^\s*\{\s*"id"\s*:\s*"([^"\\]{8,200})"/;
 export function responseIdOf(attributes: Record<string, unknown> | null): string | undefined {

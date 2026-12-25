@@ -9,9 +9,10 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { sanitizeWithReport } from "../verification/serialization";
 import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
+import { recordedBy, repeatedModelCalls } from "../pricing/repeated-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
-import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
+import { endingGap, responseIdOf, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
 import { askedCalls, framedInput } from "./langchain-tools";
 import { authorOf } from "./stated-reply";
@@ -403,7 +404,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     }
   }
   if (input === null) warn("The captured candidate input is unavailable.");
-  const nested = new Set(generations.filter((view) => ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "LLM_GENERATION")).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => ancestor.row.span_type === "LLM_GENERATION")]));
+  // LangChain states the response ID only deep inside the recorded output. A call right below it names the ID to look for.
+  const answerOf = (view: SpanView): string | undefined => responseIdOf(view.attrs) ?? generations.filter((other) => other.row.parent_span_id === view.row.id).flatMap((other) => responseIdOf(other.attrs) ?? [])
+    .find((id) => typeof view.attrs["output.value"] === "string" && ['"id": ', '"id":'].some((key) => (view.attrs["output.value"] as string).includes(`${key}${JSON.stringify(id)}`)));
+  const copies = repeatedModelCalls(generations.map((view) => ({ id: view.row.id, parent: view.row.parent_span_id ?? null, startedAt: view.started, endedAt: view.ended, inputTokens: view.inputTokens, outputTokens: view.outputTokens,
+    ...recordedBy(view.attrs), responseId: answerOf(view) })), (id) => parents.get(id));
+  const counted = new Set(generations.filter((view) => !copies.has(view.row.id)));
+  const nested = new Set([...counted].filter((view) => ancestry.get(view.row.id)?.some((ancestor) => counted.has(ancestor))).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => counted.has(ancestor))]));
   if (nested.size) warn("Nested generation usage may overlap; affected token/cost totals are unavailable to avoid double-counting.");
   const metric = (rows: SpanView[], key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => sum(rows.map((view) => nested.has(view) ? null : view[key]));
   const toolRows = views.filter((view) => view.row.span_type === "TOOL_CALL");
@@ -494,7 +501,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
   if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
   const groups = new Map<string, SpanView[]>();
-  for (const view of generations) {
+  for (const view of counted) {
     const key = JSON.stringify([view.provider, view.model]);
     const group = groups.get(key) ?? []; group.push(view); groups.set(key, group);
   }
@@ -527,9 +534,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric([...counted], "inputTokens"), outputTokens: metric([...counted], "outputTokens"), totalTokens: metric([...counted], "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
-      costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
+      costUsd: metric([...counted], "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
@@ -557,7 +564,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
   addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
-    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText, evidenceLimit);
+    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {

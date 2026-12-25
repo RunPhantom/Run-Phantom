@@ -20,6 +20,8 @@ export interface CapturedSpan {
   row: SnapshotSpan; complete: boolean; output: string | null; outputSource: ToolResultEvidence["source"];
   /** Null when they were withheld or malformed. */
   attributes: Record<string, unknown> | null; ancestors: readonly string[];
+  /** Another span is certain to describe the same model call. */
+  copy?: true;
 }
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
@@ -138,7 +140,7 @@ function countRepeats(calls: readonly CapturedSpan[]): number {
 
 /** SDKs that wrap a model call in a span of their own name the inner one after it: ai.generateText and ai.generateText.doGenerate. */
 function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repeats: number } | null {
-  const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION").map(span => [span.row.id, span]));
+  const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION" && !span.copy).map(span => [span.row.id, span]));
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
   for (const call of calls.values()) for (const outer of enclosing(call)) {

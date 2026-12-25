@@ -1,6 +1,9 @@
+import { countedLlmSpans } from "../../utils/counted-calls";
 import type { Span } from "../../utils/types";
 import { fmt, spanErrorReason } from "../../utils/helpers";
 import { recordedEnd, stepDurationMs } from "../../../../src/step-time";
+
+export { countedLlmSpans };
 
 export type TraceKind = "llm" | "tool" | "agent" | "other";
 
@@ -177,7 +180,6 @@ export function visibleTrace(model: TraceModel, options: { collapsed: ReadonlySe
   return { rows, matches, context };
 }
 
-/** Top-level model calls; a model call nested in another one is the same request seen twice. */
 /**
  * Tool steps as both the stat strip and the trace's kind toggle count them. A
  * tool call that started a sub-agent is drawn as that agent, so it is not also
@@ -191,11 +193,6 @@ export function countedToolSpans(spans: readonly Span[], agentRootIds?: Readonly
 export function shortModelName(model: string): string {
   const bare = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model;
   return bare.replace(/-(?:20\d{6}|20\d{2}-\d{2}-\d{2})$/, "");
-}
-
-export function countedLlmSpans(spans: readonly Span[]): Span[] {
-  const llmIds = new Set(spans.filter(isLlmSpan).map(span => span.id));
-  return spans.filter(span => isLlmSpan(span) && !(span.parent_span_id && llmIds.has(span.parent_span_id)));
 }
 
 export function distinctModels(spans: readonly Span[]): string[] {
