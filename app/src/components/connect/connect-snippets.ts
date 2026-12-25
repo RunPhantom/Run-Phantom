@@ -79,6 +79,9 @@ export function openTelemetryEnv(endpoint: string): string {
     "export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf",
     "export OTEL_SERVICE_NAME=my-agent",
     "export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true",
+    "# opentelemetry-instrumentation-openai-v2 records no messages on its steps that way. Use these two for it:",
+    "# export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only",
+    "# export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental",
   ].join("\n");
 }
 

@@ -125,7 +125,7 @@ export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "i
   const gaps: string[] = [], unread = trends.filter(({ trend }) => !trend).length;
   const sources = trends.flatMap(({ check, trend }): FailureSource[] => {
     if (!trend) return [];
-    const failed = trend.recent.filter(run => run.status === "fail"), gone = trend.days.reduce((sum, day) => sum + day.fail, 0) - failed.length;
+    const failed = trend.recentFailures, gone = trend.days.reduce((sum, day) => sum + day.fail, 0) - failed.length;
     const unsure = trend.days.reduce((sum, day) => sum + day.inconclusive, 0), open = (trend.waiting || 0) + (trend.missed || 0);
     if (!trend.recent.length && !trend.days.some(day => day.pass + day.fail + day.inconclusive)) gaps.push(`${check.name}: no run has been checked yet.`);
     if (unsure) gaps.push(`${check.name}: ${plural(unsure, "run")} could not be checked.`);
@@ -143,7 +143,7 @@ export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "i
   return { sources, gaps, clean: trends.length && !sources.length && !gaps.length ? `No live check failed in the last ${LIVE_DAYS} days.` : null };
 }
 
-const isTrend = (value: StandingTrend | null): value is StandingTrend => !!value && Array.isArray(value.recent) && Array.isArray(value.days);
+const isTrend = (value: StandingTrend | null): value is StandingTrend => !!value && Array.isArray(value.recent) && Array.isArray(value.recentFailures) && Array.isArray(value.days);
 
 /** A daemon without live checks answers with nothing. Then nothing is said about them. */
 async function liveCheckSources(signal: AbortSignal): Promise<Found> {

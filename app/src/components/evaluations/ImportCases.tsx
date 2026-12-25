@@ -126,6 +126,7 @@ export function ImportCases({ fileName, table, target, onTarget, onCancel, onImp
             const next = { ...match }; if (event.target.value) next[field] = table.columns[Number(event.target.value)]; else delete next[field]; setMatch(next);
           }}><option value="">{none}</option>{table.columns.map((column, index) => <option key={index} value={index}>{column}</option>)}</Select>
         </Field>)}</div>
+        {match.input !== undefined && match.name === undefined && <p className="evaluation-meta">Names appear in reports. Without a column for them, each case is called after the start of its input.</p>}
         {!!table.leftOut && <p className="evaluation-meta">{plural(table.leftOut, "field")} inside objects {table.leftOut === 1 ? "is" : "are"} not offered, because a file can have at most {IMPORT_LIMITS.MAX_COLUMNS} columns.</p>}
         {used.length > 0 && <div className="evaluation-import-rows" role="region" aria-label="First lines of the file" tabIndex={0}><table>
           <thead><tr>{used.map(({ field, label }) => <th key={field} scope="col">{label}</th>)}</tr></thead>

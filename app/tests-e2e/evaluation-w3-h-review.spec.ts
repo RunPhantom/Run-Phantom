@@ -55,8 +55,8 @@ test("live check failures are offered, and an unreadable check is not reported a
   await expect(page.getByText("1 live check could not be read.")).toBeVisible();
 
   const base = { runName: "support-agent", checkedAt: 1 };
-  trend = { checkId: "c1", revision: 1, from: 0, to: 1, retained: 3, oldestRetainedAt: 0, waiting: 0, missed: 0, days: [], recent: [
-    { ...base, runId: run, status: "fail", checks: [{ status: "fail", reason: "issue_refund was called 2 times." }] }, { ...base, runId: "gone", status: "fail", checks: [] }, { ...base, runId: "ok", status: "pass", checks: [] }] };
+  trend = { checkId: "c1", revision: 1, from: 0, to: 1, retained: 3, oldestRetainedAt: 0, waiting: 0, missed: 0, days: [], recent: [], recentFailures: [
+    { ...base, runId: run, status: "fail", checks: [{ status: "fail", reason: "issue_refund was called 2 times." }] }, { ...base, runId: "gone", status: "fail", checks: [] }] };
   await page.getByRole("button", { name: "Look again" }).click();
   const picker = page.getByRole("region", { name: "Regressions and live check failures" });
   await expect(picker.getByText("issue_refund was called 2 times.")).toBeVisible();
@@ -165,7 +165,7 @@ test("quick steps are not lost, drafts on other pages are counted, and adding bl
   await expect(items.nth(49)).toHaveAttribute("aria-current", "true");
 
   await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
-  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [{ runId: run(0), runName: "support-agent", status: "fail", checkedAt: 1, checks: [] }] } }));
+  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [], recentFailures: [{ runId: run(0), runName: "support-agent", status: "fail", checkedAt: 1, checks: [] }] } }));
   await page.route(`**/api/review-queues/${queueId}/items`, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
   const toggle = page.getByRole("button", { name: "Add regressions and live check failures" });
   await toggle.click();
@@ -194,7 +194,7 @@ test("regressions are found in more datasets than one request can compare, and o
   await expect(page.getByRole("combobox", { name: "Failures from" }).locator("option")).toHaveCount(10);
   await page.route("**/compare-summaries", route => route.fulfill({ status: 500, json: { error: "Comparison is broken." } }));
   await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
-  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [{ runId: EVALUATION_RUNS.rejected, runName: "agent", status: "fail", checkedAt: 1, checks: [] }] } }));
+  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [], recentFailures: [{ runId: EVALUATION_RUNS.rejected, runName: "agent", status: "fail", checkedAt: 1, checks: [] }] } }));
   await page.reload();
   await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
   await expect(page.getByRole("combobox", { name: "Failures from" })).toContainText("Refund once: 1 recent run failed this live check");
@@ -239,7 +239,7 @@ test("leaving after a failed addition says so, and Back returns to the open item
   await sendRun(url, run, MINUTE, answered("Question 1", "Answer"));
   expect((await fetch(`${url}/api/review-queues/${queueId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run }) })).ok).toBe(true);
   await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
-  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: ["gone1", "gone2"].map(runId => ({ runId, runName: "agent", status: "fail", checkedAt: 1, checks: [] })) } }));
+  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [], recentFailures: ["gone1", "gone2"].map(runId => ({ runId, runName: "agent", status: "fail", checkedAt: 1, checks: [] })) } }));
   await page.route(`**/api/review-queues/${queueId}/items`, async route => { await new Promise(resolve => setTimeout(resolve, 700)); await route.continue(); });
   await page.goto(`${url}/review-queues`);
   await page.getByRole("button", { name: "Open queue Leaving" }).click();

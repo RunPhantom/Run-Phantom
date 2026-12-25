@@ -13,7 +13,7 @@ const ids = (all: ExperimentSummary[]) => latestPairs(all).pairs.map(({ baseline
 
 describe("live check failures offered for review", () => {
   const check = { id: "c", name: "Refund once" }, day = (fail: number) => ({ day: "2026-01-01", pass: 1, fail, inconclusive: 0 });
-  const trend = (days: number[], failed: number) => ({ days: days.map(day), recent: Array.from({ length: failed }, (_, index) => ({ runId: `r${index}`, runName: "agent", status: "fail", checkedAt: 1, checks: [] })) }) as unknown as StandingTrend;
+  const trend = (days: number[], failed: number) => ({ days: days.map(day), recent: [], recentFailures: Array.from({ length: failed }, (_, index) => ({ runId: `r${index}`, runName: "agent", status: "fail", checkedAt: 1, checks: [] })) }) as unknown as StandingTrend;
   test("claims that nothing failed only when every check was read and no day counts a failure", () => {
     expect(readTrends([{ check, trend: trend([0, 0], 0) }])).toEqual({ sources: [], gaps: [], clean: "No live check failed in the last 7 days." });
     expect(readTrends([{ check, trend: trend([2, 1], 0) }])).toMatchObject({ clean: null, gaps: ["Refund once: 3 failed runs in the last 7 days are not listed here."] });
@@ -22,12 +22,20 @@ describe("live check failures offered for review", () => {
     expect(readTrends([{ check, trend: { ...trend([0], 0), missed: 2, waiting: 1 } }])).toMatchObject({ clean: null, gaps: ["Refund once: 3 runs were not checked."] });
     expect(readTrends([{ check, trend: { ...trend([0], 0), days: [{ ...day(0), inconclusive: 9 }] } }])).toMatchObject({ clean: null, gaps: ["Refund once: 9 runs could not be checked."] });
     expect(readTrends([{ check, trend: trend([0], 0) }], 0, 1)).toMatchObject({ clean: null, gaps: ["1 switched-off live check was not looked at."] });
-    expect(readTrends([{ check, trend: { days: [], recent: [], waiting: 0, missed: 0 } as unknown as StandingTrend }])).toMatchObject({ clean: null, gaps: ["Refund once: no run has been checked yet."] });
+    expect(readTrends([{ check, trend: { days: [], recent: [], recentFailures: [], waiting: 0, missed: 0 } as unknown as StandingTrend }])).toMatchObject({ clean: null, gaps: ["Refund once: no run has been checked yet."] });
     expect(readTrends([]).clean).toBeNull();
     const some = readTrends([{ check, trend: trend([3], 2) }]);
     expect(some.sources.map(item => item.label)).toEqual(["Refund once: 2 recent runs failed this live check"]);
     expect(some.gaps).toEqual(["Refund once: 1 more failed run in the last 7 days is not listed here."]);
   });
+});
+
+test("the failures of a busy agent are offered although its newest runs passed", () => {
+  const run = (runId: string, status: "pass" | "fail") => ({ runId, runName: "billing", status, checkedAt: 1, checks: [] });
+  const trend = { days: [{ day: "2026-01-01", pass: 25, fail: 3, inconclusive: 0 }], recent: Array.from({ length: 20 }, (_, index) => run(`good-${index}`, "pass")), recentFailures: ["a", "b", "c"].map(id => run(id, "fail")) } as unknown as StandingTrend;
+  const { sources, gaps } = readTrends([{ check: { id: "c", name: "Refund once" }, trend }]);
+  expect(sources.map(item => item.label)).toEqual(["Refund once: 3 recent runs failed this live check"]);
+  expect(gaps).toEqual([]);
 });
 
 describe("regressions offered for review", () => {

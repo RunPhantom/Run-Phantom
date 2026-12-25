@@ -36,6 +36,15 @@ ownerTest("a local judge answers the same question, with no key and no price", a
   const database = applyMigrations(new Database(":memory:")), spend = { reserve() { throw new Error("Never priced"); } } as unknown as SpendLedger, judge = consentedJudge({ spend, consent: { maxCalls: 1, maxCostUsd: 0 }, operationId: "a", purpose: "judge", calls: callCounter(database) });
   expect((await judge(local, snapshot(), INPUT)).status).toBe("pass"); expect((await judge(local, snapshot(), INPUT)).reason).toBe("Call limit reached before this check"); expect(requests).toHaveLength(2); database.close();
 });
+ownerTest("a judge that breaks off, or wraps its JSON in other text, says which of the two it was", async () => {
+  write();
+  const said = (text: string) => JSON.stringify({ choices: [{ message: { role: "assistant", content: text }, finish_reason: "stop" }] }), good = JSON.stringify({ requirements: answers("yes", "yes") });
+  for (const text of [`\`\`\`json\n${good}\n\`\`\``, `Here it is: ${good}`, ""]) { handle = (_body, response) => { response.end(said(text)); }; expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The model judge's answer was cut off or was not plain JSON, without other text around it" }); }
+  handle = (_body, response) => { response.end("<html>Welcome</html>"); };
+  expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The local judge did not answer in the OpenAI chat format" });
+  handle = (_body, response) => { response.destroy(); };
+  expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The connection to the model judge failed before it answered" });
+});
 ownerTest("no file, or one that is turned off, means no local judge", async () => {
   expect(readLocalJudge().status).toEqual({ available: false, reason: "No local judge is set up", model: null });
   write({ enabled: false }); expect(readLocalJudge().config).toBeNull(); expect((await ask()).status).toBe("inconclusive"); expect(requests).toHaveLength(0);

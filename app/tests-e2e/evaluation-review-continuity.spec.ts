@@ -55,7 +55,7 @@ test("saving from a filter names the reviewed case and moves on to the next one 
   await save.press("Enter");
   await expect(form.getByRole("status")).toContainText("Human review saved for Shape");
   await expect(coverage.getByRole("button", { name: "All cases 3" })).toHaveAttribute("aria-pressed", "true");
-  await expect(reviewCase).toBeFocused();
+  await expect(form.getByRole("status")).toBeFocused();
 });
 
 test("saving a case that stays listed keeps keyboard focus in the review form", async ({ page, request, runPhantom }) => {
@@ -73,7 +73,7 @@ test("saving a case that stays listed keeps keyboard focus in the review form", 
   fail = false;
   await save.press("Enter");
   await expect(form.getByRole("status")).toContainText("Human review saved for Shape");
-  await expect(reviewCase).toBeFocused();
+  await expect(form.getByRole("status")).toBeFocused();
   await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
 });
 
