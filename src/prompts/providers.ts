@@ -35,7 +35,8 @@ export function providerResponseUsage(provider: ComparisonProvider, raw: Record<
   const usage = raw.usage === undefined ? {} : object(raw.usage);
   const promptDetails = provider === "openai" && usage.prompt_tokens_details !== undefined ? object(usage.prompt_tokens_details) : undefined;
   const cached = promptDetails ? promptDetails.cached_tokens : usage.cache_read_input_tokens;
-  const reasoning = provider === "openai" && usage.completion_tokens_details !== undefined ? object(usage.completion_tokens_details).reasoning_tokens : undefined;
+  const outputDetails = provider === "openai" ? usage.completion_tokens_details : usage.output_tokens_details;
+  const reasoning = outputDetails == null ? undefined : object(outputDetails)[provider === "openai" ? "reasoning_tokens" : "thinking_tokens"];
   const observedTier = usage.service_tier ?? raw.service_tier;
   const tier = provider === "openai" ? observedTier === "default" ? "standard" : observedTier ?? "unknown"
     : observedTier === "standard" && usage.inference_geo === "global" ? "standard" : "unknown";

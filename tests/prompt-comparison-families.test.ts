@@ -120,7 +120,7 @@ test("a newer Claude model is asked without a temperature, its thinking is left 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     body = await request.json() as Record<string, unknown>;
     return Response.json({ model: body.model, content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text: "Output" }], stop_reason: "end_turn",
-      usage: { input_tokens: 30, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, service_tier: "standard", inference_geo: "global" } });
+      usage: { input_tokens: 30, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens_details: { thinking_tokens: 12 }, service_tier: "standard", inference_geo: "global" } });
   } });
   try {
     const client = createComparisonProviderClient({ credentials: { anthropic: "fixture-token" }, transport: (_url, init) => fetch(server.url, init), provenance: "controlled-http-fixture" });
@@ -128,6 +128,7 @@ test("a newer Claude model is asked without a temperature, its thinking is left 
       const target = { provider: "anthropic", model } as const, result = await client.execute({ target, compiled: "Frozen", options, signal: new AbortController().signal });
       expect(body).toEqual({ model, messages: [{ role: "user", content: "Frozen" }], max_tokens: 128, stream: false, thinking: { type: "adaptive" }, output_config: { effort: "low" }, service_tier: "standard_only", inference_geo: "global" });
       expect(result.output).toBe("Output");
+      expect(result.usage.reasoningTokens).toBe(12);
       expect(estimateComparisonUsage(target, result.usage).estimate.totalUsd).toBeCloseTo(usd, 12);
     }
   } finally { await server.stop(true); }

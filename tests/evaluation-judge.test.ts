@@ -108,6 +108,15 @@ describe.serial("bounded optional model judges", () => {
     }
   });
 
+  test("gpt-6.3-astra judges with the request that its saved results were made with", async () => {
+    let body: Record<string, unknown> = {};
+    await evaluateRubric({ ...openaiRule, model: "gpt-6.3-astra" }, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {
+      body = JSON.parse(String(init.body));
+      return reply("openai", { score: 1, reason: "Correct." });
+    }) });
+    expect(Object.keys(body)).toEqual(["model", "max_completion_tokens", "response_format", "messages"]);
+  });
+
   test("gpt-6.1-terra judges at medium reasoning with room for reasoning tokens and no sampling parameters", async () => {
     let calls = 0;
     const result = await evaluateRubric({ ...openaiRule, model: "gpt-6.1-terra" }, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {

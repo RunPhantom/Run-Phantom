@@ -61,7 +61,8 @@ export function scoreRequest(rule: RubricRule & { provider: "openai" | "anthropi
   const { system, userData } = judgePrompt(rule, input, output, earlier), limit = judgeOutputLimit(rule);
   // Comparison targets and judges share one per-model request profile so a model's 400 rules live in one place.
   const settings = comparisonModelSettings({ provider: rule.provider, model: rule.model });
-  const reasoningEffort = settings.reasoningEffort === "medium" ? settings.reasoningEffort : null;
+  // Astra has judged without a stated effort, and its saved results are found by the text of the request.
+  const reasoningEffort = settings.reasoningEffort === "medium" && rule.model !== "gpt-6.3-astra" ? settings.reasoningEffort : null;
   const body = rule.provider === "openai" ? {
     model: rule.model,
     ...(limit === 4096
