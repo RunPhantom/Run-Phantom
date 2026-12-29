@@ -64,7 +64,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
   const createBlocker = workspaceBusy || dirty.current ? "Save or discard your drafts first." : !name.trim() ? "Name the queue to create it." : null;
   const empty = !loading && !queues.length && !error;
   const openQueue = (id: string) => { selectQueue(id); };
-  return <main className="mx-auto w-full max-w-[1440px] space-y-5 rp-page text-rp-ink">
+  return <div className="mx-auto w-full max-w-[1440px] space-y-5 rp-page text-rp-ink">
     <PageHeader eyebrow="Review queues" title="Review queues" description={empty ? "Read what an agent answered, write down what it should have said, and add the approved answers to a dataset." : undefined} actions={<>
       <Button variant="outline" disabled={loading || busy || workspaceBusy} onClick={() => void refresh().catch(failure => setError(errorText(failure)))}>Refresh</Button>
       {!empty && <Button disabled={loading} onClick={openCreate}><Plus aria-hidden="true" />New queue</Button>}
@@ -99,7 +99,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
         </form>
       </DialogContent>
     </UiDialog>
-  </main>;
+  </div>;
 }
 
 function queueSummary(counts: ReviewCounts) {

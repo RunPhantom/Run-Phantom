@@ -92,7 +92,7 @@ export function FindingComparison({ experiments }: { experiments: ExperimentSumm
   }
   const options = kind === "run" ? (runs.isError ? [] : runs.data ?? []).map(run => ({ id: run.id, name: run.display_name || run.name || run.id })) : experiments.map(experiment => ({ id: experiment.id, name: experiment.name }));
   const detail = report?.comparison.difference;
-  return <main className="evidence-workspace finding-workspace" data-testid="finding-workspace">
+  return <div className="evidence-workspace finding-workspace" data-testid="finding-workspace">
     <PageHeader className="evidence-intro" eyebrow="Evaluations" title="Compare findings" description="Import two finding reports and see which findings stayed, appeared or went away. What the comparison can explain depends on what each report recorded." />
     {error && <div role="alert" className="evidence-alert"><p>{error} Previous comparison details and actions have been withheld.</p><Button variant="outline" onClick={() => { chooseReport(""); revoke("", true); void refresh(); }}>Reload authorized findings</Button></div>}
     {notice && <p role="status" className="evidence-notice">{notice}</p>}
@@ -112,5 +112,5 @@ export function FindingComparison({ experiments }: { experiments: ExperimentSumm
         <details><summary>Measured comparison stages</summary><p className="evidence-meta">One saved comparison sample. CPU and peak memory were not measured.</p><dl className="evidence-identities">{(["acquisitionWallMs", "matchingWallMs", "serializationWallMs"] as const).map(stage => <div key={stage}><dt>{stage}</dt><dd>{report.comparison.timing[stage].toFixed(3)} ms</dd></div>)}</dl></details>
       </section>}
     </>}
-  </main>;
+  </div>;
 }
