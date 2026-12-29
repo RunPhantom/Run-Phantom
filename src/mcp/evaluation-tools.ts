@@ -1,7 +1,7 @@
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { parseDatasetDraft, parseDatasetExport, parseDatasetUpdate } from "../evaluations/validation";
 import { availableChecks } from "../evaluations/checks";
-import { EVALUATION_LIMITS } from "../evaluations/protocol";
+import { EVALUATION_LIMITS, type Experiment } from "../evaluations/protocol";
 import { parseTrialSelection } from "../evaluations/trials";
 import { EVIDENCE_LIMITS, EvidenceError } from "../evaluations/evidence-protocol";
 import { evidenceArray, evidenceObject, evidenceText, parseEvidenceImportRequest } from "../evaluations/evidence-validation";
@@ -31,7 +31,8 @@ const caseList = (properties: Record<string, unknown>) => ({ type: "array", maxI
 const cases = caseList({ ...caseFields,
   key: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", description: "Stable name of this case in a repository file. Leave it out of an update to keep the saved one." },
   expectedAnswer: { type: "string", maxLength: 4096, description: "Leave it out of an update to keep the saved answer. An empty string removes it." } });
-const portable = object({ format: { const: "runphantom-evaluations/v1" }, name: text, cases: caseList(caseFields) }, ["format", "name", "cases"]);
+// The cases are described once, under "cases". A client loads every schema into the context of its model, and the import is checked here anyway.
+const portable = { ...object({ format: { const: "runphantom-evaluations/v1" }, name: text, cases: { type: "array", maxItems: 50, items: { type: "object" } } }, ["format", "name", "cases"]), description: "What export returned. Its cases have the fields of cases, without key and expectedAnswer." };
 
 export const EVALUATION_TOOLS: Tool[] = [
   { name: "eval_evidence", description: "Import bounded report bytes into an existing local run/experiment/check, edit a separate anchored inventory with CAS, poll/cancel durable jobs, export minimized observations, explicitly download raw bytes, reparse retained own bytes or remove raw/normalized retention separately. Imports use the same versioned binary HTTP transport and actual daemon queue. No server paths or URLs. Attestation assertions are unverified; unknown observations never prove execution. Upload UI and team scope are separate features.", inputSchema: { type: "object", required: ["action"], additionalProperties: false, properties: {
@@ -42,7 +43,7 @@ export const EVALUATION_TOOLS: Tool[] = [
     retention: { enum: ["raw_and_normalized", "normalized_only"] }, kind: { enum: ["raw", "normalized"] },
   } } },
   { name: "eval_dataset", description: "List/get/create/update/import/export/delete versioned regression datasets. Create requires name and may bring its first cases. Update requires datasetId, expectedVersion and complete cases; concurrent or stale revisions return409. Each case requires explicit rules; sourceRunId/sourceSpanId captures reference input/output, and input is an explicit manual override. Import data is the portable format and never restores trusted source identities. Deletion retains frozen experiment history. No executable evaluators.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["list", "get", "create", "update", "import", "export", "delete"] }, datasetId: text, name: text, version, expectedVersion: version, cases, data: portable }, additionalProperties: false } },
-  { name: "eval_run", description: "Snapshot a captured run, start an evaluation experiment, list/get jobs or cancel a job. analyze requires 2–20 distinct experimentIds with identical frozen definitions and distinct captured runs per case; returns observed outcomes and unresolved bounds, not a confidence interval, without rerunning anything. snapshot requires runId and optional outputSpanId. report requires experimentId and optional compatible baseline; returns a compact JSON report with a strict gate, without raw payloads or model explanations. start requires datasetId,name and assignments mapping EVERY revision case once to a captured candidate run. Inputs must match exactly except CRLF normalization; mismatch/unavailable yields inconclusive without model calls. Returns frozen pending/running results and a job id immediately; poll get until terminal. Model rubric calls require explicit allowModelJudges:true consent and send selected trace data externally. Omitted consent never authorizes model calls. This does not replay agents.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["snapshot", "start", "get", "list", "cancel", "report", "analyze"] }, experimentIds: { type: "array", minItems: 2, maxItems: 20, uniqueItems: true, items: text }, baseline: text, runId: text, outputSpanId: text, experimentId: text, datasetId: text, version, name: text, assignments: { type: "array", minItems: 1, maxItems: 50, items: object({ caseId: text, runId: text, outputSpanId: text }, ["caseId", "runId"]) }, allowModelJudges: { type: "boolean" }, judgeConsent: { ...object({ maxCalls: { type: "integer", minimum: 1, maximum: EVALUATION_LIMITS.MAX_JUDGE_CALLS }, maxCostUsd: { type: "number", minimum: 0, maximum: EVALUATION_LIMITS.MAX_JUDGE_COST_USD } }, ["maxCalls", "maxCostUsd"]), description: "Allows judge calls inside these limits. Use it instead of allowModelJudges. Rubrics with evidence, requirements, reasoning or a local judge accept only this." } }, additionalProperties: false } },
+  { name: "eval_run", description: "Snapshot a captured run, start an evaluation experiment, list/get jobs or cancel a job. analyze requires 2–20 distinct experimentIds with identical frozen definitions and distinct captured runs per case; returns observed outcomes and unresolved bounds, not a confidence interval, without rerunning anything. snapshot requires runId and optional outputSpanId. report requires experimentId and optional compatible baseline; returns a compact JSON report with a strict gate, without raw payloads or model explanations. start requires datasetId,name and assignments mapping EVERY revision case once to a captured candidate run. Inputs must match exactly except CRLF normalization; mismatch/unavailable yields inconclusive without model calls. Returns frozen pending/running results and a job id immediately; poll get until terminal. get returns the verdict of every case and the reason of each check that did not pass; add caseId for everything about one case, with the captured answer, tools and expected values. Model rubric calls cost money and send selected trace data to the provider of the judge. They need judgeConsent, which sets a call and a cost limit, or allowModelJudges:true, which has no limit. Without either, no model is called. This does not replay agents.", inputSchema: { type: "object", required: ["action"], properties: { action: { enum: ["snapshot", "start", "get", "list", "cancel", "report", "analyze"] }, experimentIds: { type: "array", minItems: 2, maxItems: 20, uniqueItems: true, items: text }, baseline: text, runId: text, outputSpanId: text, experimentId: text, caseId: text, datasetId: text, version, name: text, assignments: { type: "array", minItems: 1, maxItems: 50, items: object({ caseId: text, runId: text, outputSpanId: text }, ["caseId", "runId"]) }, allowModelJudges: { type: "boolean" }, judgeConsent: { ...object({ maxCalls: { type: "integer", minimum: 1, maximum: EVALUATION_LIMITS.MAX_JUDGE_CALLS }, maxCostUsd: { type: "number", minimum: 0, maximum: EVALUATION_LIMITS.MAX_JUDGE_COST_USD } }, ["maxCalls", "maxCostUsd"]), description: "Allows judge calls inside these limits. Use it instead of allowModelJudges. Rubrics with evidence, requirements, reasoning or a local judge accept only this." } }, additionalProperties: false } },
   { name: "eval_compare", description: "Compare completed baseline and candidate experiments from the SAME dataset id/revision/hash, case membership and evaluator versions. Returns per-case regressions/improvements/inconclusive and candidate-minus-baseline token/duration/cost deltas. costEstimated names the side whose cost holds list prices. Unknown metrics stay null. Incompatible experiments fail instead of weakening the comparison.", inputSchema: { type: "object", required: ["baseline", "candidate"], properties: { baseline: text, candidate: text }, additionalProperties: false } },
   { name: "eval_review", description: "List append-only human reviews or create a human pass/fail review for a case in an experiment. Human reviews are separate from code/model verdicts and never overwrite automatic scores. create requires experimentId,caseId,rating and optional note.", inputSchema: { type: "object", required: ["action", "experimentId"], properties: { action: { enum: ["list", "create"] }, experimentId: text, caseId: text, rating: { enum: ["pass", "fail"] }, note: { type: "string", maxLength: 2000 } }, additionalProperties: false } },
 ];
@@ -58,7 +59,7 @@ function optionalVersion(args: Record<string, unknown>, name: string): number | 
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > EVALUATION_LIMITS.MAX_REVISIONS) throw new McpError(ErrorCode.InvalidParams, `${name} must be a revision number from 1 to ${EVALUATION_LIMITS.MAX_REVISIONS}`);
   return value;
 }
-async function request(url: string, path: string, method = "GET", body?: unknown) {
+async function request(url: string, path: string, method = "GET", body?: unknown, shape: (value: unknown) => unknown = value => value) {
   const encoded = body === undefined ? undefined : JSON.stringify(body);
   if (encoded && Buffer.byteLength(encoded) > 2 * 1024 * 1024) throw new McpError(ErrorCode.InvalidParams, "Evaluation request exceeds 2 MiB");
   let response: Response;
@@ -71,7 +72,22 @@ async function request(url: string, path: string, method = "GET", body?: unknown
     throw new McpError(response.status < 500 ? ErrorCode.InvalidParams : ErrorCode.InternalError, error);
   }
   if (value === null) throw new McpError(ErrorCode.InternalError, "Run Phantom returned an invalid evaluation response");
-  return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+  return { content: [{ type: "text" as const, text: JSON.stringify(shape(value)) }] };
+}
+
+/** Fifty captured cases can be megabytes, and all of it would go into the context of a model. */
+function overview(experiment: Experiment) {
+  return { ...experiment, results: experiment.results.map(result => ({
+    caseId: result.caseId, caseName: result.caseName, runId: result.runId, status: result.status, inputMatch: result.inputMatch, checksPassed: result.checks.filter(check => check.status === "pass").length,
+    notPassed: result.checks.flatMap((check, index) => check.status === "pass" ? [] : [{ check: index + 1, status: check.status, source: check.source, reason: check.reason }]),
+  })) };
+}
+function oneCase(experiment: Experiment, caseId: string) {
+  const results = experiment.results.filter(result => result.caseId === caseId);
+  const missing = experiment.partial?.missing.find(item => item.caseId === caseId);
+  if (missing) throw new McpError(ErrorCode.InvalidParams, `This case has no result in this experiment. ${missing.detail ?? { newCase: "It was added later.", noRun: "No run was given for it.", notSelected: "It was left out." }[missing.reason]}`);
+  if (!results.length) throw new McpError(ErrorCode.InvalidParams, "This experiment has no such case. Use a caseId from get without caseId.");
+  return { ...experiment, results };
 }
 
 function datasetRequestBody(value: unknown, portable = false) {
@@ -123,13 +139,16 @@ export async function callEvaluationTool(name: string, args: Record<string, unkn
         }
         case "list": return request(backendUrl, "/experiments");
         case "snapshot": return request(backendUrl, `/runs/${id("runId")}/snapshot${args.outputSpanId === undefined ? "" : `?outputSpanId=${id("outputSpanId")}`}`);
-        case "get": return request(backendUrl, `/experiments/${id("experimentId")}`);
+        case "get": {
+          const caseId = args.caseId === undefined ? null : required(args, "caseId");
+          return request(backendUrl, `/experiments/${id("experimentId")}`, "GET", undefined, value => caseId === null ? overview(value as Experiment) : oneCase(value as Experiment, caseId));
+        }
         case "report": return request(backendUrl, `/experiments/${id("experimentId")}/report${args.baseline === undefined ? "" : `?${new URLSearchParams({ baseline: required(args, "baseline") })}`}`);
-        case "cancel": return request(backendUrl, `/experiments/${id("experimentId")}/cancel`, "POST");
+        case "cancel": return request(backendUrl, `/experiments/${id("experimentId")}/cancel`, "POST", undefined, value => overview(value as Experiment));
         case "start": {
           if (!Array.isArray(args.assignments) || !args.assignments.length) throw new McpError(ErrorCode.InvalidParams, "assignments must map every case to a candidate run");
           if (args.allowModelJudges !== undefined && typeof args.allowModelJudges !== "boolean") throw new McpError(ErrorCode.InvalidParams, "allowModelJudges must be boolean");
-          return request(backendUrl, "/experiments", "POST", { datasetId: required(args, "datasetId"), name: required(args, "name"), version: optionalVersion(args, "version"), assignments: args.assignments, ...(args.allowModelJudges === undefined ? {} : { allowModelJudges: args.allowModelJudges }), ...(args.judgeConsent === undefined ? {} : { judgeConsent: args.judgeConsent }) });
+          return request(backendUrl, "/experiments", "POST", { datasetId: required(args, "datasetId"), name: required(args, "name"), version: optionalVersion(args, "version"), assignments: args.assignments, ...(args.allowModelJudges === undefined ? {} : { allowModelJudges: args.allowModelJudges }), ...(args.judgeConsent === undefined ? {} : { judgeConsent: args.judgeConsent }) }, value => overview(value as Experiment));
         }
         default: throw new McpError(ErrorCode.InvalidParams, "action must be snapshot/start/get/list/cancel/report/analyze");
       }

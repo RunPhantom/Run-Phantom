@@ -111,7 +111,8 @@ test("MCP tool-argument cases distinguish the same tool called for the wrong cus
   const failing = await experiment(revision, "refund-wrong", "Wrong refund");
   expect(passing.verdict).toBe("pass");
   expect(failing.verdict).toBe("fail");
-  expect(failing.results[0].checks[0].evaluatorVersion).toBe("toolargs:3");
+  const { results } = await call<Experiment>("eval_run", { action: "get", experimentId: failing.id, caseId: revision.cases[0].id });
+  expect(results[0].checks[0].evaluatorVersion).toBe("toolargs:3");
   expect((await call<Comparison>("eval_compare", { baseline: passing.id, candidate: failing.id })).summary.regressions).toBe(1);
 });
 
@@ -173,7 +174,11 @@ test("MCP experiments freeze baseline/failing/corrected candidates, compare and 
   expect((await call<Experiment>("eval_run", { action: "get", experimentId: rejected.id })).verdict).toBe("fail");
   await call("eval_dataset", { action: "delete", datasetId: revision.datasetId });
   server = await fixture!.restartHttp();
-  expect((await call<Experiment>("eval_run", { action: "get", experimentId: rejected.id })).results[0].snapshot.output.value).toBe("declined");
+  expect((await call<Experiment>("eval_run", { action: "get", experimentId: rejected.id, caseId })).results[0].snapshot.output.value).toBe("declined");
+  const { results } = await call<{ results: Array<Record<string, unknown>> }>("eval_run", { action: "get", experimentId: rejected.id });
+  expect(results).toEqual([{ caseId, caseName: "Checkout result", runId: "rejected", status: "fail", inputMatch: "match", checksPassed: 0,
+    notPassed: [{ check: 1, status: "fail", source: "code", reason: "The response is not the expected text." }] }]);
+  await expectError("eval_run", { action: "get", experimentId: rejected.id, caseId: "missing" }, "no such case");
   expect(await call<Review[]>("eval_review", { action: "list", experimentId: rejected.id })).toHaveLength(2);
 });
 
