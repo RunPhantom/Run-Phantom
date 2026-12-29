@@ -25,7 +25,9 @@ function parseDraft(value: Record<string, unknown>): StandingCheckDraft {
   if (!rubrics.length && value.judging !== undefined) throw new EvaluationError("Only a live check that asks a model has a limit for each day.");
   if (rubrics.some(rule => rule.evidence?.expectedAnswer)) throw new EvaluationError("New runs have no expected answer, so a live check cannot show one to the judge.");
   assertPriced(rubrics);
-  return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled, ...(rubrics.length ? { judging: parseJudging(value.judging) } : {}) };
+  const judging = rubrics.length ? parseJudging(value.judging) : undefined;
+  if (judging && judging.maxCallsPerDay < rubrics.length) throw new EvaluationError(`One run needs ${rubrics.length} calls, one for each model check. Allow at least that many for each day.`);
+  return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled, ...(judging ? { judging } : {}) };
 }
 function parseJudging(raw: unknown): LiveJudging {
   const value = object(raw, "judging"); fields(value, ["samplePercent", "maxCallsPerDay", "maxCostUsdPerDay"], "judging");
@@ -131,6 +133,11 @@ export class StandingStore {
       this.db.query("DELETE FROM standing_unchecked WHERE check_id=? AND run_id=?").run(check.id, run.id);
     });
     try { write.immediate(); } catch (error) { this.#counts.clear(); throw error; }
+  }
+  /** The calls to a local model whose answers are saved. The ledger holds only calls that cost money. */
+  localCalls(id: string, since: number): number {
+    return (this.db.query(`SELECT count(*) n FROM standing_results s,json_each(s.record,'$.checks') c WHERE s.check_id=? AND s.checked_at>=?
+      AND json_extract(c.value,'$.sent')=1 AND json_extract(c.value,'$.expected.provider')='local'`).get(id, since) as { n: number }).n;
   }
   /** Runs that still wait for a model after a restart. The limits are per day, so older ones stay missed. */
   unasked(since: number): Array<{ check: StandingCheck; run: RunHead }> {

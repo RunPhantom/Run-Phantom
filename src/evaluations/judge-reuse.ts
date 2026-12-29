@@ -9,7 +9,8 @@ import { getExperiment } from "./store";
 export const REUSE_DAYS = 30;
 const MAX_AGE_MS = REUSE_DAYS * 24 * 60 * 60 * 1000;
 
-function prepare(rule: RubricRule, { snapshot, case: item }: CaseResult) {
+type Asked = Pick<CaseResult, "snapshot"> & { case: Pick<CaseResult["case"], "input" | "expectedAnswer"> };
+function prepare(rule: RubricRule, { snapshot, case: item }: Asked) {
   if (rule.provider === "local") return null;
   const hosted = { ...rule, provider: rule.provider };
   if (evaluatorVersion(rule) !== EVIDENCE_RUBRIC_EVALUATOR_VERSION) {
@@ -20,7 +21,7 @@ function prepare(rule: RubricRule, { snapshot, case: item }: CaseResult) {
   return evidence.gap === null ? { key: judgeKeyOf(hosted, requirementsRequest(rule, evidence)), evidence } : null;
 }
 /** A local model name can point to other weights tomorrow, so its answers have no key and are never reused. */
-export const judgeKeyFor = (rule: RubricRule, result: CaseResult): string | null => prepare(rule, result)?.key ?? null;
+export const judgeKeyFor = (rule: RubricRule, result: Asked): string | null => prepare(rule, result)?.key ?? null;
 
 export function createJudgeReuse(db: Database, now: () => number = Date.now) {
   let last: Experiment | null = null;

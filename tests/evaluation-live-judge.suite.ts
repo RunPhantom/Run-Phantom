@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { evaluateRubric } from "../src/evaluations/judge";
 import type { LiveJudging, Rule } from "../src/evaluations/protocol";
 import type { StandingCheckView, StandingPreview } from "../src/evaluations/standing-protocol";
-import { LiveDaemon, root, runId, totals } from "./helpers/evaluation-w3-f";
+import { agentRoot, LiveDaemon, root, runId, totals } from "./helpers/evaluation-w3-f";
 
 const NONE = { pass: 0, fail: 0, inconclusive: 0, missed: 0, waiting: 0, notFinished: 0 };
 const api = "/api/evaluations/standing-checks";
@@ -10,15 +10,16 @@ const polite: Rule = { kind: "rubric", provider: "openai", model: "gpt-5.4-nano"
 const noErrors: Rule = { kind: "errors", max: 0 };
 const everyRun: LiveJudging = { samplePercent: 100, maxCallsPerDay: 50, maxCostUsdPerDay: 1 };
 
-let live: LiveDaemon, requests: string[], score: number, hold: Promise<void> | null, priorKey: string | undefined;
+let live: LiveDaemon, requests: string[], score: number, refuse: number | null, hold: Promise<void> | null, priorKey: string | undefined;
 beforeEach(async () => {
   priorKey = process.env.OPENAI_API_KEY; process.env.OPENAI_API_KEY = "synthetic-live-judge-key";
-  requests = []; score = 1; hold = null;
+  requests = []; score = 1; refuse = null; hold = null;
   live = new LiveDaemon();
   live.judge = (rule, snapshot, input, options) => evaluateRubric(rule, snapshot, input, { ...options, fetch: (async (_url: unknown, init: RequestInit) => {
     requests.push(String(init.body));
     await hold;
     init.signal?.throwIfAborted();
+    if (refuse) return new Response(null, { status: refuse });
     return Response.json({ model: rule.model, service_tier: "default", usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } },
       choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ score, reason: "Said so." }), refusal: null } }] });
   }) as typeof fetch });
@@ -80,7 +81,8 @@ test("only the chosen share is asked about, the same runs every time, and the ot
   live.pass(60_000);
   await judged(id);
   expect(totals(await live.trend(id))).toEqual(first);
-  expect(requests.length).toBe(before * 2);
+  // The late step is nothing that this judge reads.
+  expect(requests.length).toBe(before);
 });
 
 test.each([["calls", { ...everyRun, maxCallsPerDay: 2 }, 2], ["cost", { ...everyRun, maxCostUsdPerDay: 0.006 }, 1]] as const)("the limit of the day for %s stops before a call, and what it stopped counts as missed", async (limit, judging, asked) => {
@@ -123,7 +125,7 @@ test("an answer about older steps or an older check is dropped", async () => {
   await live.ingest("one", [root()]);
   live.pass(2_000);
   await settle(() => requests.length === 1);
-  await live.ingest("one", [{ id: "refund", parent: "root", error: "Unavailable" }]);
+  await live.ingest("one", [root("support-agent", { attributes: agentRoot("support-agent", "Refunded.") })]);
   release(); hold = null;
   await Bun.sleep(30);
   expect(totals(await live.trend(check.id))).toEqual({ ...NONE, waiting: 1 });
@@ -152,4 +154,53 @@ test("a provider that fails leaves the run unchecked with the reason, not passed
   const trend = await live.trend(id);
   expect(totals(trend)).toEqual({ ...NONE, inconclusive: 1 });
   expect(trend.recent).toMatchObject([{ runId: runId("one"), checks: [{ status: "inconclusive" }] }]);
+});
+
+test("the same run sent again is not paid for again, and an answer to other text is not reused", async () => {
+  const { id } = await create([polite], everyRun);
+  for (let times = 0; times < 3; times++) { await live.ingest("one", [root()], live.now - times); live.pass(2_000); await judged(id); }
+  expect(requests).toHaveLength(1);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1 });
+  score = 0;
+  await live.ingest("one", [root("support-agent", { attributes: agentRoot("support-agent", "No.") })]);
+  live.pass(2_000);
+  await judged(id);
+  expect(requests).toHaveLength(2);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1 });
+});
+
+test("a refused call costs nothing, so the limit of the day is left for later", async () => {
+  const { id } = await create([polite], { ...everyRun, maxCostUsdPerDay: 0.006 });
+  refuse = 401;
+  for (const name of ["a", "b", "c"]) { await live.ingest(name, [root()]); live.pass(2_000); await judged(id); }
+  expect((await live.trend(id)).judging).toEqual({ calls: 3, costUsd: 0, unknownCostCalls: 0 });
+  refuse = null;
+  await live.ingest("d", [root()]);
+  live.pass(2_000);
+  await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, inconclusive: 3, pass: 1 });
+});
+
+test("the calls of a local model still count after a restart", async () => {
+  const local: Rule = { kind: "rubric", provider: "local", model: "small", rubric: "Polite", threshold: 1, requirements: [{ id: "polite", text: "Is polite" }] };
+  let asked = 0;
+  live.judge = async (rule, _snapshot, _input, options) => {
+    options?.admit?.({ provider: "local", model: rule.model, promptBytes: 1, maxOutputTokens: 1 });
+    asked++;
+    return { status: "pass", source: "llm", evaluatorVersion: "test", score: 1, reason: "Met.", actual: { score: 1 }, expected: { provider: "local", model: rule.model }, spanIds: [], redacted: false, truncated: false, sent: true };
+  };
+  await live.restart();
+  const { id } = await create([local], { samplePercent: 100, maxCallsPerDay: 2, maxCostUsdPerDay: 0 });
+  for (const name of ["a", "b"]) { await live.ingest(name, [root()]); live.pass(2_000); await judged(id); }
+  await live.restart();
+  await live.ingest("c", [root()]);
+  live.pass(2_000);
+  await judged(id);
+  expect(asked).toBe(2);
+  expect((await live.trend(id)).judging).toMatchObject({ calls: 2, reached: "calls" });
+}, 20_000);
+
+test("a call limit that is too small for one run is refused", async () => {
+  const draft = { name: "Two", agent: null, enabled: true, rules: [polite, { ...polite, rubric: "Is short" }], judging: { ...everyRun, maxCallsPerDay: 1 } };
+  expect(await live.call<{ error: string }>("POST", api, draft)).toMatchObject({ status: 400, body: { error: "One run needs 2 calls, one for each model check. Allow at least that many for each day." } });
 });
