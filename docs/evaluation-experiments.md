@@ -47,6 +47,14 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Can you trust the judge?
+
+Rate cases yourself with **Pass** or **Fail**, then open **How well each judge agrees with you** below the results. For each judge model it shows how many of your ratings it shares, how many of the cases you failed it found, and how many of the cases you passed it failed.
+
+- Only cases that the judge decided count: every other check passed, and no second judge was asked. Your rating is about the whole case.
+- **Agreement beyond chance** is Cohen's kappa. 1 is full agreement and 0 is what guessing gives. It is missing until both you and the judge have given a pass and a fail.
+- Rate at least 20 cases, good and bad ones, before you rely on it.
+
 ## Time, tokens and cost
 
 The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.

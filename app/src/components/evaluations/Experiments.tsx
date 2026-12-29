@@ -21,7 +21,7 @@ import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
 import { JudgeSpendSummary } from "./JudgeCost";
 import { ReviewFilters } from "./ReviewFilters";
-import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
+import { caseAfterReview, judgeAgreement, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
 import { allPromptsPassed, percent, savedRuns } from "./overview-model";
@@ -205,7 +205,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
       </CasePanel>}
     </div>
     {!open && !!drafts.size && <p className="evaluation-meta">{plural(drafts.size, "unsaved review")}. <Button variant="link" size="sm" onClick={() => show(drafts.has(remembered) ? remembered : [...drafts.keys()][0])}>Continue the review</Button></p>}
-    {ready && <ReviewFilters summary={summary} calibration={judgeCalibration(data.results, summary.latest)}
+    {ready && <ReviewFilters summary={summary} agreement={judgeAgreement(data.results, summary.latest)} calibration={judgeCalibration(data.results, summary.latest)}
       total={data.results.length} filter={group ? filter : "All cases"} onFilter={setFilter}
       sample={sample} disabled={busy} onSample={next => { setSample(next); setFilter(`${next}% sample`); }} />}
     {regrade && <RegradeDialog experiment={data} mode={regrade} onClose={() => setRegrade(null)} onStarted={next => { setRegrade(null); void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); onStarted(next); }} />}
