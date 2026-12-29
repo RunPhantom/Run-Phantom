@@ -136,13 +136,14 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
   finally { closeDb(); }
 }
 /** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */
-export async function removeConfiguredClaudeHooks(databasePath = getDbPath()): Promise<number> {
+export async function removeConfiguredClaudeHooks(databasePath = getDbPath(), countOnly = false): Promise<number> {
   if (!existsSync(databasePath)) return 0;
   const db = new Database(realpathSync(databasePath), { create: false, readwrite: true });
   try {
     if (!db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='coding_hook_installations'").get()) return 0;
     const manager = new ClaudeHookManagement(new CodingHookStore(db));
     const rows = db.query("SELECT id FROM coding_hook_installations ORDER BY id LIMIT 65").all() as { id: string }[]; if (rows.length > 64) throw new Error("Hook installation quota");
+    if (countOnly) return rows.length;
     for (const row of rows) {
       const installed = manager.store.readInstallation(row.id);
       const selected = installed && hookVendorForSettings(installed.binding.settingsPath) === "cursor" ? manager.forPlatform((await import("./cursor-install")).CURSOR_PLATFORM) : manager;

@@ -211,7 +211,8 @@ privateFilesystemTest("an installation made while the daemon was stopped stays d
   const runtime = await start(); source(b); await native(b); expect(spans()).toBe("[]");
   const doctor = await runtime.codingHooks.management().doctor(b.installationId);
   expect(doctor.configuration).toBe("installed"); expect(doctor.capturePolicy).toBe("disabled"); expect(doctor.capability).toBe("unavailable");
-  await stop(); expect(await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH)).toBe(1);
+  await stop(); expect(await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH, true)).toBe(1);
+  expect(await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH)).toBe(1);
   expect(readFileSync(b.settingsPath, "utf8")).not.toContain(b.installationId); expect(existsSync(capabilityPath(b))).toBe(false);
 });
 privateFilesystemTest("an installation made while the daemon was stopped activates on the next daemon install and uninstalls cleanly", async () => {
