@@ -204,3 +204,20 @@ test("a call limit that is too small for one run is refused", async () => {
   const draft = { name: "Two", agent: null, enabled: true, rules: [polite, { ...polite, rubric: "Is short" }], judging: { ...everyRun, maxCallsPerDay: 1 } };
   expect(await live.call<{ error: string }>("POST", api, draft)).toMatchObject({ status: 400, body: { error: "One run needs 2 calls, one for each model check. Allow at least that many for each day." } });
 });
+
+test("runs that arrive together are all judged while the money of the day lasts", async () => {
+  // One call can cost at most 0.0055 and really costs 0.000325, so two never fit at once.
+  const { id } = await create([polite], { ...everyRun, maxCostUsdPerDay: 0.01 });
+  const names = ["a", "b", "c", "d", "e", "f"];
+  let release = () => {};
+  hold = new Promise(resolve => { release = resolve; });
+  for (const name of names) await live.ingest(name, [root()]);
+  live.pass(60_000);
+  await settle(() => requests.length === 1);
+  // Long enough for the second run to find the money held.
+  await Bun.sleep(30);
+  release();
+  await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: names.length });
+  expect((await live.trend(id)).judging).not.toHaveProperty("reached");
+});

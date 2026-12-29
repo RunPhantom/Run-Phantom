@@ -8,7 +8,7 @@ import { STANDING_LIMITS as S, type StandingJudging } from "./standing-protocol"
 import { localDay, type StandingStore } from "./standing-store";
 
 interface Waiting { checkId: string; revision: number; runId: string; writes: number }
-const PARALLEL = 2;
+const PARALLEL = 2, OPEN_CALL_CHECK_MS = 50;
 /** Forgets the oldest entry when there are more than `most`. */
 function keep<T>(map: Map<string, T>, key: string, value: T, most: number): void {
   map.set(key, value);
@@ -94,7 +94,12 @@ export class StandingJudge {
       });
       if (open.length && calls.get(operationId) + open.length > maxCalls) { stop("calls"); return; }
       for (const { rule, index, id } of open) {
-        const result = await judge(rule, evidence.snapshot, input, { signal });
+        let result = await judge(rule, evidence.snapshot, input, { signal });
+        // An open call holds the most it can cost, and gives most of that back when it ends.
+        while (result.reason === COST_LIMIT_REACHED && !signal.aborted && this.spend.operation(operationId).heldMicrousd > 0) {
+          await Bun.sleep(OPEN_CALL_CHECK_MS);
+          result = await judge(rule, evidence.snapshot, input, { signal });
+        }
         if (signal.aborted) return;
         if (result.reason === COST_LIMIT_REACHED || result.reason === CALL_LIMIT_REACHED) { stop(result.reason === COST_LIMIT_REACHED ? "cost" : "calls"); return; }
         outcome.checks[index] = result;
