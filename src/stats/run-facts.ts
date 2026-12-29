@@ -1,3 +1,4 @@
+import { PROMPT_RUN_ATTRIBUTE } from "../evaluations/prompt-run-evidence";
 import type { Database } from "bun:sqlite";
 import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../json-keys";
@@ -518,6 +519,8 @@ function payloadPrompt(raw: string): string | null {
 }
 
 function inputPreview(generation: SpanRow | null, root: SpanRow | null): string | null {
+  // Its model call begins with the filled prompt, which is the same for every case.
+  if (root?.input_payload && root.attributes?.includes(`"${PROMPT_RUN_ATTRIBUTE}"`)) return clip(root.input_payload, RUN_FACT_LIMITS.previewChars);
   if (generation) {
     try {
       const normalized = normalizeStoredSpan({ name: generation.name, span_type: generation.span_type, input_payload: generation.input_payload, output_payload: null, attributes: generation.attributes }).normalized;

@@ -1,5 +1,5 @@
 import { deriveRunStatus, runInProgress, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
-import type { Span } from "./types";
+import type { Run, Span } from "./types";
 
 export function fmt(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
@@ -71,6 +71,12 @@ export function runDisplayName(
     || run.event_name?.replace(/^replay:/i, "").trim()
     || run.name?.trim()
     || run.id.slice(0, fallbackLength);
+}
+
+/** What the run was asked, short enough for a line, or null when its name says the same. */
+export function runQuestion(run: Pick<Run, "id" | "display_name" | "event_name" | "name" | "input_preview">): string | null {
+  const text = run.input_preview;
+  return !text || text === runDisplayName(run) ? null : text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
 }
 
 /**

@@ -9,6 +9,7 @@ import { clearRunFactsCache, clip, firstSentence, readRunWindow, RUN_FACT_LIMITS
 import { RUN_STATUSES, runOutcome } from "../src/run-status";
 import { seedMetricsRuns } from "./fixtures/metrics-seed";
 import { getRunCostRows, summarizeRunCost } from "../app/src/utils/costs";
+import { runQuestion } from "../app/src/utils/helpers";
 import type { Span } from "../app/src/utils/types";
 
 let directory: string;
@@ -191,6 +192,23 @@ describe("run header agrees with the run list", () => {
     expect(header).toMatchObject({ pricedCalls: 2, unavailableCalls: listed.costUnknownCalls, allReported: false });
     expect(header.knownUsd).toBeCloseTo(listed.knownCostUsd!, 15);
   });
+});
+
+test("a prompt run shows the question of its case, not the prompt that every case shares", () => {
+  const prompt = "You answer customers of a shop.\nQuestion: Can I return a watch?";
+  run("tried"); span("tried", "tried-root", { type: "AGENT_ROOT", attributes: '{"runphantom.prompt_run.id":"p1"}', payload: "Can I return a watch?" });
+  span("tried", "tried-call", { parent: "tried-root", payload: prompt });
+  run("agent"); span("agent", "agent-root", { type: "AGENT_ROOT", attributes: "{}", payload: "Can I return a watch?" }); span("agent", "agent-call", { parent: "agent-root", payload: prompt });
+  expect(facts("tried").inputPreview).toBe("Can I return a watch?");
+  expect(facts("agent").inputPreview).toStartWith("You answer customers");
+});
+
+test("a run picker names the question once, and shortens a long one", () => {
+  const listed = { id: "0123456789abcdef", name: "Refund desk", event_name: null, display_name: null };
+  expect(runQuestion({ ...listed, input_preview: "Can I return a watch?" })).toBe("Can I return a watch?");
+  expect(runQuestion({ ...listed, input_preview: "Refund desk" })).toBeNull();
+  expect(runQuestion(listed)).toBeNull();
+  expect(runQuestion({ ...listed, input_preview: "x".repeat(140) })).toBe(`${"x".repeat(59)}…`);
 });
 
 describe("run facts cache", () => {

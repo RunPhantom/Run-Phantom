@@ -8,7 +8,7 @@ import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
 import { evaluationsApi, type DatasetRevision, type Experiment, type Snapshot } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { useRuns } from "../../hooks/use-runs";
-import { ago, plural, runDisplayName } from "../../utils/helpers";
+import { ago, plural, runDisplayName, runQuestion } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -41,8 +41,8 @@ function rosterFor(runs: readonly Run[]) {
   const updated = new Map(runs.map(run => [run.id, run.last_updated_at]));
   const rows = runs.map(run => ({
     id: run.id, name: runDisplayName(run), sample: isSampleRun(run), startedAt: run.started_at, updatedAt: run.last_updated_at,
-    label: [run.id.slice(-6), runDisplayName(run), run.model, runOutcome(run), ago(run.started_at)].filter(Boolean).join(" · "),
-    search: [run.id, run.name, run.display_name, run.event_name, run.model].join(" ").toLowerCase(),
+    label: [run.id.slice(-6), runDisplayName(run), runQuestion(run), run.model, runOutcome(run), ago(run.started_at)].filter(Boolean).join(" · "),
+    search: [run.id, run.name, run.display_name, run.event_name, run.input_preview, run.model].join(" ").toLowerCase(),
   }));
   const eligible = new Map(updated);
   for (const row of rows) if (row.sample) eligible.delete(row.id);
