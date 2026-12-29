@@ -244,7 +244,7 @@ await run({
     assert.ok(!stored().includes("PRIVATEWORD"));
     const view = await finished(started.id);
     assert.ok(!stored().includes("PRIVATEWORD"), "the end of the check does not write it again");
-    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length], [[], 1]);
+    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length, view.repeats[1].problem], [[], 1, null]);
     assert.match(view.repeats[0].problem!, /was deleted/);
     // The original goes while its check runs.
     const other = await request<FixCheckView>(base, 202, ask(rules(runId), 1));
