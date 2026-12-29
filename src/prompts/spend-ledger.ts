@@ -6,14 +6,20 @@ import { COMPARISON_LIMITS, COMPARISON_MODELS, comparisonTarget, ComparisonError
 import { promptInteger, promptText } from "./protocol";
 
 const firstObserved = "2026-10-13", currentObserved = "2026-11-08", writesObserved = "2026-12-30";
-const openaiPricing = "https://developers.openai.com/api/docs/pricing";
+const openaiPricing = "https://developers.openai.com/api/docs/pricing", claudePricing = "https://platform.claude.com/docs/en/about-claude/pricing";
 const quotes = {
   "gpt-6.1-terra": { input: 1, output: 5, cache: 0.05, cacheWrite: 1.25, reference: openaiPricing, alias: null, observed: writesObserved, longContextAbove: 272000 },
   "gpt-5.4": { input: 2.5, output: 15, cache: 0.25, cacheWrite: "included", reference: openaiPricing, alias: "gpt-5.4-2026-03-05", observed: writesObserved, longContextAbove: 272000 },
   "gpt-4.1": { input: 2, output: 8, cache: 0.5, cacheWrite: "included", reference: openaiPricing, alias: "gpt-4.1-2025-04-14", observed: writesObserved, longContextAbove: null },
-  "claude-sonnet-5-5": { input: 2, output: 10, cache: 0.1, cacheWrite: null, reference: "https://platform.claude.com/docs/en/about-claude/pricing", alias: null, observed: currentObserved, longContextAbove: null },
-  "claude-opus-4-6": { input: 5, output: 25, cache: 0.5, cacheWrite: null, reference: "https://platform.claude.com/docs/en/about-claude/pricing", alias: null, observed: firstObserved, longContextAbove: null },
-  "claude-sonnet-4-6": { input: 3, output: 15, cache: 0.3, cacheWrite: null, reference: "https://platform.claude.com/docs/en/about-claude/pricing", alias: null, observed: firstObserved, longContextAbove: null },
+  "claude-sonnet-5-5": { input: 2, output: 10, cache: 0.1, cacheWrite: null, reference: claudePricing, alias: null, observed: currentObserved, longContextAbove: null },
+  "claude-opus-4-6": { input: 5, output: 25, cache: 0.5, cacheWrite: null, reference: claudePricing, alias: null, observed: firstObserved, longContextAbove: null },
+  "claude-sonnet-4-6": { input: 3, output: 15, cache: 0.3, cacheWrite: null, reference: claudePricing, alias: null, observed: firstObserved, longContextAbove: null },
+  "gpt-6.3-astra": { input: 8, output: 40, cache: 0.4, cacheWrite: 10, reference: openaiPricing, alias: null, observed: writesObserved, longContextAbove: 272000 },
+  "gpt-6-luna": { input: 0.1, output: 0.5, cache: 0.01, cacheWrite: 0.125, reference: openaiPricing, alias: null, observed: writesObserved, longContextAbove: 272000 },
+  "gpt-5.4-nano": { input: 0.2, output: 1.25, cache: 0.02, cacheWrite: "included", reference: openaiPricing, alias: "gpt-5.4-nano-2026-03-17", observed: writesObserved, longContextAbove: null },
+  "claude-opus-5-6": { input: 4, output: 20, cache: 0.2, cacheWrite: null, reference: claudePricing, alias: null, observed: writesObserved, longContextAbove: null },
+  "claude-sonnet-5-6": { input: 2, output: 10, cache: 0.1, cacheWrite: null, reference: claudePricing, alias: null, observed: writesObserved, longContextAbove: null },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cache: 0.01, cacheWrite: null, reference: claudePricing, alias: null, observed: writesObserved, longContextAbove: 100000 },
 } as const satisfies Record<(typeof COMPARISON_MODELS)[number]["model"], unknown>;
 const notApplicable = Object.fromEntries(TOKEN_CATEGORIES.map(category => [category, { kind: "not_applicable" }])) as Record<TokenCategory, CategoryRate>;
 const priced = (usdPerMillionTokens: number): CategoryRate => ({ kind: "priced", usdPerMillionTokens });

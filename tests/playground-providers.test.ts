@@ -54,6 +54,18 @@ describe("provider error classification", () => {
   });
 });
 
+test("a Claude model that takes no temperature is sent none", () => {
+  const sent = (model: string) => {
+    const request = parsePlaygroundRunRequest({ provider: "anthropic", model, messages: [{ role: "user", content: "hi" }], params: { temperature: 0.4 } });
+    return buildProviderRequest(request, request.targets[0]!, "synthetic-key");
+  };
+  for (const model of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+    expect(sent(model).body).not.toHaveProperty("temperature");
+    expect(sent(model).warnings).toEqual([`${model} does not accept a temperature setting, so it was sent without one.`]);
+  }
+  expect(sent("claude-haiku-4-5-20251001").body).toMatchObject({ temperature: 0.4 });
+});
+
 describe("OpenAI reasoning effort", () => {
   const build = (model: string, params: Record<string, unknown>, tools: unknown[] = []) => {
     const request = parsePlaygroundRunRequest({ provider: "openai", model, messages: [{ role: "user", content: "hi" }], params, tools });
@@ -67,6 +79,12 @@ describe("OpenAI reasoning effort", () => {
     for (const model of ["gpt-5.4-nano", "gpt-5.4-mini"]) for (const tools of [[], ping]) {
       expect(build(model, { temperature: 0.4 }, tools)).toEqual({ temperature: 0.4, reasoning_effort: undefined, sent: { temperature: 0.4, maxOutputTokens: 1024, reasoningEffort: null }, warnings: [] });
     }
+  });
+
+  test("GPT-6 Luna gets its reasoning switched off with tools, because it refuses them otherwise", () => {
+    expect(build("gpt-6-luna", {}, ping)).toMatchObject({ reasoning_effort: "none", warnings: [] });
+    expect(build("gpt-6-luna", { reasoningEffort: "low" })).toMatchObject({ reasoning_effort: "low", warnings: [] });
+    expect(build("gpt-6-luna", {})).toMatchObject({ reasoning_effort: undefined, warnings: [] });
   });
 
   test("an effort is sent alone; tools win over it and it wins over a temperature", () => {

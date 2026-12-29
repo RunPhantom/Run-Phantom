@@ -39,7 +39,7 @@ function adjustedParams(request: PlaygroundRunRequest, target: PlaygroundTarget)
     warnings.push(`${target.model} accepts a temperature up to ${spec.maxTemperature}, so ${temperature} was sent as ${spec.maxTemperature}.`);
     temperature = spec.maxTemperature;
   }
-  let reasoningEffort = request.params.reasoningEffort ?? null;
+  let reasoningEffort: string | null = request.params.reasoningEffort ?? null;
   if (reasoningEffort !== null && !spec?.reasoningEffort) {
     warnings.push(`${target.model} does not take a reasoning effort setting, so it was ignored.`);
     reasoningEffort = null;
@@ -53,6 +53,8 @@ function adjustedParams(request: PlaygroundRunRequest, target: PlaygroundTarget)
     warnings.push(`${target.model} does not take a temperature together with a reasoning effort, so it was sent without a temperature.`);
     temperature = null;
   }
+  // GPT-6 Luna reasons by default and refuses tools on Chat Completions until that is switched off.
+  if (target.model === "gpt-6-luna" && request.tools.length) reasoningEffort = "none";
   return { temperature, reasoningEffort, maxOutputTokens: request.params.maxOutputTokens, warnings };
 }
 

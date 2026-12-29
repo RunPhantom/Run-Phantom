@@ -1,3 +1,4 @@
+import { isThinkingBlock } from "../prompts/comparison-types";
 import { getEffectiveSecret } from "../secret-store";
 import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
@@ -107,10 +108,12 @@ function judgmentText(provider: RubricRule["provider"], body: unknown): unknown 
     content = message.content;
   } else {
     if (envelope.stop_reason !== "end_turn" || (envelope.role !== undefined && envelope.role !== "assistant")
-      || !Array.isArray(envelope.content) || envelope.content.length !== 1) {
+      || !Array.isArray(envelope.content)) {
       throw new JudgeFailure("Model judge did not return a complete judgment");
     }
-    const block = object(envelope.content[0]);
+    const blocks = envelope.content.filter(block => !isThinkingBlock(block));
+    if (blocks.length !== 1) throw new JudgeFailure("Model judge did not return a complete judgment");
+    const block = object(blocks[0]);
     if (block.type !== "text") throw new JudgeFailure("Model judge returned an unsupported content block");
     content = block.text;
   }
