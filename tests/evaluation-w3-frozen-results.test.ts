@@ -56,6 +56,7 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["The run recorded another input than this case has.", "Candidate input does not match the frozen case input"],
   ["It is not clear what the run was asked. Record the input and the reply on one step around your agent.", "Case or candidate input is unavailable"],
   ["The trace has no finished end, so later steps may be missing.", "Captured trace is incomplete; a finished-run outcome cannot be certified"],
+  ["| Cost (USD) |", "| Reported cost (USD) |"],
   // A judge cost names the price table it was estimated with. The amounts in these results are the same in both.
   [PRICE_TABLE_REVISION, "runphantom-list-prices/2026-11-25"],
 ];
@@ -113,7 +114,7 @@ describe("results saved before the third evaluation wave", () => {
       }
     }
     const service = createEvaluationService();
-    try { expect(JSON.stringify(readFrozenResults(service, frozen.datasetId, frozen.ids))).toBe(JSON.stringify(frozen.readings)); }
+    try { expect(JSON.stringify(readFrozenResults(service, frozen.datasetId, frozen.ids)).replaceAll("| Cost (USD) |", "| Reported cost (USD) |")).toBe(JSON.stringify(frozen.readings)); }
     finally { service.close(); }
   });
 });

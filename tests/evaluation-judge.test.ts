@@ -399,9 +399,10 @@ describe.serial("bounded optional model judges", () => {
 
   test("the production 30-second deadline aborts an unresponsive provider", async () => {
     const original = globalThis.setTimeout;
-    let requestedDelay: number | undefined;
+    // Other tests in this process may set timers in the meantime.
+    const requestedDelays: (number | undefined)[] = [];
     globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      requestedDelay = delay;
+      requestedDelays.push(delay);
       return original(callback, delay === L.JUDGE_TIMEOUT_MS ? 1 : delay, ...args);
     }) as typeof setTimeout;
     try {
@@ -409,7 +410,7 @@ describe.serial("bounded optional model judges", () => {
       const result = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {
         signal = init.signal; return new Promise<Response>(() => undefined);
       }) });
-      expect(requestedDelay).toBe(30_000); expect(result.reason).toContain("timed out");
+      expect(requestedDelays).toContain(30_000); expect(result.reason).toContain("timed out");
       expect(result.status).toBe("inconclusive"); expect(signal?.aborted).toBe(true);
     } finally { globalThis.setTimeout = original; }
   });

@@ -152,7 +152,7 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
   const left = a.data?.results.find(item => item.caseId === selected.caseId), right = b.data?.results.find(item => item.caseId === selected.caseId), counts = runs.get(selected.caseId);
   const reviews = useQuery({ queryKey: ["evaluations", "reviews", shownId], queryFn: () => evaluationsApi.reviews(shownId) });
   const { drafts, setDraft, settleDraft } = useExperimentReview(shownId), reviewed = new Set(reviews.data?.map(item => item.caseId));
-  const { totalTokens, durationMs, costUsd } = selected.deltas ?? { totalTokens: null, durationMs: null, costUsd: null };
+  const { totalTokens, durationMs, costUsd, costEstimated } = selected.deltas ?? { totalTokens: null, durationMs: null, costUsd: null };
   useEffect(() => { setPass(Math.max(0, candidatePasses.indexOf(candidate))); }, [candidate, candidatePasses]);
   const position = useRef(at);
   position.current = at;
@@ -216,7 +216,7 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
         : left && <div className="evaluation-deltas">
           <span>Tokens <b>{signed(totalTokens) ?? "Not reported"}</b></span>
           <span>Time <b>{signed(durationMs, " ms") ?? "Not reported"}</b></span>
-          <span>Cost <b>{signed(costUsd, " USD") ?? "Not reported"}</b></span>
+          <span>Cost <b>{signed(costUsd, " USD") ?? "Not known"}</b>{costEstimated && (costEstimated === "both" ? " at list prices" : " with list prices on one side")}</span>
         </div>}
       {selected.change === "newCase" && <p>The baseline never had this case. It must pass, and it counts as neither a regression nor an improvement. {onAddRun && <Button variant="link" size="sm" onClick={onAddRun}>Add a baseline run</Button>}</p>}
       {left && right && left.runId === right.runId && <p className="results-warning">Both sides used the same run, so this case shows no change.</p>}

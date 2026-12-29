@@ -14,7 +14,7 @@ import { CodeChange } from "./CodeChange";
 import { CopyFixBrief } from "./CopyFixBrief";
 import { CheckReason, CheckRow, checkTitle, OpenRequirements, Section } from "./parts";
 import { StatusMark } from "./StatusMark";
-import { dollars, duration, plural, reportedCost, VERDICT_STATUS, when } from "./words";
+import { costOfRuns, dollars, duration, plural, VERDICT_STATUS, when } from "./words";
 import { datasetPath, RUN_AND_COMPARE } from "../../pages/evaluations/legacy-path";
 
 const FAILURE = { same: null, different: "Another failure than the original", unclear: "It may be another failure than the original" } as const;
@@ -30,7 +30,7 @@ const CHANGED_SHOWN = 5;
 export function FixCheckResult({ view, silent, againHere, onChange, onAgain, onLeave }: { view: FixCheckView; silent: boolean; /** False for a check of another run, whose question cannot be asked here. */ againHere: boolean; onChange: (view: FixCheckView) => void; onAgain: () => void; onLeave: () => void }) {
   const running = view.status === "running", { result, repeats, progress } = view, status = VERDICT_STATUS[result.verdict];
   const stop = useMutation({ mutationFn: () => fixLoopApi.cancel(view.id), onSuccess: onChange });
-  const cost = reportedCost(repeats), total = repeats.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
+  const total = repeats.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
   // The problem already says why it ended, so the same words are not repeated below it.
   const notes = result.notes.filter(note => note !== view.problem);
   const { source, savedCase } = view, experimentId = source.kind === "experiment" ? source.experimentId : "", fixed = !running && result.verdict === "fixed";
@@ -48,7 +48,7 @@ export function FixCheckResult({ view, silent, againHere, onChange, onAgain, onL
       {!running && notes.length > 0 && <ul className="mt-2 space-y-1 text-[13px] leading-5 text-rp-ink-soft">{notes.map(note => <li key={note}>{note}</li>)}</ul>}
       {running && !silent && <p className="mt-2 text-[13px] leading-5 text-rp-ink-soft">You can close this. The check goes on, and the answer waits here.</p>}
     </div>
-    <Section title="Runs" aside={repeats.some(item => item.runId) && <span className="text-xs text-rp-ink-muted">{total > 0 && `${duration(total)} in all`}{total > 0 && " · "}{cost === null ? "Cost not reported" : `${dollars(cost)} reported`}</span>}>
+    <Section title="Runs" aside={repeats.some(item => item.runId) && <span className="text-xs text-rp-ink-muted">{total > 0 && `${duration(total)} in all`}{total > 0 && " · "}{costOfRuns(repeats)}</span>}>
       {repeats.length + waiting.length === 0 ? <p className="text-[13px] text-rp-ink-muted">{view.status === "completed" ? "Your agent did not run." : "No run finished."}</p>
         : <ol className="-my-2 divide-y divide-rp-line-muted">{repeats.map((item, index) => <RepeatRow key={index} number={index + 1} repeat={item} view={view} onLeave={onLeave} sameAs={sameFailure(repeats, index)} />)}
           {waiting.map(number => <li key={number} className="flex items-center gap-3 py-2.5 text-[13px]"><span className="w-10 shrink-0 text-rp-ink-muted">Run {number}</span><StatusMark status={progress?.step === "repeat" && progress.repeat === number ? "running" : "waiting"} />

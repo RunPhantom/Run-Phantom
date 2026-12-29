@@ -82,7 +82,7 @@ test("a reviewer can download the full comparison and enforce per-case limits in
   expect(over.stdout).toContain("| Tokens | 1/1 | +25 | +25 | 24 | Fail |");
   const missing = await compare(unknown, repaired, "--max-cost-increase-usd", "1");
   expect(missing.exitCode, missing.stderr).toBe(1);
-  expect(missing.stdout).toContain("| Reported cost (USD) | 0/1 | Unavailable | Unavailable | 1 | Incomplete |");
+  expect(missing.stdout).toContain("| Cost (USD) | 0/1 | Unavailable | Unavailable | 1 | Incomplete |");
   const regressed = await compare(prior, repaired);
   expect(regressed.exitCode).toBe(1);
   expect(regressed.stdout).toContain("| Regressed cases | 1 |");

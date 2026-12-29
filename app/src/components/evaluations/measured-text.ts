@@ -2,7 +2,7 @@ import { percent } from "../../../../src/evaluations/change-strength";
 import { sameNumber, type MeasuredChange, type MeasuredChanges, type MeasuredMetric } from "../../../../src/evaluations/measured-change";
 import { plural } from "../../utils/helpers";
 
-const NAMES: Readonly<Record<MeasuredMetric, string>> = { durationMs: "Time", totalTokens: "Tokens", costUsd: "Reported cost" };
+const NAMES: Readonly<Record<MeasuredMetric, string>> = { durationMs: "Time", totalTokens: "Tokens", costUsd: "Cost" };
 const digits = (value: number, options: Intl.NumberFormatOptions) => value.toLocaleString("en-US", options);
 function amount(metric: MeasuredMetric, value: number): string {
   if (metric === "costUsd") return `$${digits(value, value !== 0 && value < 0.01 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 })}`;

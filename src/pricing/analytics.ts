@@ -4,7 +4,7 @@ import { calculateCost } from "./calculator";
 import { TOKEN_CATEGORIES, type FrozenRateRevision, type TokenCategory } from "./protocol";
 import { freezeRateRevision, NOMINAL_CATALOGUE_PROVIDER, NOMINAL_CATALOGUE_TIER, NOMINAL_CATALOGUE_URL, selectRateRevision } from "./rates";
 import { estimateCallListPrice, requestModel, resolveModelIdentity } from "./list-prices";
-import { countedElsewhere, INPUT_KEYS, isPartOf, OUTPUT_KEYS, recordedBy, REPORTED_COST_KEYS, withHighest } from "./repeated-calls";
+import { countedElsewhere, isPartOf, recordedBy, REPORTED_COST_KEYS, statedUsage } from "./repeated-calls";
 import { normalizeUsage } from "./usage";
 
 export const COST_ANALYTICS_VERSION = "runphantom-cost-analytics/1" as const;
@@ -13,7 +13,6 @@ export const COST_ANALYTICS_VERSION = "runphantom-cost-analytics/1" as const;
  * for a busy month, but a team service has other people waiting, so its limit is lower.
  */
 export const ANALYTICS_LIMITS = Object.freeze({ requestBytes: 256 * 1024, rates: 128, spans: 50_000, teamSpans: 10_000, attributeBytes: 16 * 1024 * 1024, projectionBytes: 16 * 1024 * 1024, groups: 1_000, ancestryDepth: 256, windowMs: 31 * 86_400_000 });
-const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
 
 export class CostAnalyticsError extends Error {
   constructor(readonly code: "invalid_request" | "too_large", message: string) { super(message); }
@@ -242,10 +241,7 @@ export function aggregateCostAnalytics(spans: readonly AnalyticsSpan[], input: C
     if (structure === "unavailable") counts.ancestryUnavailable++;
     if (timed) counts.selectedGenerations++; else counts.untimedGenerations++;
     const captured = captures.get(span)!;
-    const values = { ...withHighest(captured.values, elsewhere.highest.get(spanKey(span))) };
-    if (!MODEL_KEYS.some(key => hasOwn(values, key)) && span.model !== null) values["gen_ai.response.model"] = span.model;
-    if (!INPUT_KEYS.some(key => hasOwn(values, key)) && span.inputTokens !== null) values["gen_ai.usage.input_tokens"] = span.inputTokens;
-    if (!OUTPUT_KEYS.some(key => hasOwn(values, key)) && span.outputTokens !== null) values["gen_ai.usage.output_tokens"] = span.outputTokens;
+    const values = statedUsage({ model: span.model, input_tokens: span.inputTokens, output_tokens: span.outputTokens }, captured.values, elsewhere.highest.get(spanKey(span)));
     if (captured.unavailable) values["runphantom.usage.unit"] = "unavailable";
     const usage = normalizeUsage(values, span.provider);
     let estimate: { totalUsd: number | null; reasons: readonly string[] } | null;

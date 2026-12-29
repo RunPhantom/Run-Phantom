@@ -1,13 +1,13 @@
 import { computeScoreAggregates } from "./aggregation";
-import { decideGate, OUTDATED, removedSentence } from "./gate";
+import { decideGate, ESTIMATED_SIDES, OUTDATED, removedSentence } from "./gate";
 import type { Comparison, Status } from "./protocol";
-import { changedNote, type EvaluationReport } from "./report";
+import { changedNote, reportCostNote, type EvaluationReport } from "./report";
 import { EvaluationError, fields, object } from "./validation";
 
 export const RELEASE_METRICS = [
   { key: "durationMs", label: "Duration (ms)", flag: "--max-duration-increase-ms" },
   { key: "totalTokens", label: "Tokens", flag: "--max-token-increase" },
-  { key: "costUsd", label: "Reported cost (USD)", flag: "--max-cost-increase-usd" },
+  { key: "costUsd", label: "Cost (USD)", flag: "--max-cost-increase-usd" },
 ] as const;
 export type ReleaseLimits = Partial<Record<typeof RELEASE_METRICS[number]["key"], number>>;
 type Delta = Comparison["cases"][number]["deltas"];
@@ -23,7 +23,8 @@ function pairedCases(report: EvaluationReport) {
   for (const row of comparison.metrics) {
     fields(object(row), ["caseId", "baseline", "deltas"]);
     if (byId.has(row.caseId) || !["pass", "fail", "inconclusive"].includes(row.baseline)) throw invalid();
-    fields(object(row.deltas), ["durationMs", "totalTokens", "costUsd"]);
+    fields(object(row.deltas), ["durationMs", "totalTokens", "costUsd", "costEstimated"]);
+    if (row.deltas.costEstimated !== undefined && !ESTIMATED_SIDES.includes(row.deltas.costEstimated)) throw invalid();
     for (const { key } of RELEASE_METRICS) {
       const value = row.deltas[key];
       if (value !== null && (!Number.isFinite(value) || key === "totalTokens" && !Number.isSafeInteger(value))) throw invalid();
@@ -67,6 +68,8 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
     lines.push("", "| Requirement | State | Cases by position in the dataset |", "| --- | --- | --- |",
       ...result.requirements.map(({ label, state, caseIds }) => `| ${label} | ${STATES[state]} | ${caseIds.map(id => position.get(id)).join(", ") || "—"} |`));
   }
+  const twoWays = reportCostNote(report);
+  if (twoWays) lines.push("", twoWays);
   if (decision !== "passes") lines.push("", decision === "blocked" ? "This release is blocked. Inspect the frozen results locally." : "There is no decision, because the evidence cannot answer the question. Inspect the frozen results locally.");
   if (evidence?.problems.includes("outdated")) lines.push("", OUTDATED);
   const title = { passes: "PASS", blocked: "FAIL", noDecision: "NO DECISION" }[decision];
@@ -113,6 +116,8 @@ export function releaseReport(report: EvaluationReport, limits: ReleaseLimits = 
       }
       lines.push(`| ${label} | ${stats.population.finite}/${summary.total} | ${signed(stats.mean, true)} | ${signed(stats.max)} | ${limit ?? "—"} | ${gate} |`);
     }
+    const twoWays = reportCostNote(report);
+    if (twoWays) lines.push("", twoWays);
     const groups = [
       ["Regressed cases", rows.filter(row => row.change === "regressions").map(row => row.number)],
       ["Improved cases", rows.filter(row => row.change === "improvements").map(row => row.number)],

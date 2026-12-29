@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { snapshotRun, sanitizeInput, REPORTED_COST_ALIASES } from "../src/evaluations/snapshot";
+import { snapshotRun, sanitizeInput } from "../src/evaluations/snapshot";
+import { REPORTED_COST_KEYS } from "../src/pricing/repeated-calls";
 import { evaluateRule, boundRuleResult } from "../src/evaluations/rules";
 import { parseRule, parseId, parseCaseDrafts, parseDatasetExport, parseExperimentDraft, canonicalCaseDefinitions } from "../src/evaluations/validation";
 import { EVALUATION_LIMITS as L, type SnapshotSpan, type SnapshotRun, type Rule, type RuleResult, type DatasetCase } from "../src/evaluations/protocol";
@@ -139,7 +140,7 @@ describe("evaluation measurements and completeness", () => {
     expect(conflict.metrics.inputTokens).toBe(80);
   });
   test("reported USD aliases are explicit and absent cost never becomes zero", () => {
-    for (const alias of REPORTED_COST_ALIASES) {
+    for (const alias of REPORTED_COST_KEYS) {
       const snapshot = snapshotRun(run, [root(), span("generation", { attributes: JSON.stringify({ [alias]: .0123 }) })]);
       expect(snapshot.metrics.costUsd).toBe(.0123);
       expect(snapshot.models[0].costUsd).toBe(.0123);

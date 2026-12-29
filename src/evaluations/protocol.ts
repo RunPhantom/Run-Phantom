@@ -139,10 +139,14 @@ export interface SnapshotSpan {
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
   /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
   whole?: { attributes: string | null; receipt: string | null };
+  /** What such a step says about its use and its cost (pricing/attribute-projection.ts). Never kept either. */
+  short_attributes?: string;
 }
 export interface SnapshotMetrics {
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
   durationMs: number | null; costUsd: number | null; toolCalls: number | null; errorSpans: number | null;
+  /** Set when list prices stand in for at least one model call that reported no cost. */
+  costEstimated?: true;
 }
 export interface ToolArgumentEvidence {
   status: "available" | "missing" | "withheld" | "redacted" | "truncated" | "invalid" | "incomplete";
@@ -293,7 +297,8 @@ export interface Comparison {
   summary: { regressions: number; improvements: number; unchanged: number; inconclusive: number };
   cases: Array<{ caseId: string; caseName: string; baseline: Status; candidate: Status;
     change: "regression" | "improvement" | "unchanged" | "inconclusive";
-    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null };
+    /** `costEstimated` names the side whose cost holds list prices. Set only when both costs are known. */
+    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null; costEstimated?: "baseline" | "candidate" | "both" };
     /** Set when `change` does not show that the case failed for more than its old reasons (`new`) or may have (`unclear`). Such a case always blocks. */
     notExcused?: { failure: "new" | "unclear"; checks: number[] } }>;
   newCases?: Array<{ caseId: string; caseName: string; candidate: Status }>;

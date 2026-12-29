@@ -8,7 +8,7 @@ import { ChartFrame, Histogram } from "../charts";
 import { DISTRIBUTION_UNITS } from "../../../../src/evaluations/aggregation-protocol";
 
 const number = (value: number | null) => value === null ? "Unavailable" : new Intl.NumberFormat("en", { maximumFractionDigits: 6, ...(value !== 0 && (Math.abs(value) < .000001 || Math.abs(value) >= 1e9) ? { notation: "scientific" as const } : {}) }).format(value);
-const metrics = { inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration", costUsd: "Reported cost", toolCalls: "Tool calls" };
+const metrics = { inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration", costUsd: "Cost", toolCalls: "Tool calls" };
 
 export function ScoreDistribution({ experiments }: { experiments: ExperimentSummary[] }) {
   const [selected, setSelected] = useState<string[]>([]);

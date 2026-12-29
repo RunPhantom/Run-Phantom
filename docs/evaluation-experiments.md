@@ -49,7 +49,7 @@ The sentence about chance is an exact two-sided sign test on the cases that chan
 
 ## Time, tokens and cost
 
-The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.
+The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and cost of a case on both sides.
 
 - A number needs every run of a case on both sides. The page says how many cases lack one, how many use the same captured run on both sides and how many are new.
 - A case that ran several times counts once, with the average of its runs.
