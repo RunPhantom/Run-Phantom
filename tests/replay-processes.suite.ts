@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { answersWithout, listStartedAgents, rememberStartedAgent, startedAgentsDir, stopStartedAgents } from "../src/replay-processes";
@@ -9,10 +9,15 @@ import { runUninstall } from "../src/uninstall";
 let home: string, state: string;
 const pids: number[] = [];
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Without waiting: a stop that is reported has to be over. An ended child may still be listed as a zombie until this process has collected it. */
+function expectEnded(pid: number): void {
+  if (process.platform === "win32") { expect(alive(pid)).toBe(false); return; }
+  expect(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim()).toMatch(/^(Z.*)?$/);
+}
 /** Leads a group of its own, as a replay agent does, and starts a child of its own when asked. */
-async function agent(withChild = false): Promise<{ pid: number; child: number }> {
-  const idle = "setInterval(() => {}, 1000);";
-  const code = withChild ? `const child = require("node:child_process").spawn(process.execPath, ["-e", "${idle}"], { stdio: "ignore" }); console.log(child.pid); ${idle}` : `console.log(0); ${idle}`;
+async function agent(withChild = false, stubborn = false): Promise<{ pid: number; child: number }> {
+  const idle = `${stubborn ? 'process.on("SIGTERM", () => {}); ' : ""}setInterval(() => {}, 1000);`;
+  const code = withChild ? `const child = require("node:child_process").spawn(process.execPath, ["-e", "${idle}"], { stdio: "ignore" }); console.log(child.pid); ${idle}` : `${idle} console.log(0);`;
   const started = spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   const [line] = await new Promise<string[]>(resolve => started.stdout.once("data", (chunk: Buffer) => resolve(String(chunk).split("\n"))));
   pids.push(started.pid!, ...(Number(line) ? [Number(line)] : []));
@@ -26,12 +31,19 @@ test("only the named agent is stopped, with everything it started", async () => 
   await rememberStartedAgent(state, "shop", shop.pid);
   await rememberStartedAgent(state, "other", other.pid);
   expect(await stopStartedAgents(state, "shop")).toEqual({ stopped: [{ eventName: "shop", pid: shop.pid }], running: [] });
-  expect(alive(shop.pid)).toBe(false);
+  expectEnded(shop.pid);
   for (let tries = 0; alive(shop.child) && tries < 40; tries++) await Bun.sleep(50);
   expect(alive(shop.child)).toBe(false);
   expect(alive(other.pid)).toBe(true);
   expect(await listStartedAgents(state)).toEqual([{ eventName: "other", pid: other.pid }]);
 });
+
+test.skipIf(process.platform === "win32")("an agent that ignores the request to stop is ended before the stop is reported", async () => {
+  const { pid } = await agent(false, true);
+  await rememberStartedAgent(state, "shop", pid);
+  expect(await stopStartedAgents(state)).toEqual({ stopped: [{ eventName: "shop", pid }], running: [] });
+  expectEnded(pid);
+}, 20_000);
 
 test("a number that now belongs to another process is left alone and forgotten", async () => {
   const stranger = await agent();
@@ -65,6 +77,6 @@ test("uninstall stops the agents that Run Phantom started, and a dry run only na
   expect((await uninstall(true)).removed).toContain(`would stop replay agent shop pid ${pid}`);
   expect(alive(pid)).toBe(true);
   expect((await uninstall(false)).removed).toContain(`stopped replay agent shop pid ${pid}`);
-  expect(alive(pid)).toBe(false);
+  expectEnded(pid);
   expect(existsSync(startedAgentsDir(state))).toBe(false);
 }, 60_000);
