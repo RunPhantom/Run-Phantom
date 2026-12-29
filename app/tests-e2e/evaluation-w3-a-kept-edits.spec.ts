@@ -46,8 +46,7 @@ test("a list of expected values keeps text, numbers, line breaks and empty text 
   await row(page, 1).getByRole("combobox", { name: "Type of expected value 6" }).selectOption("number");
   await row(page, 1).getByRole("textbox", { name: "Expected value 6" }).pressSequentially("2.05");
   await open(page, 2);
-  await row(page, 2).getByRole("textbox", { name: "Expected value" }).press("End");
-  await row(page, 2).getByRole("textbox", { name: "Expected value" }).press("Control+End");
+  await row(page, 2).getByRole("textbox", { name: "Expected value" }).press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   await row(page, 2).getByRole("textbox", { name: "Expected value" }).pressSequentially("!");
   await saveCase(page, "Refund cases", 3);
   expect((await latest(request, url, revision.datasetId)).cases[0].rules).toEqual([{ ...rule, test: { is: "oneOf", values: ["129", "l1\nl2", "", 1.05, "paid", 2.05] } }, { kind: "value", from: { in: "responseJson", path: "b" }, test: { is: "equals", value: "m1\nm2!" } }]);

@@ -165,6 +165,7 @@ async function callOpenAi(request: ModelRequest): Promise<ModelTurn> {
       inputTokens: count(usage?.prompt_tokens),
       outputTokens: count(usage?.completion_tokens),
       cacheReadTokens: count(record(usage?.prompt_tokens_details)?.cached_tokens),
+      cacheWriteTokens: count(record(usage?.prompt_tokens_details)?.cache_write_tokens),
       reasoningTokens: count(record(usage?.completion_tokens_details)?.reasoning_tokens),
     },
   };

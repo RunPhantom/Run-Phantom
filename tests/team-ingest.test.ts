@@ -28,7 +28,7 @@ const proto = protobuf.parse(`syntax="proto3";
 describe("team ingestion admission and fixed redaction", () => {
   test.each([
     "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "runphantom.usage.cache_read_tokens", "runphantom.usage.cache_write_tokens",
-    "runphantom.usage.cache_write_5m_tokens", "runphantom.usage.cache_write_1h_tokens", "runphantom.usage.reasoning_tokens",
+    "runphantom.usage.cache_write_5m_tokens", "runphantom.usage.cache_write_1h_tokens", "runphantom.usage.cache_write_30m_tokens", "runphantom.usage.cache_write_12h_tokens", "runphantom.usage.reasoning_tokens",
     "runphantom.usage.audio_input_tokens", "runphantom.usage.audio_output_tokens", "runphantom.usage.context_tokens",
     "ai.usage.inputTokens", "llm.token_count.completion",
   ])("preserves exact numeric measurement %s without withholding unrelated evidence", key => {

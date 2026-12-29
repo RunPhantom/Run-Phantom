@@ -94,6 +94,10 @@ def usage_attributes(result) -> dict:
     if cached is not None:
         attributes["gen_ai.usage.cache_read.input_tokens"] = cached
         attributes["runphantom.usage.input_includes_cache"] = True
+    written = getattr(usage.prompt_tokens_details, "cache_write_tokens", None)
+    if written is not None:
+        attributes["gen_ai.usage.cache_creation.input_tokens"] = written
+        attributes["runphantom.usage.input_includes_cache"] = True
     reasoning = getattr(usage.completion_tokens_details, "reasoning_tokens", None)
     if reasoning is not None:
         attributes["gen_ai.usage.output_tokens.reasoning"] = reasoning

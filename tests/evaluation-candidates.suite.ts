@@ -9,6 +9,9 @@ import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import { previewCandidates } from "../src/evaluations/candidates";
+import { judgeOutputLimit, judgePrompt } from "../src/evaluations/judge-request";
+import { worstCaseMicrousd } from "../src/evaluations/spend";
+import { ceilMicrousd } from "../src/prompts/spend-ledger";
 import { candidateChoices, judgePlan, registeredRunIds, selectionStatus, verifiedCaptures, type Selection } from "../app/src/components/evaluations/candidate-model";
 
 let directory: string, oldDb: string | undefined, service: EvaluationService;
@@ -378,6 +381,14 @@ test("stale runs and same-timestamp edits are rejected before model dispatch or 
     expect(listed.body).toEqual([]);
     expect(calls).toBe(0);
   } finally { isolated.close(); }
+});
+
+test("the judge preview is what the ledger will hold for a call that OpenAI may write to its cache", () => {
+  const revision = dataset("answer"), rule = { kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Was this accurate?", threshold: .5 } as const;
+  revision.cases[0].rules = [rule];
+  const { system, userData } = judgePrompt(rule, revision.cases[0].input!, "");
+  const held = worstCaseMicrousd({ target: rule, promptBytes: Buffer.byteLength(system + userData) + 11, maxOutputTokens: judgeOutputLimit(rule) });
+  expect(ceilMicrousd(judgePlan(revision, [11]).totalUsd! * 1e6)).toBe(held);
 });
 
 test("offline judge preview groups provider and model, preserves unknown estimates and honors reasoning ceilings", () => {

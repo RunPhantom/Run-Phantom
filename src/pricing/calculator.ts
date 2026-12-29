@@ -1,8 +1,8 @@
-import { PRICING_VERSION, TOKEN_CATEGORIES, type CategoryCost, type CategoryRate, type CostEstimate, type DetailCategory, type FrozenRateRevision, type NormalizedUsage, type TokenCategory } from "./protocol";
+import { PRICING_VERSION, TIMED_CACHE_WRITES, TOKEN_CATEGORIES, type CategoryCost, type CategoryRate, type CostEstimate, type DetailCategory, type FrozenRateRevision, type NormalizedUsage, type TokenCategory } from "./protocol";
 import { freezeRateRevision, rateMatchesUsage } from "./rates";
 import { validTokenCount } from "./usage";
 
-const INPUT_DETAILS: readonly DetailCategory[] = ["cache_read", "cache_write", "cache_write_5m", "cache_write_1h", "audio_input"];
+const INPUT_DETAILS: readonly DetailCategory[] = ["cache_read", "cache_write", ...TIMED_CACHE_WRITES, "audio_input"];
 const OUTPUT_DETAILS: readonly DetailCategory[] = ["reasoning", "audio_output"];
 
 function unavailable(revision: FrozenRateRevision | null, reasons: readonly string[]): CostEstimate {
@@ -52,8 +52,8 @@ export function calculateCost(usage: NormalizedUsage, rateRevision: FrozenRateRe
   }
 
   const genericWrites = usage.categories.cache_write.count;
-  if (genericWrites !== null && genericWrites > 0 && ["cache_write_5m", "cache_write_1h"].some(category => (usage.categories[category as TokenCategory].count ?? 0) > 0)) {
-    for (const category of ["input", "cache_write", "cache_write_5m", "cache_write_1h"] as const) fail(category, "overlapping_cache_write_categories");
+  if (genericWrites !== null && genericWrites > 0 && TIMED_CACHE_WRITES.some(category => (usage.categories[category].count ?? 0) > 0)) {
+    for (const category of ["input", "cache_write", ...TIMED_CACHE_WRITES] as const) fail(category, "overlapping_cache_write_categories");
   }
 
   for (const [parent, details, disjoint] of [["input", INPUT_DETAILS, usage.inputDetailsDisjoint], ["output", OUTPUT_DETAILS, usage.outputDetailsDisjoint]] as const) {

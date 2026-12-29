@@ -45,6 +45,14 @@ test("a prompt past the usual context is held at the higher price for long ones"
   // 301,024 input tokens at $5 and 100 output tokens at $22.50 per million. The ordinary rate is half of that.
   expect(ledger().reserve(call({ target: { provider: "openai", model: "gpt-5.4" }, promptBytes: 300_000, operationCapMicrousd: 100_000_000 })).reservedMicrousd).toBe(1_507_370);
 });
+test("a call that OpenAI may write to its cache is held at the write price", () => {
+  // (1000 + 1024) input tokens at 1.25x $0.10 and 100 output tokens at $0.50 per million, rounded up.
+  expect(ledger().reserve(call({ target: { provider: "openai", model: "gpt-6-luna" } })).reservedMicrousd).toBe(303);
+  // The same tokens at 1.25x $1 and $5.
+  expect(ledger().reserve(call({ target: { provider: "openai", model: "gpt-6.1-terra" } })).reservedMicrousd).toBe(3030);
+  // Anthropic caches only on request: $2 and $10.
+  expect(ledger().reserve(call({ target: { provider: "anthropic", model: "claude-sonnet-5-6" } })).reservedMicrousd).toBe(5048);
+});
 test("prompt runs share the provider limit with comparisons, and judges do not", () => {
   const spend = ledger(2 * worst);
   spend.reserve(call({ purpose: "promptRun", operationId: "a" })); spend.reserve(call({ purpose: "playedUser", operationId: "b" }));

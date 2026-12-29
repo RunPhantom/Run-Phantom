@@ -176,6 +176,8 @@ test("saved runs: a failed first load says so, asks once, and Retry shows the li
   await expect(panel).toBeVisible();
   await expect(page.getByText("Trace not found", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "All saved runs", exact: true }).click();
+  // The table view has a Retry button of its own. Focus set before it is shown would go to the one that is about to leave.
+  await expect(page.getByRole("link", { name: "All saved runs", exact: true })).toHaveCount(0);
   await retry.focus();
   await page.keyboard.press("Enter");
   await expect(retry).toBeFocused();

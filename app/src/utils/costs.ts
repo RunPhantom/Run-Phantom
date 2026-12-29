@@ -3,7 +3,7 @@ import { parseJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { calculateCost } from "../../../src/pricing/calculator";
 import { NOMINAL_CATALOGUE_PROVIDER, NOMINAL_CATALOGUE_TIER, NOMINAL_CATALOGUE_URL, parseNominalCatalogue, type NominalCatalogue } from "../../../src/pricing/rates";
 import { normalizeUsage, validTokenCount } from "../../../src/pricing/usage";
-import { PRICE_SOURCES, PRICE_TABLE_AS_OF, resolveModelIdentity } from "../../../src/pricing/list-prices";
+import { PRICE_SOURCES, resolveModelIdentity } from "../../../src/pricing/list-prices";
 import { spanCost } from "../../../src/pricing/span-cost";
 import type { FrozenRateRevision } from "../../../src/pricing/protocol";
 import { countedLlmSpans } from "./counted-calls";
@@ -191,7 +191,7 @@ export interface ModelCostRow {
   sources: { reported: number; listPrice: number; catalogue: number };
   reportedUsd: number;
   listPriceUsd: number;
-  /** Part of listPriceUsd spent on cached input, and the cache tokens it covers. */
+  /** Part of listPriceUsd spent on cache reads and writes, and the tokens it covers. */
   listPriceCacheUsd: number;
   listPriceCacheTokens: number;
   catalogueUsd: number;
@@ -238,7 +238,7 @@ export function getRunCostRows(spans: Span[], pricing: PricingSnapshot = getPric
       amount = cost.usd; row.listPriceUsd += cost.usd; row.sources.listPrice++;
       row.listPriceCacheUsd += cost.estimate.cacheUsd; row.listPriceCacheTokens += cost.estimate.cacheTokens;
       const family = cost.estimate.family;
-      row.listPrice ??= { inRate: cost.estimate.inputUsdPerMillion, outRate: cost.estimate.outputUsdPerMillion, sourceName: PRICE_SOURCES[family].name, sourceUrl: PRICE_SOURCES[family].url, asOf: PRICE_TABLE_AS_OF, priceModel: cost.estimate.model };
+      row.listPrice ??= { inRate: cost.estimate.inputUsdPerMillion, outRate: cost.estimate.outputUsdPerMillion, sourceName: PRICE_SOURCES[family].name, sourceUrl: PRICE_SOURCES[family].url, asOf: cost.estimate.revision.source.observedAt.slice(0, 10), priceModel: cost.estimate.model };
     } else if (cost.reason !== "reported_cost_invalid" && cost.reason !== "provider_unresolved" && pricing.catalogue) {
       const quote = getCostBreakdown(span.model, span.input_tokens, span.output_tokens);
       if (quote) { amount = quote.totalCost; row.catalogueUsd += quote.totalCost; row.catalogue ??= quote; row.sources.catalogue++; }

@@ -37,6 +37,17 @@ Give helpers their own short instructions, and open the cited step when an answe
 
 If the system prompt changes during the run, the judge receives every version, up to 32 KB together. Above that, versions that differ only in a date or a time count as one, and any other change makes the check inconclusive.
 
+### In a dataset file
+
+```json
+{ "kind": "rubric", "provider": "openai", "model": "gpt-6-luna", "rubric": "Refund answer",
+  "evidence": { "toolPath": true, "toolResults": true },
+  "requirements": [ { "id": "amount", "text": "The reply states the refunded amount." } ] }
+```
+
+`rubric` is the name of the check when there are requirements. The terminal and the JSON and
+JUnit reports name a requirement that was not met. What the judge wrote about it stays in the app.
+
 ## Limits and cost
 
 Before an experiment starts, you see each model, what it receives, how many calls there are and the most they can cost. Nothing is sent until you allow it.

@@ -36,7 +36,7 @@ function ReasonList({ title, metric }: { title: string; metric: MetricPopulation
 }
 
 function estimateExplanation(report: CostAnalyticsReport): string {
-  if (report.estimateMode === "list-prices") return `Estimates multiply each call's input, output and cached-input tokens by the list prices bundled with Run Phantom, read from the OpenAI, Anthropic and Google pricing pages on ${PRICE_TABLE_AS_OF}. Dated model ids such as gpt-5-nano-2025-08-07 use their listed model's price. Cache storage, audio, discounts, fees and calls through other vendors are not priced.`;
+  if (report.estimateMode === "list-prices") return `Estimates multiply each call's input, output, cache-read and cache-write tokens by the list prices bundled with Run Phantom, read from the OpenAI, Anthropic and Google pricing pages on ${PRICE_TABLE_AS_OF}. A model that those pages no longer list keeps its last known price. Dated model ids such as gpt-5-nano-2025-08-07 use their listed model's price. Cache storage, audio, discounts, fees and calls through other vendors are not priced.`;
   if (report.estimateMode === "nominal-input-output") return "Estimates use the input and output prices in the OpenRouter public catalogue. They do not account for your provider, tier, caching, reasoning, audio, discounts or fees, so they are a rough guide rather than an invoice.";
   if (report.rateRevisions.length) return "Estimates use only the frozen provider, model and tier rates you applied, with the token categories each rate declares.";
   return "Estimates are off. Only the cost each call reported is shown.";

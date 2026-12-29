@@ -101,9 +101,11 @@ export function parseRule(value: unknown): Rule {
       const model = boundedText(obj.model, "judge model");
       const rubric = boundedText(obj.rubric, "rubric", L.MAX_RUBRIC);
       expectation(model); expectation(rubric);
-      const threshold = number(obj.threshold, "threshold");
+      const options = parseRubricOptions(obj);
+      const byRequirement = options.evidence !== undefined || options.requirements !== undefined;
+      const threshold = byRequirement && obj.threshold === undefined ? 1 : number(obj.threshold, "threshold");
       if (threshold > 1) error("threshold must be between 0 and 1");
-      const rule: RubricRule = { kind: "rubric", provider: obj.provider, model, rubric, threshold, ...parseRubricOptions(obj) };
+      const rule: RubricRule = { kind: "rubric", provider: obj.provider, model, rubric, threshold, ...options };
       if (rule.reasoning && !isReasoningModel(rule)) error("reasoning can be set only for an OpenAI reasoning model");
       // The answers are yes or no, so a lower threshold would pass a check with a broken requirement.
       if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION && threshold !== 1) error("A rubric that is judged by requirement needs threshold 1");

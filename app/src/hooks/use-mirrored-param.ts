@@ -17,6 +17,12 @@ export function useMirroredParam(value: string, write: (next: string, replace: b
     if (own >= 0) pending.current.splice(0, own + 1);
     else { pending.current = []; setLocal(value); }
   }, [value, arrival]);
+  // Back can undo a change before the router has rendered it. The value then never changes, so the effect above does not run.
+  useEffect(() => {
+    const undone = () => { pending.current = []; setLocal(seen.current); };
+    window.addEventListener("popstate", undone);
+    return () => window.removeEventListener("popstate", undone);
+  }, []);
   return [local, (next, replace = true) => {
     if (next === local) return;
     pending.current.push(next);

@@ -29,11 +29,11 @@ const rate = freezeRateRevision({
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-async function exportedLlmAttributes(): Promise<Record<string, unknown>> {
+async function exportedLlmAttributes(reply: Parameters<typeof openAIUsage>[0] = completion): Promise<Record<string, unknown>> {
   let body = "";
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => { body = String(init?.body); return new Response("{}"); }) as unknown as typeof fetch;
   const trace = new ExampleTrace("openai-chat", []);
-  trace.addLlm({ name: "openai.chat.completions", provider: "openai", model: "gpt-6.1-terra", input: [], output: [], startedAtMs: Date.now(), ...openAIUsage(completion) });
+  trace.addLlm({ name: "openai.chat.completions", provider: "openai", model: "gpt-6.1-terra", input: [], output: [], startedAtMs: Date.now(), ...openAIUsage(reply) });
   await trace.finish({});
   const span = JSON.parse(body).resourceSpans[0].scopeSpans[0].spans.find((item: { name: string }) => item.name === "openai.chat.completions");
   return Object.fromEntries(span.attributes.map((item: { key: string; value: Record<string, unknown> }) => {
@@ -55,6 +55,11 @@ describe("example OpenAI usage export", () => {
     expect(estimate.reasons).toEqual([]);
     const billed = ((2622 - 2619) * 1 + 2619 * 0.05 + 52 * 5) / 1_000_000;
     expect(estimate.totalUsd).toBeCloseTo(billed, 12);
+  });
+
+  test("exports the cache writes that OpenAI reports", async () => {
+    const attributes = await exportedLlmAttributes({ model: "gpt-6-luna", usage: { prompt_tokens: 4418, completion_tokens: 24, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 4415 } } });
+    expect(attributes).toMatchObject({ "gen_ai.usage.cache_read.input_tokens": 0, "gen_ai.usage.cache_creation.input_tokens": 4415, "runphantom.usage.input_includes_cache": true });
   });
 
   test("omits usage detail the provider did not report instead of inventing zeros", () => {

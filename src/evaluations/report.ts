@@ -1,6 +1,7 @@
 import { parseCapturedAgentDefinitions } from "../agent-definitions";
 import type { CapturedAgentDefinitions } from "../agent-definitions-protocol";
-import type { Comparison, Experiment, MissingReason, Status } from "./protocol";
+import { named } from "./judge";
+import type { Comparison, Experiment, MissingReason, Rule, Status } from "./protocol";
 import { hasAdditions } from "./batch-fold";
 import type { ComparisonSide, MeasureCase } from "./compare-new-cases";
 import { isSavedVersionKnown } from "./evaluator-versions";
@@ -61,6 +62,11 @@ function decideFromReport(source: ReportEvidence): { evidence: GateEvidence; res
   return { evidence, result: decideGate(full).decision === result.decision ? result : noDecision(HIDDEN_CHANGES_DECISION) };
 }
 
+/** A verdict on several requirements names those that were not met. One on a single requirement says only "Not met.". */
+function onlyRequirement(rule: Rule | undefined): string {
+  return rule?.kind === "rubric" && rule.requirements?.length === 1 ? named("Requirement", [rule.requirements[0].text]) : "";
+}
+
 /** Project frozen results; raw inputs, outputs, expectations and model explanations stay out of CI artifacts. */
 export function createEvaluationReport(experiment: Experiment, comparison?: Comparison, baseline?: Experiment, source?: ReportEvidence): EvaluationReport {
   if (experiment.results.length > L.MAX_CASES || experiment.results.some(result => result.checks.length > L.MAX_RULES)) {
@@ -70,13 +76,13 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
     throw new EvaluationError("Report comparison does not match this experiment", 409);
   }
   const cases: EvaluationReport["cases"] = experiment.results.map(result => {
-    const checks = result.checks.map(check => ({
+    const checks = result.checks.map((check, index) => ({
       status: check.status,
       source: check.source,
       evaluatorVersion: label(check.evaluatorVersion, 64),
-      reason: check.source === "llm"
-        ? "Advisory model judgment; inspect its explanation in the local workspace."
-        : label(check.reason, L.MAX_REASON),
+      reason: check.source !== "llm" ? label(check.reason, L.MAX_REASON)
+        : check.requirements ? label(check.reason + (check.status === "pass" ? "" : onlyRequirement(result.case.rules[index])), L.MAX_REASON)
+          : "Advisory model judgment; inspect its explanation in the local workspace.",
     }));
     // A missing check must not disappear behind a persisted aggregate verdict.
     const complete = result.inputMatch === "match" && result.snapshot.complete && checks.length > 0 && checks.length === result.case.rules.length;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearAll, closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService } from "../src/evaluations/service";
+import { PRICE_TABLE_REVISION } from "../src/pricing/list-prices";
 import { RUNPHANTOM_SECRET_STORE_PATH_ENV } from "../src/secret-store";
 import { buildFrozenResults, FROZEN_RESULTS, readFrozenResults, withoutAdditions } from "./fixtures/evaluation-frozen-results";
 
@@ -56,6 +57,8 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["It is not clear what the run was asked. Record the input and the reply on one step around your agent.", "Case or candidate input is unavailable"],
   ["The trace has no finished end, so later steps may be missing.", "Captured trace is incomplete; a finished-run outcome cannot be certified"],
   ["| Cost (USD) |", "| Reported cost (USD) |"],
+  // A judge cost names the price table it was estimated with. The amounts in these results are the same in both.
+  [PRICE_TABLE_REVISION, "runphantom-list-prices/2026-11-25"],
 ];
 /** What an older build would have written: saved rows hold JSON text, and reports hold reasons inside longer text. */
 function asBefore(value: unknown): Record<string, any> {
