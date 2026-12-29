@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { estimateListPriceCost } from "../pricing/list-prices";
+import { worstCaseListPrice } from "../pricing/list-prices";
 import { comparisonTarget } from "../prompts/comparison-protocol";
 import { ceilMicrousd, estimateComparisonUsage } from "../prompts/spend-ledger";
 import { EvaluationError } from "./validation-primitives";
@@ -30,11 +30,11 @@ export function worstCaseMicrousd({ target, promptBytes, maxOutputTokens }: Pick
   const inputTokens = promptBytes + MESSAGE_TOKENS;
   let usd: number | null = null;
   try {
-    const { estimate } = estimateComparisonUsage(comparisonTarget(target), { inputTokens, outputTokens: maxOutputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 });
+    const { estimate } = estimateComparisonUsage(comparisonTarget(target), { inputTokens, outputTokens: maxOutputTokens, cacheReadTokens: 0, cacheWriteTokens: target.provider === "openai" ? inputTokens : 0, reasoningTokens: 0 });
     if (estimate.coverage === "complete") usd = estimate.totalUsd;
   } catch { /* Not one of the comparison models. */ }
   if (usd === null) {
-    const estimate = estimateListPriceCost({ model: target.model, provider: target.provider, inputTokens, outputTokens: maxOutputTokens });
+    const estimate = worstCaseListPrice({ model: target.model, provider: target.provider, inputTokens, outputTokens: maxOutputTokens });
     if (estimate.kind === "estimated") usd = estimate.totalUsd;
   }
   const microusd = usd === null ? NaN : ceilMicrousd(usd * 1_000_000);

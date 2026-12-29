@@ -15,13 +15,14 @@ const priced = (model: string, provider: string | null, input: number, output: n
 
 describe("bundled list price table", () => {
   test("is dated, sourced from each provider's pricing page and freezes as valid rate revisions", () => {
-    expect(PRICE_TABLE_AS_OF).toBe("2026-11-25");
+    expect(PRICE_TABLE_AS_OF).toBe("2026-12-30");
     expect(LIST_PRICE_REVISIONS).toHaveLength(LIST_PRICES.length + LIST_PRICES.reduce((sum, entry) => sum + (entry.changes?.length ?? 0), 0));
     for (const revision of LIST_PRICE_REVISIONS) {
-      expect(revision.revision).toMatch(/^runphantom-list-prices\/2026-11-25(?:\/from-\d{4}-\d{2}-\d{2})?$/);
-      expect(revision.source.observedAt).toBe("2026-11-25T00:00:00.000Z");
+      expect(revision.revision).toMatch(/^runphantom-list-prices\/2026-12-30(?:\/from-\d{4}-\d{2}-\d{2})?$/);
+      const readOn = LIST_PRICES.find(entry => entry.model === revision.model)!.lastListed ?? "2026-12-30";
+      expect(revision.source.observedAt).toBe(`${readOn}T00:00:00.000Z`);
       expect(Object.values(PRICE_SOURCES).map(source => source.url)).toContain(revision.source.reference!);
-      expect(revision.source.name).toContain("as of 2026-11-25");
+      expect(revision.source.name).toContain(`as of ${readOn}`);
     }
     const ids = LIST_PRICES.flatMap(entry => [entry.model, ...(entry.aliases ?? [])]);
     expect(new Set(ids).size).toBe(ids.length);
@@ -63,8 +64,8 @@ describe("bundled list price table", () => {
     expect(lookupListPrice("claude-haiku-4-5", { provider: "aws.bedrock" })).toBeNull();
     expect(lookupListPrice("gpt-5-nano", { provider: "azure.ai.openai" })).toBeNull();
     expect(lookupListPrice("gpt-5-nano", { provider: "openai.chat" })).not.toBeNull();
-    expect(lookupListPrice("gemini-4-carbon", { at: Date.parse("2026-11-30T23:59:59Z") })).not.toBeNull();
-    expect(lookupListPrice("gemini-4-carbon", { at: Date.parse("2026-12-01T00:00:00Z") })).toBeNull();
+    expect(lookupListPrice("gemini-4-argon", { at: Date.parse("2026-11-30T23:59:59Z") })).not.toBeNull();
+    expect(lookupListPrice("gemini-4-argon", { at: Date.parse("2026-12-01T00:00:00Z") })).toBeNull();
   });
 
   test("prompt-length bands count Anthropic cache tokens and OpenAI long context", () => {
@@ -75,8 +76,8 @@ describe("bundled list price table", () => {
 
   test("gpt-5.6 and gpt-6 models price prompts over 272K at the long-context rate", () => {
     const cases: Array<[string, [number, number], [number, number]]> = [
-      ["gpt-5.6-sol", [4, 20], [8, 30]], ["gpt-5.6-terra", [2, 12], [4, 18]], ["gpt-5.6-luna", [0.2, 1.2], [0.4, 1.8]],
-      ["gpt-6.2-astra", [8, 40], [16, 60]], ["gpt-6.2-sol", [2, 10], [4, 15]], ["gpt-6.1-sol", [2, 10], [4, 15]], ["gpt-6.1-terra", [1, 5], [2, 7.5]],
+      ["gpt-5.6-sol", [5, 30], [10, 45]], ["gpt-5.6-terra", [2, 12], [4, 18]], ["gpt-5.6-luna", [0.2, 1.2], [0.4, 1.8]],
+      ["gpt-6.3-astra", [8, 40], [16, 60]], ["gpt-6.2-astra", [8, 40], [16, 60]], ["gpt-6.2-sol", [2, 10], [4, 15]], ["gpt-6.1-sol", [2, 10], [4, 15]], ["gpt-6.1-terra", [1, 5], [2, 7.5]],
       ["gpt-6-astra", [10, 50], [20, 75]], ["gpt-6-sol", [2, 10], [4, 15]], ["gpt-6-luna", [0.1, 0.5], [0.2, 0.75]],
     ];
     for (const [model, short, long] of cases) {
@@ -93,6 +94,17 @@ describe("bundled list price table", () => {
     expect(priced("claude-opus-4-20250514", "anthropic", 1_000_000, 1_000_000).totalUsd).toBeCloseTo(15 + 75, 12);
   });
 
+  test("Claude 5.6, Gemini Helium and the current Gemini Carbon price are in the table", () => {
+    for (const [model, input, output] of [["claude-opus-5-6", 4, 20], ["claude-sonnet-5-6", 2, 10], ["gemini-helium", 1.5, 7.5]] as const) {
+      const usage = { model, inputTokens: 0, cacheReadTokens: 1_000_000, inputIncludesCache: false, outputTokens: 0 };
+      expect(priced(model, null, 1, 1)).toMatchObject({ inputUsdPerMillion: input, outputUsdPerMillion: output });
+      expect(estimateListPriceCost(usage)).toMatchObject({ totalUsd: input * 0.05 });
+    }
+    const carbon = (at: string) => estimateListPriceCost({ model: "gemini-4-carbon", inputTokens: 1, outputTokens: 1, at: Date.parse(at) });
+    expect(carbon("2026-11-30T23:59:59Z")).toMatchObject({ inputUsdPerMillion: 2, outputUsdPerMillion: 10 });
+    expect(carbon("2026-12-01T00:00:00Z")).toMatchObject({ inputUsdPerMillion: 4, outputUsdPerMillion: 20 });
+  });
+
   test("every Playground model has a list price, including Google's published 2027 Gemini 3.8 Flash price", () => {
     for (const option of PLAYGROUND_MODELS) {
       const provider = OTEL_PROVIDER_NAME[option.provider];
@@ -102,7 +114,7 @@ describe("bundled list price table", () => {
     }
     expect(lookupListPrice(PLAYGROUND_DEFAULT_MODEL.gemini, { provider: "google", at: Date.parse("2026-12-31T23:59:59Z") })?.revision.revision).toBe(PRICE_TABLE_REVISION);
     const after = estimateListPriceCost({ model: "gemini-3.8-flash", provider: "google", inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 200_000, inputIncludesCache: true, at: Date.parse("2027-01-01T00:00:00Z") });
-    expect(after).toMatchObject({ kind: "estimated", inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, revision: { revision: "runphantom-list-prices/2026-11-25/from-2027-01-01" } });
+    expect(after).toMatchObject({ kind: "estimated", inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, revision: { revision: "runphantom-list-prices/2026-12-30/from-2027-01-01" } });
     // 800,000 fresh × $1.50 + 200,000 cached × $0.15 + 1,000,000 × $7.50 per million.
     expect(after.kind === "estimated" && after.totalUsd).toBeCloseTo(1.2 + 0.03 + 7.5, 12);
     expect(estimateListPriceCost({ model: "gemini-3.8-flash", provider: "google", inputTokens: 1_000_000, outputTokens: 1_000_000 })).toMatchObject({ inputUsdPerMillion: 0.75, outputUsdPerMillion: 3.75 });
@@ -112,16 +124,16 @@ describe("bundled list price table", () => {
   test("gemini-2.5 calls are billed at the routed model's rates from Google's 2026-12-01 routing change", () => {
     const call = (model: string, at: string) => estimateListPriceCost({ model, provider: "gcp.gemini", inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 200_000, inputIncludesCache: true, at: Date.parse(at) });
     // 800,000 fresh × $0.30 + 200,000 cached × $0.03 + 1,000,000 × $2.50 per million, before and after.
-    expect(call("gemini-2.5-flash", "2026-11-30T23:59:59Z")).toMatchObject({ kind: "estimated", revision: { revision: "runphantom-list-prices/2026-11-25" } });
+    expect(call("gemini-2.5-flash", "2026-11-30T23:59:59Z")).toMatchObject({ kind: "estimated", revision: { revision: "runphantom-list-prices/2026-12-30" } });
     const flash = call("gemini-2.5-flash", "2026-12-02T00:00:00Z");
-    expect(flash).toMatchObject({ kind: "estimated", inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5, revision: { revision: "runphantom-list-prices/2026-11-25/from-2026-12-01" } });
+    expect(flash).toMatchObject({ kind: "estimated", inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5, revision: { revision: "runphantom-list-prices/2026-12-30/from-2026-12-01" } });
     expect(flash.kind === "estimated" && flash.totalUsd).toBeCloseTo(0.24 + 0.006 + 2.5, 12);
     expect(call("gemini-2.5-pro", "2026-11-30T23:59:59Z")).toMatchObject({ inputUsdPerMillion: 2.5, outputUsdPerMillion: 15 });
     const pro = call("gemini-2.5-pro", "2026-12-02T00:00:00Z");
     expect(pro).toMatchObject({ inputUsdPerMillion: 0.75, outputUsdPerMillion: 3.75 });
     // 800,000 × $0.75 + 200,000 × $0.075 + 1,000,000 × $3.75.
     expect(pro.kind === "estimated" && pro.totalUsd).toBeCloseTo(0.6 + 0.015 + 3.75, 12);
-    expect(call("gemini-2.5-pro", "2027-01-01T00:00:00Z")).toMatchObject({ inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, revision: { revision: "runphantom-list-prices/2026-11-25/from-2027-01-01" } });
+    expect(call("gemini-2.5-pro", "2027-01-01T00:00:00Z")).toMatchObject({ inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, revision: { revision: "runphantom-list-prices/2026-12-30/from-2027-01-01" } });
     expect(PRICE_SOURCES.google.url).toBe("https://aistudio.google.com/docs/pricing");
   });
 
@@ -129,8 +141,8 @@ describe("bundled list price table", () => {
     for (let index = 0; index < 3; index++) {
       expect(lookupListPrice("claude-haiku-4-5-20251001", { provider: "aws.bedrock" })).toBeNull();
       expect(lookupListPrice("claude-haiku-4-5-20251001", { provider: "anthropic" })?.entry.model).toBe("claude-haiku-4-5-20251001");
-      expect(lookupListPrice("gemini-4-carbon", { at: Date.parse("2026-12-01T00:00:00Z") })).toBeNull();
-      expect(lookupListPrice("gemini-4-carbon", { at: Date.parse("2026-11-01T00:00:00Z") })).not.toBeNull();
+      expect(lookupListPrice("gemini-4-argon", { at: Date.parse("2026-12-01T00:00:00Z") })).toBeNull();
+      expect(lookupListPrice("gemini-4-argon", { at: Date.parse("2026-11-01T00:00:00Z") })).not.toBeNull();
     }
   });
 });
@@ -161,7 +173,51 @@ describe("cached input pricing", () => {
   });
   test("models without a listed cached-input price refuse cached usage", () => {
     expect(estimateListPriceCost({ model: "gpt-5-pro", inputTokens: 1_000, cacheReadTokens: 10, outputTokens: 1 })).toMatchObject({ kind: "unavailable", reason: "estimate_failed" });
-    expect(estimateListPriceCost({ model: "gpt-5-nano", inputTokens: 1_000, cacheWriteTokens: 10, outputTokens: 1 })).toMatchObject({ kind: "unavailable", reason: "estimate_failed" });
+  });
+});
+
+describe("OpenAI cache writes", () => {
+  // Usage of two real gpt-6-luna calls on 2026-12-30.
+  const chat = { prompt_tokens: 4418, completion_tokens: 24, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 4415 } };
+  const responses = { input_tokens: 4414, input_tokens_details: { cache_write_tokens: 4411, cache_write_tokens_details: { ttl_12h_tokens: 0, ttl_30m_tokens: 4411 }, cached_tokens: 0 }, output_tokens: 5 };
+  const usd = (usage: Omit<Parameters<typeof estimateListPriceCost>[0], "provider">) => {
+    const estimate = estimateListPriceCost({ provider: "openai", ...usage });
+    if (estimate.kind !== "estimated") throw new Error(estimate.reason);
+    return estimate.totalUsd;
+  };
+  const span = (attributes: Record<string, unknown>, model = "gpt-6-luna") => spanCost({ model, provider: "openai", start_time_ms: Date.parse("2026-12-30T10:00:00Z"),
+    input_tokens: attributes["gen_ai.usage.input_tokens"] as number, output_tokens: attributes["gen_ai.usage.output_tokens"] as number, attributes: JSON.stringify(attributes) });
+
+  test("a captured write is a dearer part of the prompt, whichever attribute an instrumentation sends", () => {
+    for (const key of ["gen_ai.usage.cache_creation.input_tokens", "llm.token_count.prompt_details.cache_write", "runphantom.usage.cache_write_tokens"]) {
+      const cost = span({ "gen_ai.usage.input_tokens": chat.prompt_tokens, "gen_ai.usage.output_tokens": chat.completion_tokens, [key]: chat.prompt_tokens_details.cache_write_tokens });
+      expect(cost.source).toBe("list-price");
+      expect(cost.usd).toBeCloseTo((3 * 0.1 + 4415 * 0.125 + 24 * 0.5) / 1e6, 15);
+    }
+  });
+  test("a 12-hour write costs twice a 30-minute one, which is also the default", () => {
+    const { ttl_12h_tokens, ttl_30m_tokens } = responses.input_tokens_details.cache_write_tokens_details;
+    const call = { "gen_ai.usage.input_tokens": responses.input_tokens, "gen_ai.usage.output_tokens": responses.output_tokens };
+    const reported = span({ ...call, "runphantom.usage.cache_write_30m_tokens": ttl_30m_tokens, "runphantom.usage.cache_write_12h_tokens": ttl_12h_tokens });
+    expect(reported.usd).toBeCloseTo((3 * 0.1 + 4411 * 0.125 + 5 * 0.5) / 1e6, 15);
+    expect(reported.usd).toBe(span({ ...call, "gen_ai.usage.cache_creation.input_tokens": 4411 }).usd);
+    expect(usd({ model: "gpt-6-luna", inputTokens: 4414, cacheWrite30mTokens: 1000, cacheWrite12hTokens: 3411, outputTokens: 5 })).toBeCloseTo((3 * 0.1 + 1000 * 0.125 + 3411 * 0.25 + 5 * 0.5) / 1e6, 15);
+  });
+  test("every model from GPT-5.6 on has both write prices, in both context bands", () => {
+    const models = LIST_PRICES.filter(entry => entry.cacheWriteRatios).map(entry => entry.model);
+    expect(models).toHaveLength(11);
+    for (const model of models) for (const band of lookupListPrice(model)!.revision.bands) {
+      const input = (band.categories.input as { usdPerMillionTokens: number }).usdPerMillionTokens;
+      expect(band.categories).toMatchObject({ cache_write: { usdPerMillionTokens: input * 1.25 }, cache_write_30m: { usdPerMillionTokens: input * 1.25 }, cache_write_12h: { usdPerMillionTokens: input * 2.5 } });
+    }
+  });
+  test("a write on an older model is ordinary input, because OpenAI does not charge for it there", () => {
+    expect(usd({ model: "gpt-5.4-mini", inputTokens: 1_000, cacheWriteTokens: 900, outputTokens: 10 })).toBeCloseTo((1_000 * 0.75 + 10 * 4.5) / 1e6, 15);
+  });
+  test("Gemini 4 writes have the price that Google announced for 2027-01-12, and none before", () => {
+    const write = (at: string) => estimateListPriceCost({ model: "gemini-4-neon", provider: "google", inputTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 0, at: Date.parse(at) });
+    expect(write("2027-01-11T23:59:59Z").kind).toBe("unavailable");
+    expect(write("2027-01-12T00:00:00Z")).toMatchObject({ totalUsd: 3.75 });
   });
 });
 

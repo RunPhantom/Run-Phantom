@@ -32,7 +32,8 @@ export function promptRunTrace(call: PromptCall): { runId: string; body: Record<
         attr("gen_ai.input.messages", JSON.stringify([{ role: "user", parts: [{ type: "text", content: prompt }] }])),
         attr("gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: result.output }], finish_reason: result.finishReason }])),
         attr("gen_ai.usage.input_tokens", count(usage.inputTokens)), attr("gen_ai.usage.output_tokens", count(usage.outputTokens)),
-        attr("gen_ai.usage.cache_read.input_tokens", count(usage.cacheReadTokens))) },
+        attr("gen_ai.usage.cache_read.input_tokens", count(usage.cacheReadTokens)), attr("gen_ai.usage.cache_creation.input_tokens", count(usage.cacheWriteTokens)),
+        attr("runphantom.usage.input_includes_cache", target.provider === "openai")) },
     ] }],
   }] } };
 }

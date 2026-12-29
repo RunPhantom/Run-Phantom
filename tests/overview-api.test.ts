@@ -35,7 +35,7 @@ describe("GET /api/overview computation", () => {
     seedMetricsFixture(getDrizzleDb().$client);
     const result = overview();
     expect(result.window).toEqual({ selection: "24h", from: FIXTURE_NOW - 24 * HOUR, to: FIXTURE_NOW, previousFrom: FIXTURE_NOW - 48 * HOUR, previousTo: FIXTURE_NOW - 24 * HOUR, bucketMs: HOUR, tzOffsetMinutes: 0, timeZone: null, field: "startedAt" });
-    expect(result.pricing).toEqual({ estimateMode: "list-prices", rateCount: LIST_PRICE_REVISIONS.length, revision: "runphantom-list-prices/2026-11-25", asOf: "2026-11-25" });
+    expect(result.pricing).toEqual({ estimateMode: "list-prices", rateCount: LIST_PRICE_REVISIONS.length, revision: "runphantom-list-prices/2026-12-30", asOf: "2026-12-30" });
     expect(result.kpis).toEqual({
       runs: { value: 5, previous: 2 },
       running: { value: 1, previous: 0 },

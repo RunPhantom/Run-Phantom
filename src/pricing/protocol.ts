@@ -2,8 +2,10 @@ export const PRICING_VERSION = "runphantom-pricing/1" as const;
 
 export const TOKEN_CATEGORIES = [
   "input", "output", "cache_read", "cache_write", "cache_write_5m",
-  "cache_write_1h", "reasoning", "audio_input", "audio_output",
+  "cache_write_1h", "cache_write_30m", "cache_write_12h", "reasoning", "audio_input", "audio_output",
 ] as const;
+/** Writes reported with their cache lifetime; plain cache_write is a write whose lifetime is unknown. */
+export const TIMED_CACHE_WRITES = ["cache_write_5m", "cache_write_1h", "cache_write_30m", "cache_write_12h"] as const;
 
 export type TokenCategory = typeof TOKEN_CATEGORIES[number];
 export type DetailCategory = Exclude<TokenCategory, "input" | "output">;

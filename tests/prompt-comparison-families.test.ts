@@ -28,13 +28,19 @@ test("full-model frozen quotes use actual F14 categories and never turn unsuppor
     expect(rate.bands[0].categories).toMatchObject({ input: { kind: "priced", usdPerMillionTokens: input }, output: { kind: "priced", usdPerMillionTokens: output }, cache_read: { kind: "priced", usdPerMillionTokens: cached }, reasoning: { kind: "included" } });
     expect(estimateComparisonUsage(target, { model: "foreign", inputTokens: 0, outputTokens: 0 }).estimate.totalUsd).toBeNull();
   }
-  expect(comparisonRate({ provider: "openai", model: "gpt-6.1-terra" })).toMatchObject({ revision: "comparison-standard-text-2026-11-08:gpt-6.1-terra", aliases: [], bands: [{ maxContextTokens: 272000 }, { maxContextTokens: null, categories: { input: { kind: "unavailable" } } }],
-    source: { kind: "manual", reference: "https://developers.openai.com/api/docs/models/gpt-6.1-terra", observedAt: "2026-11-08T00:00:00.000Z" } });
+  expect(comparisonRate({ provider: "openai", model: "gpt-6.1-terra" })).toMatchObject({ revision: "comparison-standard-text-2026-12-30:gpt-6.1-terra", aliases: [], bands: [{ maxContextTokens: 272000 }, { maxContextTokens: null, categories: { input: { kind: "unavailable" } } }],
+    source: { kind: "manual", reference: "https://developers.openai.com/api/docs/pricing", observedAt: "2026-12-30T00:00:00.000Z" } });
   expect(comparisonRate({ provider: "anthropic", model: "claude-sonnet-5-5" })).toMatchObject({ revision: "comparison-standard-text-2026-11-08:claude-sonnet-5-5", aliases: [], bands: [{ maxContextTokens: null }],
     source: { kind: "manual", reference: "https://platform.claude.com/docs/en/about-claude/pricing", observedAt: "2026-11-08T00:00:00.000Z" } });
-  expect(comparisonRate({ provider: "openai", model: "gpt-5.4" }).revision).toBe("comparison-standard-text-2026-10-13:gpt-5.4");
-  expect(reserveComparisonAttempt("x".repeat(16384), { provider: "openai", model: "gpt-6.1-terra" }, 1024).microusd).toBe(Math.ceil((16384 + 1024) * 1 + 1024 * 5));
+  expect(comparisonRate({ provider: "openai", model: "gpt-5.4" }).revision).toBe("comparison-standard-text-2026-12-30:gpt-5.4");
+  expect(reserveComparisonAttempt("x".repeat(16384), { provider: "openai", model: "gpt-6.1-terra" }, 1024).microusd).toBe(Math.ceil((16384 + 1024) * 1.25 + 1024 * 5));
   expect(reserveComparisonAttempt("x".repeat(16384), { provider: "anthropic", model: "claude-sonnet-5-5" }, 1024).microusd).toBe(Math.ceil((16384 + 1024) * 2 + 1024 * 10));
+});
+test("OpenAI cache writes cost 1.25x input on gpt-6.1-terra and nothing extra on older models", () => {
+  const usage = { inputTokens: 4418, outputTokens: 24, cacheReadTokens: 0, cacheWriteTokens: 4415, reasoningTokens: 0, contextTokens: 4418 };
+  for (const [model, expected] of [["gpt-6.1-terra", 3 * 1 + 4415 * 1.25 + 24 * 5], ["gpt-5.4", 4418 * 2.5 + 24 * 15], ["gpt-4.1", 4418 * 2 + 24 * 8]] as const) {
+    expect(estimateComparisonUsage({ provider: "openai", model }, { ...usage, model }).estimate.totalUsd).toBeCloseTo(expected / 1e6, 12);
+  }
 });
 test("native OpenAI full-family requests pin tier/storage and apply reasoning only to the compatible model", async () => {
   const bodies: Record<string, unknown>[] = [];

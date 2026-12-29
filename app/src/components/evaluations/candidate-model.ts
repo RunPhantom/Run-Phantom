@@ -1,7 +1,7 @@
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { judgeOutputLimit, judgePrompt } from "../../../../src/evaluations/judge-request";
 import type { CandidatePreview, DatasetCase, DatasetRevision, RubricRule } from "../../../../src/evaluations/protocol";
-import { estimateListPriceCost } from "../../../../src/pricing/list-prices";
+import { worstCaseListPrice } from "../../../../src/pricing/list-prices";
 
 type Match = CandidatePreview["matches"][number];
 
@@ -114,7 +114,7 @@ export function judgePlan(revision: DatasetRevision, responseBytes: readonly (nu
       if (group.costUsd === null || item.input === null || bytes == null || !Number.isSafeInteger(bytes) || bytes < 0) { group.costUsd = null; continue; }
       const { system, userData } = judgePrompt(rule, item.input, "");
       const inputTokens = encoder.encode(system + userData).byteLength + bytes + 1024;
-      const cost = estimateListPriceCost({ provider: rule.provider, model: rule.model, at, inputTokens, outputTokens: judgeOutputLimit(rule) });
+      const cost = worstCaseListPrice({ provider: rule.provider, model: rule.model, at, inputTokens, outputTokens: judgeOutputLimit(rule) });
       group.costUsd = cost.kind === "estimated" ? group.costUsd + cost.totalUsd : null;
     }
   });
