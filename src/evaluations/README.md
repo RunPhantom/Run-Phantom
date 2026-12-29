@@ -55,7 +55,7 @@ Input matching and response checks operate on captured text. Prompts whose norma
 
 ## Rules and evidence
 
-Deterministic checks support output equality and containment, valid JSON and safe JSON-path equality, required/forbidden tools, ordered tool sequences, recorded errors, and token/duration/reported-cost budgets. Tool order uses completed-call intervals; overlapping or unrecorded intervals cannot establish a strict sequence.
+Deterministic checks support output equality and containment, valid JSON and safe JSON-path equality, required/forbidden tools, ordered tool sequences, recorded errors, and token/duration/cost budgets. Tool order uses completed-call intervals; overlapping or unrecorded intervals cannot establish a strict sequence.
 
 ### When a tool counts as run, absent or unknown
 
@@ -155,7 +155,7 @@ An empty reply is judged only when the capture proves it: the exporter recorded 
 
 The reply has to be the whole reply. Checks of it are inconclusive if the capture stops in the middle of a message or inside a sentence that a model call wrote in full, or if a hash stands in its place that no tool returned. What a model only thought, and the bytes of a file, are no part of it. If no reply of the agent was recorded and the last model call asked for a tool, as when a loop reaches its limit, the agent did not finish, so the run passes no check. A tool that the provider ran itself and answered from, an object generated through a forced tool, and output tools such as `final_result` are answers and not such a request. An agent that ends on purpose with any other tool call has to record its reply on its own span.
 
-Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets use instrumentation-reported USD cost, with no assumption that an unpriced call was free. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
+Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets count the same model calls as the runs table, each with its reported USD cost or else its list price. If one of them has neither, or its reported costs conflict, the cost is unknown and the check is inconclusive. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
 
 ## Tool policies
 

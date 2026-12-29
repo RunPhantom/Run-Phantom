@@ -33,6 +33,6 @@ test("one call without a price, or with a cost that is no amount, leaves the cos
     const snapshot = capture(calls);
     expect(snapshot.metrics.costUsd).toBeNull();
     expect(snapshot.metrics).not.toHaveProperty("costEstimated");
-    expect(evaluateRule(limit(1), snapshot)).toMatchObject({ status: "inconclusive", reason: "The cost of this run is not known: a model call reports none, and there is no list price for it." });
+    expect(evaluateRule(limit(1), snapshot)).toMatchObject({ status: "inconclusive", reason: "The cost of this run is not known. Each model call needs one clear cost in USD or a list price for its model, and no step around it may be missing." });
   }
 });

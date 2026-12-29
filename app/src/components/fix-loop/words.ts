@@ -21,8 +21,10 @@ export const operationKey = () => [...crypto.getRandomValues(new Uint8Array(16))
 export const dollars = (value: number) => value > 0 && value < 0.0001 ? "under $0.0001" : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 export const when = (time: number) => new Date(time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/** Null unless every graded run reported it. A part of a cost would read as the whole. */
-export function reportedCost(repeats: readonly FixCheckRepeat[]): number | null {
-  const graded = repeats.filter(item => item.runId);
-  return graded.length && graded.length === repeats.length && graded.every(item => item.costUsd !== null) ? graded.reduce((sum, item) => sum + item.costUsd!, 0) : null;
+/** Unknown unless the cost of every run is known. A part of a cost would read as the whole. */
+export function costOfRuns(repeats: readonly FixCheckRepeat[]): string {
+  const costs = repeats.flatMap(item => item.runId && item.costUsd !== null ? [item.costUsd] : []);
+  if (!costs.length || costs.length !== repeats.length) return "Cost not known";
+  const total = dollars(costs.reduce((sum, cost) => sum + cost, 0));
+  return repeats.some(item => item.costEstimated) ? `${total} at list prices` : `${total} reported`;
 }

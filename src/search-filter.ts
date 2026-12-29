@@ -1,5 +1,5 @@
 import { parseJsonEvidence } from "./evaluations/json-evidence";
-import { REPORTED_COST_ALIASES } from "./evaluations/snapshot";
+import { REPORTED_COST_KEYS } from "./pricing/repeated-calls";
 import { hasDuplicateJsonKeys } from "./json-keys";
 import { unsupportedTagCarrierSql } from "./captured-tags";
 import { RUN_STATUS_FILTER_VALUES, runStatusFilterSql, runStatusSql } from "./run-status-sql";
@@ -92,7 +92,7 @@ export function compileSearchFilter(filter: SearchFilter, scope: "local" | "team
   const duration = scope === "local" ? stepDurationSql("s") : "json_extract(s.data,'$.durationMs')";
   // First present reported-cost alias retains acquisition authority, including
   // an explicit invalid/null value. No nominal rate or unknown-to-zero fallback.
-  const costCases = REPORTED_COST_ALIASES.map(key => {
+  const costCases = REPORTED_COST_KEYS.map(key => {
     const jsonPath = `'$."${key}"'`;
     return `WHEN json_type(${checkedAttrs},${jsonPath}) IS NOT NULL THEN json_extract(${checkedAttrs},${jsonPath})`;
   });

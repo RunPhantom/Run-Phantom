@@ -532,9 +532,9 @@ export class FixCheckRunner {
     return this.#read(result, original, code, unproven ?? this.#brokenOff(snapshot), state);
   }
   #read(result: CaseResult, original: Original, code: CodeVersion | null, unproven: string | null, state: string | null): Graded {
-    const { runId } = result, { durationMs, totalTokens, costUsd } = result.snapshot.metrics;
+    const { runId } = result, { durationMs, totalTokens, costUsd, costEstimated } = result.snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
-      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
+      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, ...(costEstimated ? { costEstimated } : {}), checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
   }
 
   /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */

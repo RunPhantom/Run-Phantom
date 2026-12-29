@@ -74,7 +74,9 @@ const measureCase: MeasureCase = (left, right) => {
     const a = left.snapshot.metrics[metric], b = right.snapshot.metrics[metric];
     return left.inputMatch === "match" && right.inputMatch === "match" && left.snapshot.complete && right.snapshot.complete && a !== null && b !== null && Number.isFinite(b - a) ? decimalSum([b, -a]) : null;
   };
-  return { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd: delta("costUsd") };
+  const costUsd = delta("costUsd"), before = left.snapshot.metrics.costEstimated, after = right.snapshot.metrics.costEstimated;
+  return { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd,
+    ...(costUsd !== null && (before || after) ? { costEstimated: before && after ? "both" as const : before ? "baseline" as const : "candidate" as const } : {}) };
 };
 /** A request that already left was paid for, whatever stopped the check. */
 const stopped = (rule: Rule, reason: string, { sent, usage }: RuleResult): RuleResult => boundRuleResult({ ...pending(rule, reason),

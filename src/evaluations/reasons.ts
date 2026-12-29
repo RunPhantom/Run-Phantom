@@ -8,7 +8,7 @@ const UNITS: Record<BudgetMetric, { used: (amount: string) => string; missing: s
   outputTokens: { used: amount => `Used ${amount} output tokens`, missing: "Output token use was not reported." },
   totalTokens: { used: amount => `Used ${amount} tokens`, missing: "Token use was not reported." },
   durationMs: { used: amount => `The run took ${amount} ms`, missing: "The duration of this run is not known." },
-  costUsd: { used: amount => `The run cost ${amount} USD`, missing: "The cost of this run is not known: a model call reports none, and there is no list price for it." },
+  costUsd: { used: amount => `The run cost ${amount} USD`, missing: "The cost of this run is not known. Each model call needs one clear cost in USD or a list price for its model, and no step around it may be missing." },
   toolCalls: { used: amount => `Tools were called ${amount} times`, missing: "Some tool steps are missing or unreadable in this trace, so calls cannot be counted." },
 };
 const written = (value: number) => value.toLocaleString("en-US", { maximumSignificantDigits: 15 });

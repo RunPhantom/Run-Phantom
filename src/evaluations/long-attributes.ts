@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { hasDuplicateJsonKeys } from "../json-keys";
+import { shortAttributesSql } from "../pricing/attribute-projection";
 import { EVALUATION_LIMITS as L, type SnapshotSpan } from "./protocol";
 
 /** Exporters repeat the tool result among the attributes. A large one must not hide the name of the tool beside it. */
@@ -22,6 +23,9 @@ export function readLongAttributes(db: Database, runId: string, spans: readonly 
   const long = spans.filter(({ span_type: type, unavailable }) => type === "LLM_GENERATION" && (unavailable?.attributes || unavailable?.otlpEvidence) || type === "TOOL_CALL" && unavailable?.attributes);
   if (!long.length) return;
   const byId = new Map(long.map(span => [span.id, span]));
+  const calls = long.filter(span => span.span_type === "LLM_GENERATION" && span.unavailable?.attributes).map(span => span.id);
+  for (const { id, short } of db.query(`SELECT id, ${shortAttributesSql("attributes")} AS short FROM spans WHERE run_id = ? AND id IN (SELECT value FROM json_each(?))`)
+    .all(runId, JSON.stringify(calls)) as Array<{ id: string; short: string }>) byId.get(id)!.short_attributes = short;
   const rows = db.query(`WITH sized AS MATERIALIZED (SELECT rowid AS at, SUM(COALESCE(length(CAST(attributes AS BLOB)), 0) + COALESCE(length(CAST(otlp_evidence AS BLOB)), 0)) OVER (ORDER BY start_time_ms, id ROWS UNBOUNDED PRECEDING) AS total
       FROM spans WHERE run_id = ? AND id IN (SELECT value FROM json_each(?))),
     kept AS MATERIALIZED (SELECT id, span_type, ${KEPT} AS attributes, CASE WHEN span_type = 'TOOL_CALL' THEN NULL WHEN otlp_evidence IS NULL THEN '' WHEN json_valid(otlp_evidence) THEN otlp_evidence END AS receipt, ${FAILED} AS failed FROM spans WHERE rowid IN (SELECT at FROM sized WHERE total <= ?))

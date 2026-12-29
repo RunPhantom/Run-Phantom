@@ -31,7 +31,7 @@ export interface BaselineFileCase {
   /** In the order of the checks of the case. */
   checks: Array<{ kind: string; version: string; runs: Status[] }>;
   /** `run` is a one-way fingerprint of the captured run. It only shows that the same run stands on both sides. */
-  runs: Array<{ run: string } & Partial<Record<typeof METRICS[number], number>>>;
+  runs: Array<{ run: string; costEstimated?: true } & Partial<Record<typeof METRICS[number], number>>>;
 }
 type Definitions = Pick<DatasetFileV2, "key" | "cases">;
 
@@ -60,9 +60,10 @@ function parseCase(value: unknown): BaselineFileCase {
     return { kind: boundedText(check.kind, "check kind", 64), version: boundedText(check.version, "check version", 64), runs };
   });
   const runs = array(item.runs, "runs", RUNS, RUNS).map(raw => {
-    const run = object(raw, "run"); fields(run, ["run", ...METRICS], "run");
+    const run = object(raw, "run"); fields(run, ["run", ...METRICS, "costEstimated"], "run");
+    if (Object.hasOwn(run, "costEstimated") && (run.costEstimated !== true || !Object.hasOwn(run, "costUsd"))) refuse("a cost has an unknown source");
     const mark = typeof run.run === "string" && /^[0-9a-f]{16}$/.test(run.run) ? run.run : refuse("a run has no fingerprint");
-    return { run: mark, ...Object.fromEntries(METRICS.flatMap(metric => Object.hasOwn(run, metric) ? [[metric, number(run[metric], metric, metric === "totalTokens")]] : [])) };
+    return { run: mark, ...Object.fromEntries(METRICS.flatMap(metric => Object.hasOwn(run, metric) ? [[metric, number(run[metric], metric, metric === "totalTokens")]] : [])), ...(run.costEstimated ? { costEstimated: true as const } : {}) };
   });
   const verdict = verdictOf(checks);
   return verdict !== "inconclusive" && item.verdict === verdict ? { key: item.key, verdict, checks, runs } : refuse("the verdict of a case does not follow from its checks");
@@ -130,7 +131,7 @@ export function baselineFileOf(experiment: Experiment, dataset: Definitions, rev
     if (!Array.isArray(record)) return refuse(`The approved run of ${name} has no complete evidence, so nothing can be compared with it. Run the dataset again and approve that result.`);
     const saved = checks.map(({ evaluatorVersion: version }, index) => ({ kind: rules[index].kind, version, runs: [record[index]] })), verdict = verdictOf(saved);
     if (verdict === "inconclusive") return refuse(`The approved run of ${name} could not be checked. Run the dataset again and approve that result.`);
-    return { key, verdict, checks: saved, runs: [{ run: runMark(runId), ...Object.fromEntries(METRICS.flatMap(metric => { const value = metrics[metric]; return value !== null && Number.isFinite(value) && value >= 0 ? [[metric, value]] : []; })) }] };
+    return { key, verdict, checks: saved, runs: [{ run: runMark(runId), ...Object.fromEntries(METRICS.flatMap(metric => { const value = metrics[metric]; return value !== null && Number.isFinite(value) && value >= 0 ? [[metric, value]] : []; })), ...(metrics.costUsd !== null && metrics.costEstimated ? { costEstimated: true as const } : {}) }] };
   });
   const file = { format: BASELINE_FILE_FORMAT, dataset: dataset.key, definitions: definitionsOf(dataset.cases), approvedAt: new Date(approvedAt).toISOString(), ...(approvedBy ? { approvedBy } : {}), ...(note.trim() ? { note } : {}),
     evaluationVersion: experiment.evaluationVersion, snapshotVersion: experiment.snapshotVersion, cases } as const;
@@ -151,7 +152,7 @@ export function baselineSide(file: BaselineFile, revision: DatasetRevision, cand
   const results = revision.cases.map((item): CaseResult => {
     const { key, verdict, checks, runs: [metrics] } = saved.get(item.key ?? "") ?? refuse("The baseline file does not cover this dataset."), runId = candidateRuns.get(metrics.run) ?? `${id}:${key}`;
     const snapshot: Snapshot = { version: SNAPSHOT_VERSION, runId, runName: "", capturedAt: 0, complete: true, warnings: [], input: null, output: { value: null, spanId: null, source: "unavailable", complete: false }, tools: [], toolsComplete: false,
-      metrics: { inputTokens: null, outputTokens: null, toolCalls: null, errorSpans: null, durationMs: metrics.durationMs ?? null, totalTokens: metrics.totalTokens ?? null, costUsd: metrics.costUsd ?? null }, models: [], redacted: false, truncated: false };
+      metrics: { inputTokens: null, outputTokens: null, toolCalls: null, errorSpans: null, durationMs: metrics.durationMs ?? null, totalTokens: metrics.totalTokens ?? null, costUsd: metrics.costUsd ?? null, ...(metrics.costEstimated ? { costEstimated: true as const } : {}) }, models: [], redacted: false, truncated: false };
     return { caseId: item.id, caseName: item.name, runId, inputMatch: "match", status: verdict, case: item, snapshot, checks: checks.map(({ kind, version, runs }) => ({ status: runs[0], source: kind === "rubric" ? "llm" : "code",
       evaluatorVersion: version, score: null, reason: "Approved in the baseline file.", actual: null, expected: null, spanIds: [], redacted: false, truncated: false })) };
   });

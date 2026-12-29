@@ -35,7 +35,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "errors", label: "No step fails", hint: "Or allow a fixed number of failed steps.", words: "errors failure", create: () => ({ kind: "errors", max: 0 }) },
     { id: "tokens", label: "Uses at most a number of tokens", hint: "Input, output or both.", words: "budget usage", create: () => ({ kind: "budget", metric: "totalTokens", max: undefined as unknown as number }) },
     { id: "duration", label: "Finishes within a time", hint: "The whole run, or its tool calls.", words: "latency slow speed ms duration", create: () => ({ kind: "budget", metric: "durationMs", max: undefined as unknown as number }) },
-    { id: "cost", label: "Costs at most an amount", hint: "Uses the cost that the run reported.", words: "price usd money budget", create: () => ({ kind: "budget", metric: "costUsd", max: undefined as unknown as number }) },
+    { id: "cost", label: "Costs at most an amount", hint: "Uses the cost that each model call reported, or else its list price.", words: "price usd money budget", create: () => ({ kind: "budget", metric: "costUsd", max: undefined as unknown as number }) },
     { id: "model-calls", label: "Makes at most a number of model calls", hint: "Catches agents that loop.", words: "llm steps loop", create: () => ({ kind: "limit", measure: "modelCalls" }) },
   ] },
   { title: "Judge", options: [

@@ -4,7 +4,7 @@ import type { Comparison, Experiment, MissingReason, Status } from "./protocol";
 import { hasAdditions } from "./batch-fold";
 import type { ComparisonSide, MeasureCase } from "./compare-new-cases";
 import { isSavedVersionKnown } from "./evaluator-versions";
-import { decideGate, gateEvidence, noDecision, type GateEvidence, type GateResult } from "./gate";
+import { costNote, decideGate, gateEvidence, noDecision, type GateEvidence, type GateResult } from "./gate";
 import { EVALUATION_LIMITS as L } from "./protocol";
 import { EvaluationError } from "./validation";
 import { redactText } from "../verification/serialization";
@@ -36,6 +36,7 @@ export interface EvaluationReport {
   changedRuns?: string[];
 }
 export const changedNote = (runs: readonly string[]): string => `${runs.length === 1 ? "The trace of 1 run has" : `The traces of ${runs.length} runs have`} changed since this was graded. This result describes the steps from before. Start a new experiment to include the others.`;
+export const reportCostNote = ({ evidence, comparison }: EvaluationReport): string | null => costNote(evidence?.cases ?? comparison?.metrics ?? []);
 /** Both sides with every pass of their batches. */
 export interface ReportEvidence { candidate: ComparisonSide; baseline: ComparisonSide | null; measure: MeasureCase }
 
@@ -134,8 +135,8 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
     report.comparison.metrics = comparison.cases.map(item => {
       const caseId = label(item.caseId);
       if (prior.get(caseId) !== item.baseline) throw new EvaluationError("Baseline case evidence is inconsistent", 409);
-      const { durationMs, totalTokens, costUsd } = item.deltas;
-      return { caseId, baseline: item.baseline, deltas: { durationMs, totalTokens, costUsd } };
+      const { durationMs, totalTokens, costUsd, costEstimated } = item.deltas;
+      return { caseId, baseline: item.baseline, deltas: { durationMs, totalTokens, costUsd, ...(costEstimated ? { costEstimated } : {}) } };
     });
   }
   if (Buffer.byteLength(JSON.stringify(report), "utf8") > MAX_REPORT_BYTES) throw new EvaluationError("Evaluation report exceeds 1 MiB", 413);
@@ -153,7 +154,7 @@ export function xml(value: string): string {
 export function evaluationReportJUnit(report: EvaluationReport): string {
   const shown = caseReasons(report.summary);
   const gateReasons = report.gate.reasons.filter(reason => !shown.includes(reason));
-  const extraGate = !report.gate.pass && gateReasons.length > 0;
+  const extraGate = !report.gate.pass && gateReasons.length > 0, twoWays = reportCostNote(report);
   const tests = report.summary.total + Number(extraGate);
   const errors = report.summary.inconclusive + Number(extraGate);
   const missing: Record<MissingReason, string> = { newCase: "This case was added later and has no run yet.", noRun: "No run was given for this case.", notSelected: "This case was left out." };
@@ -166,7 +167,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     return `    <testcase name="${xml(result.name)}" classname="${xml(report.dataset.name)}">${provenance}${problem}</testcase>`;
   });
   for (const { name, reason, detail } of report.missing ?? []) body.push(`    <testcase name="${xml(name)}" classname="${xml(report.dataset.name)}"><error message="No result">${detail ? xml(detail) : missing[reason]}</error></testcase>`);
-  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="${report.gate.decision === "blocked" ? "Release gate blocked" : "Quality gate incomplete"}">${xml(gateReasons.join("\n"))}</error></testcase>`);
+  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="${report.gate.decision === "blocked" ? "Release gate blocked" : "Quality gate incomplete"}">${xml([...gateReasons, ...(twoWays ? [twoWays] : [])].join("\n"))}</error></testcase>`);
   const attributes = `tests="${tests}" failures="${report.summary.fail}" errors="${errors}" skipped="0"`;
   const result = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -176,7 +177,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     ...Object.entries({ experiment: report.experiment.id, dataset: report.dataset.id, revision: report.dataset.version,
       datasetHash: report.dataset.hash, evaluationVersion: report.experiment.evaluationVersion, snapshotVersion: report.experiment.snapshotVersion,
       gate: report.gate.decision === "noDecision" ? "none" : report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}),
-      ...(report.evidence?.removedCases.length ? { removedCases: JSON.stringify(report.evidence.removedCases) } : {}), ...(report.changedRuns?.length ? { changedRuns: JSON.stringify(report.changedRuns), note: changedNote(report.changedRuns) } : {}) })
+      ...(report.evidence?.removedCases.length ? { removedCases: JSON.stringify(report.evidence.removedCases) } : {}), ...(report.changedRuns?.length ? { changedRuns: JSON.stringify(report.changedRuns), note: changedNote(report.changedRuns) } : {}), ...(twoWays ? { costNote: twoWays } : {}) })
       .map(([key, value]) => `      <property name="${key}" value="${xml(String(value))}"/>`),
     "    </properties>", ...body, "  </testsuite>", "</testsuites>", "",
   ].join("\n");
