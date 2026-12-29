@@ -4,7 +4,7 @@ import { Plus, X } from "lucide-react";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "../../../../../src/evaluations/evaluator-versions";
 import { isReasoningModel, judgeEvidence, judgeInputs } from "../../../../../src/evaluations/judge-request";
 import { EVALUATION_LIMITS as L, type RubricRule, type Snapshot } from "../../../../../src/evaluations/protocol";
-import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
+import { COMPARISON_MODELS, newestFirst } from "../../../../../src/prompts/comparison-types";
 import { judgesApi } from "../../../api/evaluations-b";
 import { getSecretOverview } from "../../../api/secrets";
 import { Button } from "../../ui/button";
@@ -123,7 +123,7 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
     {draft.provider === "local" && <p role="status" className="rp-field-hint">{local.isLoading ? "Checking the local judge…" : local.isError ? "The local judge could not be checked." : local.data?.available ? "Runs on this machine. Not priced." : `${local.data?.reason}. Set it up in Settings, under Model judge.`}</p>}
     {draft.provider === "local" && localModel && localModel !== draft.model ? <Button type="button" size="sm" variant="outline" onClick={() => change({ model: localModel })}>Use {localModel}</Button> : null}
     <Field label="Judge model"><Input value={draft.model} onChange={event => change({ model: event.target.value })} placeholder="Exact model ID" maxLength={128} list={models} /></Field>
-    <datalist id={models}>{[...(draft.provider === "openai" ? [DEFAULT_JUDGE_MODEL] : []), ...COMPARISON_MODELS.filter(model => model.provider === draft.provider).map(model => model.model)].map(model => <option key={model} value={model} />)}</datalist>
+    <datalist id={models}>{[...(draft.provider === "openai" ? [DEFAULT_JUDGE_MODEL] : []), ...newestFirst(COMPARISON_MODELS).filter(model => model.provider === draft.provider).map(model => model.model)].map(model => <option key={model} value={model} />)}</datalist>
     {mode === "score" ? <>
       <Field label="Rubric"><textarea className={textarea} value={draft.rubric} onChange={event => change({ rubric: event.target.value })} maxLength={L.MAX_RUBRIC} /></Field>
       <Field label="Passing score" hint="Between 0 and 1. A lower model score fails the case like any other rule; human review stays separate."><Input type="number" min={0} max={1} step="0.05" value={draft.threshold} onChange={event => change({ threshold: event.target.value })} /></Field>

@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
 import { randomUUID, createHash } from "node:crypto";
 import { COMPARISON_MODELS, freezeComparisonRequest, parseComparisonRequest } from "../src/prompts/comparison-protocol";
+import { newestFirst } from "../src/prompts/comparison-types";
 import { createComparisonProviderClient } from "../src/prompts/providers";
 import { comparisonRate, estimateComparisonUsage, reserveComparisonAttempt } from "../src/prompts/spend-ledger";
 
 const options = { maxOutputTokens: 128, temperature: 0.2 };
+test("lists show the newest models of each provider first", () => {
+  expect(newestFirst(COMPARISON_MODELS).map(value => value.model)).toEqual(["gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.4", "gpt-5.4-nano", "gpt-4.1",
+    "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-6", "claude-sonnet-4-6"]);
+  expect(newestFirst([{ provider: "anthropic", model: "claude-opus-4-20250514" }, { provider: "anthropic", model: "claude-opus-4-6" }])[0].model).toBe("claude-opus-4-6");
+});
 test("full-model roster freezes explicit compatible request families and refuses budget-model substitution", () => {
   expect(COMPARISON_MODELS.map(value => value.model)).toEqual(["gpt-5.4", "gpt-4.1", "claude-opus-4-6", "claude-sonnet-4-6", "gpt-6.1-terra", "claude-sonnet-5-5",
     "gpt-6.3-astra", "gpt-6-luna", "gpt-5.4-nano", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]);
