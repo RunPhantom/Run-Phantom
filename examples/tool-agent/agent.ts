@@ -385,7 +385,9 @@ async function main(): Promise<number> {
   if (testRun) {
     if (values.prompt?.length || values.interactive) throw new Error("--prompt and --interactive cannot be used in a test run, because the input comes from the test case.");
     // The trace must record exactly the text of the case, so nothing is trimmed, not even a leading byte order mark.
-    const input = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await Bun.stdin.bytes());
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    const input = new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.concat(chunks));
     if (!input) throw new Error("The test run gave no input on standard input.");
     await turn(input, testRun);
     return failures ? 1 : 0;

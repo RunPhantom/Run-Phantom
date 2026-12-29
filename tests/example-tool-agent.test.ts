@@ -338,19 +338,23 @@ describe("tool-agent example: exported traces", () => {
     } });
     const start = (args: string[], input: string) => {
       const child = Bun.spawn([process.execPath, "--no-env-file", "examples/tool-agent/agent.ts", ...args], {
-        cwd: path.resolve(import.meta.dir, ".."), stdin: new Blob([input]), stdout: "pipe", stderr: "pipe",
+        cwd: path.resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "pipe",
         env: { ...savedEnv, OPENAI_API_KEY: "test-openai", OPENAI_BASE_URL: `${server.url.origin}/v1`, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${server.url.origin}/v1/traces`, RUNPHANTOM_RUN_ID: "case-run-1" },
       });
-      return Promise.all([child.exited, new Response(child.stderr).text()]);
+      // An agent that refuses its arguments may be gone before it reads.
+      const send = async () => { await child.stdin.write(input); await child.stdin.end(); };
+      send().catch(() => {});
+      return Promise.all([child.exited, new Response(child.stderr).text(), new Response(child.stdout).text()]);
     };
     try {
       const input = "\uFEFF  Where is order A1002?\nThanks\n";
-      expect(await start([], input)).toEqual([0, ""]);
+      expect(await start([], input)).toEqual([0, "", expect.stringContaining("It is on its way.")]);
+      expect(received.map(item => item.path)).toContain("/v1/traces");
       const root = parseOtlpRequest(received.find(item => item.path === "/v1/traces")!.body as never).find(span => !span.parentSpanId)!;
       expect(root.attributes).toMatchObject({ "runphantom.event.id": "case-run-1", "runphantom.input": input });
       received.length = 0;
-      expect(await start([], "")).toEqual([1, expect.stringContaining("no input")]);
-      for (const args of [["--prompt", "Hello"], ["--interactive"]]) expect(await start(args, input)).toEqual([1, expect.stringContaining("cannot be used in a test run")]);
+      expect(await start([], "")).toEqual([1, expect.stringContaining("no input"), expect.any(String)]);
+      for (const args of [["--prompt", "Hello"], ["--interactive"]]) expect(await start(args, input)).toEqual([1, expect.stringContaining("cannot be used in a test run"), expect.any(String)]);
       expect(received).toEqual([]);
     } finally { await server.stop(true); }
   });
