@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runUninstall } from "../src/uninstall";
@@ -47,4 +47,26 @@ test("a wipe names what it leaves: keys in a file that the person chose, and the
   expect(existsSync(file("secrets.json"))).toBe(false);
   expect(warnings.join("\n")).toContain(`kept your saved provider keys in ${custom}`);
   expect(warnings.join("\n")).toContain(`kept the data of the team service in ${file("team")}`);
+}, 60_000);
+
+test("removes the program from the folder that the README names, and says where any other one is", async () => {
+  const run = (execPath: string) => runUninstall({ homeDir: home, cwd: home, execPath, platform: "linux", runCommand: () => ({ status: 0 }) });
+  const documented = path.join(home, ".local", "bin", "runphantom"), elsewhere = path.join(home, "tools", "runphantom");
+  for (const target of [documented, elsewhere]) { mkdirSync(path.dirname(target), { recursive: true }); writeFileSync(target, "x"); }
+  expect((await run(documented)).removed).toContain(`removed Run Phantom binary: ${documented}`);
+  expect(existsSync(documented)).toBe(false);
+  expect((await run(elsewhere)).warnings.join("\n")).toContain(`kept the program ${elsewhere}`);
+  expect(existsSync(elsewhere)).toBe(true);
+  expect((await run(process.execPath)).warnings.join("\n")).not.toContain("kept the program");
+}, 60_000);
+
+test("leaves no link to a deleted skill, and a dry run names each path once", async () => {
+  const shared = path.join(home, ".agents", "skills", "instrument-agent"), link = path.join(home, ".claude", "skills", "instrument-agent");
+  mkdirSync(shared, { recursive: true }); mkdirSync(path.dirname(link), { recursive: true }); symlinkSync(shared, link, "junction");
+  const now = new Date().toISOString();
+  writeFileSync(file("install-registry.json"), JSON.stringify({ version: 1, installs: ["claude-code", "codex", "cursor"].map(agent => ({ id: `local:${agent}:${home}`, agent, scope: "local", cwd: home, installer: "agent-install", runPhantomVersion: "1", installedAt: now, updatedAt: now })) }));
+  const planned = (await uninstall(false, true)).removed.filter(item => item.includes("instrument-agent"));
+  expect(planned.map(item => item.split(": ").at(-1))).toEqual([shared, link]);
+  await uninstall(false);
+  expect(lstatSync(link, { throwIfNoEntry: false })).toBeUndefined();
 }, 60_000);

@@ -185,17 +185,25 @@ async function stopReplayAgents(homeDir: string, opts: { dryRun: boolean; remove
   for (const { eventName, pid } of running) opts.failures.push(`replay agent ${eventName} pid ${pid} did not stop. Stop it yourself, then run uninstall again`);
 }
 
+/** Also true for a link whose target is gone. */
+const present = (file: string): boolean => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+
+/** Agents share skill folders, so the same path can come up more than once. */
+function announce(label: string, target: string, opts: { removed: string[] }): void {
+  if (present(target) && !opts.removed.some(item => item.endsWith(`: ${target}`))) opts.removed.push(`would remove ${label}: ${target}`);
+}
+
 function removeFile(
   file: string,
   label: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
 ): void {
   if (opts.dryRun) {
-    opts.removed.push(`would remove ${label}: ${file}`);
+    announce(label, file, opts);
     return;
   }
   try {
-    if (!fs.existsSync(file)) return;
+    if (!present(file)) return;
     fs.rmSync(file, { force: true });
     opts.removed.push(`removed ${label}: ${file}`);
   } catch (err) {
@@ -209,11 +217,11 @@ async function removePath(
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
 ): Promise<void> {
   if (opts.dryRun) {
-    opts.removed.push(`would remove ${label}: ${target}`);
+    announce(label, target, opts);
     return;
   }
   try {
-    if (!fs.existsSync(target)) return;
+    if (!present(target)) return;
     await removeReleased(target);
     opts.removed.push(`removed ${label}: ${target}`);
   } catch (err) {
@@ -461,18 +469,18 @@ async function wipeState(
 function keptData(homeDir: string, wiped: boolean): string[] {
   const root = stateDir(homeDir), kept: string[] = [], own = path.join(root, "secrets.json");
   const custom = process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV]?.trim() ? secretStorePath() : null;
+  const database = path.join(root, "runphantom.db");
+  if (!wiped && fs.existsSync(database)) kept.push(`kept your runs and test cases in ${database}. Run uninstall with --wipe to delete them as well`);
   if (!wiped && fs.existsSync(own)) kept.push(`kept your saved provider keys in ${own}. Delete that file, or run uninstall with --wipe, to remove them`);
   if (custom && custom !== own && fs.existsSync(custom)) kept.push(`kept your saved provider keys in ${custom}, which ${RUNPHANTOM_SECRET_STORE_PATH_ENV} names. Delete that file to remove them`);
   if (wiped && fs.existsSync(path.join(root, "team"))) kept.push(`kept the data of the team service in ${path.join(root, "team")}. Delete that folder if nobody uses it any more`);
   return kept;
 }
 
-function isSafeBinaryPath(execPath: string, homeDir: string): boolean {
-  const base = path.basename(execPath).toLowerCase();
-  if (base !== "runphantom" && base !== "runphantom.exe") return false;
-  if (execPath.includes(`${path.sep}Cellar${path.sep}`)) return false;
-  const expected = path.join(homeDir, ".runphantom", "bin", path.basename(execPath));
-  return path.resolve(execPath) === path.resolve(expected);
+/** The folders that the installer and the README use. A program anywhere else may belong to a package manager. */
+function isInstalledBinary(execPath: string, homeDir: string): boolean {
+  const real = (file: string) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+  return [[".runphantom", "bin"], [".local", "bin"]].some(folder => real(execPath) === real(path.join(homeDir, ...folder, path.basename(execPath))));
 }
 
 function removeBinary(
@@ -480,8 +488,10 @@ function removeBinary(
   homeDir: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[]; warnings: string[] },
 ): void {
-  if (!isSafeBinaryPath(execPath, homeDir)) {
-    opts.warnings.push(`skipped binary removal for non-standard path: ${execPath}`);
+  // From a source checkout, the running program is Bun.
+  if (!/^runphantom(\.exe)?$/i.test(path.basename(execPath))) return;
+  if (!isInstalledBinary(execPath, homeDir)) {
+    opts.warnings.push(`kept the program ${execPath}, because it is not in a folder that Run Phantom installs to. Delete that file to remove it`);
     return;
   }
   removeFile(execPath, "Run Phantom binary", opts);

@@ -169,6 +169,8 @@ function warnMcpCleanupFailures(result: Awaited<ReturnType<typeof applyInstallPl
   }
 }
 
+const hooksLine = (agent: string, args: ParsedArgs): string => `${agent}: its next sessions in ${args.cwd} appear under Runs${args.hookCaptureMode === "full" ? "." : ", without the text of messages."}`;
+
 async function finishSetup(args: ParsedArgs, result: Awaited<ReturnType<typeof applyInstallPlan>>): Promise<number> {
   warnMcpCleanupFailures(result);
   const success = installSucceeded(result);
@@ -179,13 +181,13 @@ async function finishSetup(args: ParsedArgs, result: Awaited<ReturnType<typeof a
   }
   if (success && !args.registryFile && !args.bundleRoot) {
     try {
-      const result = await manageClaudeHooks({ action: "install", scope: args.scope ?? "global", workspace: fs.realpathSync(args.cwd), captureMode: args.hookCaptureMode, fullConsent: args.hookFullConsent });
-      console.log("Claude hooks:", JSON.stringify(result));
+      await manageClaudeHooks({ action: "install", scope: args.scope ?? "global", workspace: fs.realpathSync(args.cwd), captureMode: args.hookCaptureMode, fullConsent: args.hookFullConsent });
+      console.log(hooksLine("Claude Code", args));
     } catch (error) { console.error("setup: Claude hook configuration failed:", error instanceof Error ? error.message : "unavailable"); return 1; }
     if (result.items.some(item => item.agent === "cursor")) {
       try {
-        const cursor = await manageClaudeHooks({ action: "install", vendor: "cursor", scope: args.scope ?? "global", workspace: fs.realpathSync(args.cwd), captureMode: args.hookCaptureMode, fullConsent: args.hookFullConsent });
-        console.log("Cursor hooks:", JSON.stringify(cursor));
+        await manageClaudeHooks({ action: "install", vendor: "cursor", scope: args.scope ?? "global", workspace: fs.realpathSync(args.cwd), captureMode: args.hookCaptureMode, fullConsent: args.hookFullConsent });
+        console.log(hooksLine("Cursor", args));
       } catch (error) { console.error("setup: Cursor hook configuration failed:", error instanceof Error ? error.message : "unavailable"); return 1; }
     }
   }

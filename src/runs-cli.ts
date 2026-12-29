@@ -180,6 +180,7 @@ async function listRuns(args: readonly string[], daemon: Daemon, now: number, wi
   const { runs, total } = page;
   if (flags.json) return json({ runs, total, ...(searched === null ? {} : { searched_first: searched }) });
   const note = searched === null ? "" : ` Only the best ${searched} matches of the search were looked at.`;
+  if (!runs.length && !values.size && !flags.failed) return "No runs yet. Connect an agent with `runphantom connect`, then run it.\n";
   if (!runs.length) return `No runs match.${note}\n`;
   const ids = shortIds(runs.map(run => run.id));
   const rows = [["RUN", "STARTED", "STATUS", "AGENT", "TIME", "TOKENS", "COST", "INPUT"],
