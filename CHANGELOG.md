@@ -10,6 +10,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **Results as a table.** **Reports and CI** in an experiment now downloads a
   CSV file with one row for each case and run: input, response, the checks that
   did not pass and why, time, tokens, cost and your review.
+- **How well a judge agrees with you.** After you rate cases, an experiment
+  shows for each judge model how often it agrees, which failures it missed and
+  what it failed by mistake. Before, judges that answer yes or no had no such
+  numbers.
 - **The approved baseline in your repository.** **Approve as baseline** and
   `runphantom eval baseline` save the approved verdicts in a small file beside
   the dataset file. With `--baseline file`, `eval run` and `eval exec` give the

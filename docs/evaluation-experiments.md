@@ -56,6 +56,14 @@ Open an experiment, then **Reports and CI**, **Download table (CSV)**. The file 
 - The columns are separated by commas. A spreadsheet set to a language that writes `1,5` for one and a half may expect semicolons. Import the file there, as text with commas, instead of opening it.
 - The table holds inputs and responses. The JSON and JUnit reports do not, so use those in CI.
 
+## Can you trust the judge?
+
+Rate cases yourself with **Pass** or **Fail**, then open **How well each judge agrees with you** below the results. For each judge model it shows how many of your ratings it shares, how many of the cases you failed it found, and how many of the cases you passed it failed.
+
+- Only cases count where every other check passed and no second judge was asked, because your rating is about the whole case. Cases that the judge could not decide are named, and are not part of the numbers.
+- **Agreement beyond chance** is Cohen's kappa. 1 is full agreement and 0 is what guessing gives. It is missing until both you and the judge have given a pass and a fail.
+- Rate at least 20 cases, good and bad ones, before you rely on it.
+
 ## Time, tokens and cost
 
 The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and cost of a case on both sides.
