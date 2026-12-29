@@ -55,6 +55,7 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["The run recorded another input than this case has.", "Candidate input does not match the frozen case input"],
   ["It is not clear what the run was asked. Record the input and the reply on one step around your agent.", "Case or candidate input is unavailable"],
   ["The trace has no finished end, so later steps may be missing.", "Captured trace is incomplete; a finished-run outcome cannot be certified"],
+  ["| Cost (USD) |", "| Reported cost (USD) |"],
 ];
 /** What an older build would have written: saved rows hold JSON text, and reports hold reasons inside longer text. */
 function asBefore(value: unknown): Record<string, any> {
@@ -110,7 +111,7 @@ describe("results saved before the third evaluation wave", () => {
       }
     }
     const service = createEvaluationService();
-    try { expect(JSON.stringify(readFrozenResults(service, frozen.datasetId, frozen.ids))).toBe(JSON.stringify(frozen.readings)); }
+    try { expect(JSON.stringify(readFrozenResults(service, frozen.datasetId, frozen.ids)).replaceAll("| Cost (USD) |", "| Reported cost (USD) |")).toBe(JSON.stringify(frozen.readings)); }
     finally { service.close(); }
   });
 });

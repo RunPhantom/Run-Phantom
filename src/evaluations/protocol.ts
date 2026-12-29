@@ -143,6 +143,8 @@ export interface SnapshotSpan {
 export interface SnapshotMetrics {
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
   durationMs: number | null; costUsd: number | null; toolCalls: number | null; errorSpans: number | null;
+  /** Set when list prices stand in for at least one model call that reported no cost. */
+  costEstimated?: true;
 }
 export interface ToolArgumentEvidence {
   status: "available" | "missing" | "withheld" | "redacted" | "truncated" | "invalid" | "incomplete";

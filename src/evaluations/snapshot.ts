@@ -9,6 +9,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { sanitizeWithReport } from "../verification/serialization";
 import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
+import { callCost } from "../pricing/span-cost";
 import { recordedBy, repeatedModelCalls, responseIdOf } from "../pricing/repeated-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
@@ -414,6 +415,14 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const counted = new Set(generations.filter((view) => !copies.has(view.row.id)));
   const nested = new Set([...counted].filter((view) => ancestry.get(view.row.id)?.some((ancestor) => counted.has(ancestor))).flatMap((view) => [view, ...ancestry.get(view.row.id)!.filter((ancestor) => counted.has(ancestor))]));
   if (nested.size) warn("Nested generation usage may overlap; affected token/cost totals are unavailable to avoid double-counting.");
+  const estimated = new Set<SpanView>();
+  /** The cost that the call reports, or else its list price, by the same rule as the runs table. */
+  for (const view of counted) {
+    if (view.cost !== null || !view.attrsAvailable) continue;
+    const { model = null, provider = null, input_tokens = null, output_tokens = null, start_time_ms } = view.row;
+    const cost = callCost({ model, provider, input_tokens, output_tokens, start_time_ms }, view.attrs, highest.get(view.row.id));
+    if (cost.source === "list-price") { view.cost = Number(cost.usd.toFixed(12)); estimated.add(view); }
+  }
   const usageOf = (view: SpanView, key: "inputTokens" | "outputTokens" | "totalTokens" | "cost") => {
     const most = highest.get(view.row.id);
     return !most || key === "cost" ? view[key] : key === "totalTokens" ? sum([most.inputTokens, most.outputTokens]) : most[key];
@@ -543,13 +552,14 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   // Either agent can have had the last word, so both have to have finished.
   const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
+  const costUsd = metric([...counted], "cost");
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
     tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric([...counted], "inputTokens"), outputTokens: metric([...counted], "outputTokens"), totalTokens: metric([...counted], "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
-      costUsd: metric([...counted], "cost"), toolCalls: missing || crowded ? null : toolRows.length,
+      costUsd, ...(costUsd !== null && estimated.size ? { costEstimated: true as const } : {}), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };

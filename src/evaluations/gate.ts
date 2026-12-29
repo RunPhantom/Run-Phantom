@@ -30,7 +30,7 @@ export type GateLimits = Partial<Record<Metric, number>>;
 const METRICS: ReadonlyArray<{ key: Metric; reportName: string; name: string; rises: string; unmeasured: string; unit: string }> = [
   { key: "durationMs", reportName: "Duration (ms)", name: "Duration", rises: "rises", unmeasured: "was", unit: " ms" },
   { key: "totalTokens", reportName: "Tokens", name: "Tokens", rises: "rise", unmeasured: "were", unit: "" },
-  { key: "costUsd", reportName: "Reported cost (USD)", name: "Reported cost", rises: "rises", unmeasured: "was", unit: " USD" },
+  { key: "costUsd", reportName: "Cost (USD)", name: "Cost", rises: "rises", unmeasured: "was", unit: " USD" },
 ];
 
 export type GateProblem = SideProblem | "outdated";

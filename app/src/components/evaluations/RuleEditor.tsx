@@ -47,7 +47,7 @@ export function ruleLabel(rule: Rule): string {
     case "toolCount": return `${rule.name} attempts${rule.groupBy ? " per " + rule.groupBy : ""} ≤ ${rule.max}`;
     case "tools": return `${({ sequence: "Ordered tools", required: "Required tools", forbidden: "Forbidden tools", exact: "Exact path", unordered: "Same calls in any order", allowed: "Only allowed tools" })[rule.operation]}: ${rule.names.join(", ")}`;
     case "toolArgument": return `${rule.match === "all" ? "Every" : "At least one"} ${rule.name} call: argument ${rule.path || "root"} equals ${JSON.stringify(rule.equals)}`;
-    case "budget": return `${({ inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration (ms)", costUsd: "Reported cost (USD)", toolCalls: "Recorded tool calls" })[rule.metric]} ≤ ${rule.max}`;
+    case "budget": return `${({ inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration (ms)", costUsd: "Cost (USD)", toolCalls: "Recorded tool calls" })[rule.metric]} ≤ ${rule.max}`;
     case "errors": return `Recorded error spans ≤ ${rule.max}`;
     case "rubric": return rubricLabel(rule);
   }

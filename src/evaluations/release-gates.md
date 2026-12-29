@@ -34,7 +34,7 @@ Improvements cannot offset a regression or an existing failure. A passing experi
 
 ## Guard against expensive or slow changes
 
-Choose limits that match your workload. This example allows an extra 250 ms and 100 tokens per case, with up to 0.002 USD of additional reported cost.
+Choose limits that match your workload. This example allows an extra 250 ms and 100 tokens per case, with up to 0.002 USD of additional cost.
 
 ```sh
 bun scripts/check-evaluation.ts \
@@ -47,7 +47,7 @@ bun scripts/check-evaluation.ts \
 
 Each limit is inclusive and applies independently to every case. A reduction in one case never offsets an overrun in another. Use a nonnegative decimal number and whole tokens. A limit of 0 blocks any increase. All three limits work with `json`, `junit` and `markdown`.
 
-For each metric, the comparison subtracts the baseline value from the candidate value. Duration measures the captured wall-time window in milliseconds. Tokens include input and output. Reported cost comes from captured instrumentation. It excludes separate grader spend. Measured coverage tells you how many pairs supplied both observations. Unavailable values stay outside the mean and maximum. The report rounds means to six significant digits and applies limits to unrounded changes. Costs are added and subtracted as the decimal values that were recorded, so a change equal to the limit passes whatever the order of the calls. A cost total frozen by an older version can still include a binary rounding error. Start a new experiment from the same runs to freeze an exact total. Genuine zero counts as measured. When a limit is set, **any missing pair for that metric blocks release**. With no limit, the metric is informational.
+For each metric, the comparison subtracts the baseline value from the candidate value. Duration measures the captured wall-time window in milliseconds. Tokens include input and output. Cost comes from captured instrumentation. A model call that reports none counts with the list price of its model. Cost excludes separate grader spend. Measured coverage tells you how many pairs supplied both observations. Unavailable values stay outside the mean and maximum. The report rounds means to six significant digits and applies limits to unrounded changes. Costs are added and subtracted as the decimal values that were recorded, so a change equal to the limit passes whatever the order of the calls. A cost total frozen by an older version can still include a binary rounding error. Start a new experiment from the same runs to freeze an exact total. Genuine zero counts as measured. When a limit is set, **any missing pair for that metric blocks release**. With no limit, the metric is informational.
 
 JUnit adds an **Experiment quality gate** entry for every reason that no case result shows, including a failed limit, a missing measurement or a regression. It appears beside any failing cases.
 

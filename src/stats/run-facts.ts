@@ -3,7 +3,7 @@ import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { shortAttributesSql } from "../pricing/attribute-projection";
 import { generationCost, requestModel } from "../pricing/span-cost";
-import { isPartOf, storedCountedElsewhere, withHighest, type CountedElsewhere } from "../pricing/repeated-calls";
+import { isPartOf, statedUsage, storedCountedElsewhere, type CountedElsewhere } from "../pricing/repeated-calls";
 import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
@@ -414,10 +414,6 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
   });
 }
 
-const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
-const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
-const OUTPUT_KEYS = ["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
-const hasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
 function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; unavailable: boolean } {
   if (span.attributes_bytes === null) return { values: {}, unavailable: false };
@@ -444,10 +440,7 @@ function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, h
   const structure = ancestry(span, byId, hasRoot, elsewhere);
   if (structure === "nested") return null;
   const captured = parsedAttributes(span);
-  const values = withHighest(captured.values, elsewhere.highest.get(span.id));
-  if (!MODEL_KEYS.some(key => hasOwn(values, key)) && span.model !== null) values["gen_ai.response.model"] = span.model;
-  if (!INPUT_KEYS.some(key => hasOwn(values, key)) && span.input_tokens !== null) values["gen_ai.usage.input_tokens"] = span.input_tokens;
-  if (!OUTPUT_KEYS.some(key => hasOwn(values, key)) && span.output_tokens !== null) values["gen_ai.usage.output_tokens"] = span.output_tokens;
+  const values = statedUsage(span, captured.values, elsewhere.highest.get(span.id));
   if (captured.unavailable) values["runphantom.usage.unit"] = "unavailable";
   const usage = normalizeUsage(values, span.provider);
   const model = usage.model ?? span.model;

@@ -146,7 +146,7 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
     }
     if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.`
       : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0, snapshot.otherAgentAsked)}.` : explainBudget(rule, null));
-    return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
+    return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual, snapshot.metrics.costEstimated), actual, rule.max);
   }
   if (rule.kind === "errors") {
     const actual = snapshot.metrics.errorSpans;

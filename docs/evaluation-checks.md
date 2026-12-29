@@ -39,7 +39,7 @@ the meantime, you choose which version to keep.
 | Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
 | Calls with the same input | At most a number of calls of one tool with exactly the same input. It finds an agent that goes in circles, whichever tool it calls. |
 | Tool input or result | One field, for every call, at least one call or the last call. |
-| Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
+| Limits | Tokens, time, cost, model calls, tool calls, or the time that tools take. Cost is what the model calls reported. For a call that reported none, it is the list price of its model, and the result says so. |
 | Steps that fail | None, or a fixed number. |
 | Your own check | A result that your code adds to the trace. See below. |
 | Model judge | A score from a model. An experiment asks before it sends data to a provider. |

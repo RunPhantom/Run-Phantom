@@ -68,7 +68,7 @@ test("a cost increase equal to the limit passes and any larger increase fails", 
   const args = ["--format", "markdown", "--max-cost-increase-usd", "0.002"];
   const passed = await gate(baseline, atLimit, ...args);
   expect(passed.code, passed.stdout + passed.stderr).toBe(0);
-  expect(passed.stdout).toContain("| Reported cost (USD) | 1/1 | +0.002 | +0.002 | 0.002 | Pass |");
+  expect(passed.stdout).toContain("| Cost (USD) | 1/1 | +0.002 | +0.002 | 0.002 | Pass |");
   const failed = await gate(baseline, over, ...args);
   expect(failed.code, failed.stdout + failed.stderr).toBe(1);
   expect(failed.stdout).toContain("+0.002000000000000005 | 0.002 | Fail |");
@@ -99,7 +99,7 @@ test("JUnit reports a failed limit beside a failing case", async () => {
   expect(entry).not.toContain("case(s) failed");
   const unmeasured = await gate(baseline, candidate, "--format", "junit", "--max-cost-increase-usd", "1");
   expect(unmeasured.code).toBe(1);
-  expect(unmeasured.stdout).toContain("Reported cost (USD) lacks complete paired measurements.");
+  expect(unmeasured.stdout).toContain("Cost (USD) lacks complete paired measurements.");
 });
 
 test("the service and every report format refuse an experiment as its own baseline", async () => {

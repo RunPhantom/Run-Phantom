@@ -1,6 +1,8 @@
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { reportedCost } from "./analytics";
+import { statedUsage, type HighestUsage } from "./repeated-calls";
+import { normalizeUsage } from "./usage";
 import { estimateCallListPrice, requestModel, type CallListPriceInput, type ListPriceEstimate } from "./list-prices";
 
 export { requestModel };
@@ -48,6 +50,13 @@ export function generationCost(input: GenerationCostInput): SpanCost {
   }
   const estimate = estimateCallListPrice(input);
   return estimate.kind === "estimated" ? { source: "list-price", usd: estimate.totalUsd, estimate } : { source: null, usd: null, reason: estimate.reason };
+}
+
+/** The cost of a call whose attributes were read in full. */
+export function callCost(span: Omit<CostSpan, "attributes">, attributes: Record<string, unknown>, highest?: HighestUsage): SpanCost {
+  const values = statedUsage(span, attributes, highest), usage = normalizeUsage(values, span.provider);
+  return generationCost({ values, models: [usage.model ?? span.model, requestModel(values)], provider: span.provider,
+    inputTokens: usage.categories.input.count, outputTokens: usage.categories.output.count, at: span.start_time_ms ?? null, normalized: usage });
 }
 
 /**

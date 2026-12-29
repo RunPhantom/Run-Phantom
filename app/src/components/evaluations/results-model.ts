@@ -53,9 +53,10 @@ export function caseRows(results: readonly CaseResult[], missing: NonNullable<Ex
 }
 
 const RANK: Readonly<Record<Status, number>> = { fail: 0, inconclusive: 1, pass: 2 };
-export type SortKey = "tokens" | "time";
+export type SortKey = "tokens" | "cost" | "time";
+const METRIC = { tokens: "totalTokens", cost: "costUsd", time: "durationMs" } as const;
 export interface Sort { key: SortKey; descending: boolean }
-export const measure = (row: CaseRow, key: SortKey) => row.result?.snapshot.metrics[key === "tokens" ? "totalTokens" : "durationMs"] ?? null;
+export const measure = (row: CaseRow, key: SortKey) => row.result?.snapshot.metrics[METRIC[key]] ?? null;
 export function sortRows(rows: readonly CaseRow[], sort: Sort | null, failuresFirst: boolean): CaseRow[] {
   if (!sort) return failuresFirst ? [...rows].sort((a, b) => RANK[a.status] - RANK[b.status]) : [...rows];
   return [...rows].sort((a, b) => {

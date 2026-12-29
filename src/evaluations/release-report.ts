@@ -7,7 +7,7 @@ import { EvaluationError, fields, object } from "./validation";
 export const RELEASE_METRICS = [
   { key: "durationMs", label: "Duration (ms)", flag: "--max-duration-increase-ms" },
   { key: "totalTokens", label: "Tokens", flag: "--max-token-increase" },
-  { key: "costUsd", label: "Reported cost (USD)", flag: "--max-cost-increase-usd" },
+  { key: "costUsd", label: "Cost (USD)", flag: "--max-cost-increase-usd" },
 ] as const;
 export type ReleaseLimits = Partial<Record<typeof RELEASE_METRICS[number]["key"], number>>;
 type Delta = Comparison["cases"][number]["deltas"];
