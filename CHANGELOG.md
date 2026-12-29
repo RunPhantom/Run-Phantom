@@ -237,7 +237,7 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 ### Changed
 
 - **Judges answer four at a time.** An experiment asks a hosted model about up
-  to four cases at once, so its results are there in about a quarter of the
+  to four cases at once, so its results are there in about a third of the
   time. The call and cost limits hold as before. A local model still gets one
   question at a time.
 - **The model is in the name of a prompt run,** so the experiments of one prompt

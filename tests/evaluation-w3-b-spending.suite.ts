@@ -284,14 +284,14 @@ describe("a request that left without a recorded answer", () => {
   const score: RubricRule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 };
   test.each([["requirements", rule()], ["a score", score]] as Array<[string, RubricRule]>)("cancelling says that it was sent and counts it: %s", async (_name, asked) => {
     const gate = Promise.withResolvers<Response>(); reply = () => gate.promise;
-    const finished = graded(dataset([[asked], [asked]])); await until(() => sent.length === 1);
+    const finished = graded(dataset([[asked], [asked], [asked], [asked], [asked]])); await until(() => sent.length === 4);
     const [{ id }] = store.listExperiments(), saved = store.getExperiment(id).results[0].checks[0];
     // It is stored before the request leaves, because a killed daemon stores nothing afterwards.
     expect(saved).toMatchObject({ sent: true, usage: { costUsd: null } });
     const cancelled = service.cancel(id); await finished;
-    expect(cancelled.summary.judgeSpend).toMatchObject({ calls: 1, costUnavailableCalls: 1, costUsd: null });
+    expect(cancelled.summary.judgeSpend).toMatchObject({ calls: 4, costUnavailableCalls: 4, costUsd: null });
     expect(cancelled.results[0].checks[0]).toMatchObject({ status: "inconclusive", sent: true, usage: { costUnavailableReason: "The request was sent, and no answer was recorded" } });
-    expect(cancelled.results[1].checks[0].sent).toBeUndefined(); expect(cancelled.results[1].checks[0].usage).toBeUndefined();
+    expect(cancelled.results[4].checks[0].sent).toBeUndefined(); expect(cancelled.results[4].checks[0].usage).toBeUndefined();
     expect(service.getExperiment(id)).toEqual(cancelled);
   });
   test("a restart says the same", async () => {
