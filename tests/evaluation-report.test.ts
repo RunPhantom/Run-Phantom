@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseRule } from "../src/evaluations/validation";
 import { createEvaluationReport, evaluationReportJUnit } from "../src/evaluations/report";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import type { Comparison, Experiment, RuleResult, Status } from "../src/evaluations/protocol";
@@ -34,6 +35,21 @@ describe("portable evaluation reports", () => {
     expect(report.cases[0]).not.toHaveProperty("snapshot");
     expect(report.cases[0].checks[0].reason).toContain("Advisory model judgment");
     expect(source.results[0].checks[0].reason).toStartWith("A private narrative");
+  });
+  test("names the written requirement that was not met, without the words of the judge", () => {
+    const source = experiment("fail"), check = source.results[0].checks[0];
+    Object.assign(check, { source: "llm", reason: "0 of 1 requirements met. Not met: The reply names the token=secret-value amount.",
+      requirements: [{ id: "amount", met: "no", note: "A private narrative quoting the response" }] });
+    const body = JSON.stringify(createEvaluationReport(source));
+    expect(body).toContain("Not met: The reply names the");
+    for (const text of ["private narrative", "secret-value"]) expect(body).not.toContain(text);
+    check.reason = "Not met.";
+    source.results[0].case.rules = [parseRule({ kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Refund", requirements: [{ id: "amount", text: "The reply names the amount." }] })];
+    expect(source.results[0].case.rules[0]).toHaveProperty("threshold", 1);
+    expect(() => parseRule({ ...source.results[0].case.rules[0], threshold: 0.7 })).toThrow("needs threshold 1");
+    expect(createEvaluationReport(source).cases[0].checks[0].reason).toBe("Not met. Requirement: “The reply names the amount”.");
+    Object.assign(check, { status: "pass", reason: "Met." });
+    expect(createEvaluationReport(source).cases[0].checks[0].reason).toBe("Met.");
   });
   test("redacts credentials in labels and code reasons and makes valid XML with exact failure/error counts", () => {
     const source = experiment("fail");
