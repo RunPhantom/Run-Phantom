@@ -60,7 +60,6 @@ export function RunsPage() {
   if (!selectedId) {
     return (
       <div className="h-full">
-        <h1 className="sr-only">Runs</h1>
         <RunsTableView onLoadSamples={openSamples} />
       </div>
     );
