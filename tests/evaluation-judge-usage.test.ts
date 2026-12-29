@@ -49,6 +49,15 @@ describe("model judge usage and cost", () => {
     expect(result.usage!.rateRevision).toContain("gpt-6.1-terra");
   });
 
+  test("the cache writes of a real gpt-6-luna reply are priced, on list-priced and on comparison models", async () => {
+    const usage = { prompt_tokens: 4418, completion_tokens: 24, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 4415 } };
+    const luna = await judge(rule("openai", "gpt-6-luna"), openai(usage, "gpt-6-luna"));
+    expect(luna.usage).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: 4415, costUnavailableReason: null });
+    expect(luna.usage!.costUsd).toBeCloseTo((3 * 0.1 + 4415 * 0.125 + 24 * 0.5) / 1e6, 12);
+    const terra = await judge(rule("openai", "gpt-6.1-terra"), openai(usage));
+    expect(terra.usage!.costUsd).toBeCloseTo((3 * 1 + 4415 * 1.25 + 24 * 5) / 1e6, 12);
+  });
+
   test("Anthropic usage with cache reads is priced with the frozen claude-sonnet-5-5 rate", async () => {
     const result = await judge(rule("anthropic", "claude-sonnet-5-5"), anthropic({ input_tokens: 100, output_tokens: 30, cache_read_input_tokens: 10, cache_creation_input_tokens: 0, service_tier: "standard", inference_geo: "global" }));
     expect(result.usage).toMatchObject({ provider: "anthropic", inputTokens: 100, outputTokens: 30, cacheReadTokens: 10, cacheWriteTokens: 0, reasoningTokens: null });

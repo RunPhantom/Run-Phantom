@@ -79,7 +79,9 @@ export function freezeRateRevision(value: unknown): FrozenRateRevision {
     if (typeof band.maxContextTokens === "number") previousMaximum = band.maxContextTokens;
     const supplied = record(band.categories);
     fields(supplied, TOKEN_CATEGORIES);
-    const categories = Object.fromEntries(TOKEN_CATEGORIES.map(category => [category, categoryRate(supplied[category], category)])) as Record<TokenCategory, CategoryRate>;
+    // Rates stored with a prompt comparison before these two categories existed do not name them.
+    const known = { cache_write_30m: { kind: "not_applicable" }, cache_write_12h: { kind: "not_applicable" }, ...supplied } as Record<string, unknown>;
+    const categories = Object.fromEntries(TOKEN_CATEGORIES.map(category => [category, categoryRate(known[category], category)])) as Record<TokenCategory, CategoryRate>;
     return Object.freeze({ maxContextTokens: band.maxContextTokens as number | null, categories: Object.freeze(categories) });
   });
   const frozen: FrozenRateRevision = Object.freeze({

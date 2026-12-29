@@ -6,6 +6,7 @@ import { once } from "node:events";
 import type http from "node:http";
 import { closeDb, getRunWithSpans, upsertRun, insertSpan } from "../src/db";
 import { createServer } from "../src/server";
+import { spanCost } from "../src/pricing/span-cost";
 import { deriveRunStatus } from "../src/run-status";
 
 const envNames = ["RUNPHANTOM_DB_PATH", "RUNPHANTOM_SECRET_STORE_PATH", "OPENAI_API_KEY", "RUNPHANTOM_OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
@@ -103,6 +104,20 @@ function llmSpan(runId: string) {
 }
 
 describe.serial("POST /api/playground/runs", () => {
+  test("records the cache writes that OpenAI reports, and keeps the cost of the call", async () => {
+    upstream = () => sse([
+      { data: { id: "chatcmpl-1", model: "gpt-5.4-mini", choices: [{ index: 0, delta: { role: "assistant", content: "Hello" }, finish_reason: "stop" }] } },
+      { data: { id: "chatcmpl-1", model: "gpt-5.4-mini", choices: [], usage: { prompt_tokens: 4418, completion_tokens: 24, total_tokens: 4442, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 4415 } } } },
+      { data: "[DONE]" },
+    ]);
+    const body = await (await post({ ...userTurn, provider: "openai", model: "gpt-5.4-mini" })).json() as { results: Array<Record<string, any>> };
+    expect(body.results[0]).toMatchObject({ status: "ok", usage: { inputTokens: 4418, cachedInputTokens: 0, cacheWriteInputTokens: 4415 } });
+    const { span, attributes } = llmSpan(body.results[0].runId);
+    expect(attributes["gen_ai.usage.cache_creation.input_tokens"]).toBe(4415);
+    expect(spanCost(span as never).usd).toBeCloseTo((4418 * 0.75 + 24 * 4.5) / 1e6, 12);
+    expect(spanCost({ ...span, model: "gpt-6-luna", attributes: JSON.stringify({ ...attributes, "gen_ai.response.model": "gpt-6-luna" }) } as never).usd).toBeCloseTo((3 * 0.1 + 4415 * 0.125 + 24 * 0.5) / 1e6, 12);
+  });
+
   test("calls OpenAI Chat Completions with streaming usage and records a real trace", async () => {
     upstream = () => openAiText("Hello there");
     const response = await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { temperature: 0.4, maxOutputTokens: 300, reasoningEffort: "low" } });

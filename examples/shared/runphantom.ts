@@ -27,6 +27,7 @@ export interface LlmSpanInput {
   outputTokens?: number;
   /** Subsets of inputTokens/outputTokens, as OpenAI reports them; never additional tokens. */
   cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   reasoningTokens?: number;
   responseModel?: string;
   serviceTier?: string;
@@ -39,18 +40,19 @@ interface OpenAIUsageReport {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
-    prompt_tokens_details?: { cached_tokens?: number } | null;
+    prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
     completion_tokens_details?: { reasoning_tokens?: number } | null;
   } | null;
 }
 
 /** Maps a Chat Completions response onto the span usage fields, keeping cached and reasoning detail. */
-export function openAIUsage(completion: OpenAIUsageReport): Pick<LlmSpanInput, "inputTokens" | "outputTokens" | "cacheReadTokens" | "reasoningTokens" | "responseModel" | "serviceTier"> {
+export function openAIUsage(completion: OpenAIUsageReport): Pick<LlmSpanInput, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "reasoningTokens" | "responseModel" | "serviceTier"> {
   const usage = completion.usage ?? undefined;
   return {
     inputTokens: usage?.prompt_tokens,
     outputTokens: usage?.completion_tokens,
     cacheReadTokens: usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens: usage?.prompt_tokens_details?.cache_write_tokens,
     reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
     responseModel: completion.model || undefined,
     serviceTier: completion.service_tier || undefined,
@@ -109,6 +111,10 @@ export class ExampleTrace {
     if (input.outputTokens !== undefined) attributes["gen_ai.usage.output_tokens"] = input.outputTokens;
     if (input.cacheReadTokens !== undefined) {
       attributes["gen_ai.usage.cache_read.input_tokens"] = input.cacheReadTokens;
+      attributes["runphantom.usage.input_includes_cache"] = true;
+    }
+    if (input.cacheWriteTokens !== undefined) {
+      attributes["gen_ai.usage.cache_creation.input_tokens"] = input.cacheWriteTokens;
       attributes["runphantom.usage.input_includes_cache"] = true;
     }
     if (input.reasoningTokens !== undefined) {

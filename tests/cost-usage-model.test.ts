@@ -112,7 +112,7 @@ describe("tiles and copy", () => {
         : category === "reasoning" ? { kind: "included" } : category === "cache_read" ? { kind: "unavailable" } : { kind: "not_applicable" }]));
     const [single] = ratePolicyLines({ bands: [{ maxContextTokens: null, categories: categories(0.05) }] } as never);
     expect(single).toBe("input: $0.05 per million · output: $0.4 per million · cache read: no price, so unknown · reasoning: included in another category"
-      + " · not applicable: cache write, cache write 5m, cache write 1h, audio input, audio output");
+      + " · not applicable: cache write, cache write 5m, cache write 1h, cache write 30m, cache write 12h, audio input, audio output");
     const banded = ratePolicyLines({ bands: [{ maxContextTokens: 200_000, categories: categories(3) }, { maxContextTokens: null, categories: categories(6) }] } as never);
     expect(banded[0]).toStartWith("Up to 200,000 context tokens: input: $3 per million");
     expect(banded[1]).toStartWith("Above 200,000 context tokens: input: $6 per million");

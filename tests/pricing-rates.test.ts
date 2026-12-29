@@ -27,6 +27,13 @@ describe("frozen rate revisions", () => {
     expect(() => freezeRateRevision(rates)).toThrow("object");
   });
 
+  test("rates stored before the 30-minute and 12-hour write categories still read, without a price for them", () => {
+    const rates = structuredClone(rateFixture());
+    const categories = rates.bands[0].categories as unknown as Record<string, unknown>;
+    delete categories.cache_write_30m; delete categories.cache_write_12h;
+    expect(freezeRateRevision(rates).bands[0].categories).toMatchObject({ cache_write_30m: { kind: "not_applicable" }, cache_write_12h: { kind: "not_applicable" } });
+  });
+
   test.each([ ["currency", "EUR"], ["unit", "usd_per_token"], ["version", "future-version"] ])("rejects unsupported %s", (field, value) => {
     expect(() => freezeRateRevision({ ...rateFixture(), [field]: value })).toThrow("Unsupported");
   });

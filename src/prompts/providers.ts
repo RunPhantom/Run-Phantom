@@ -27,7 +27,8 @@ const object = (value: unknown): Record<string, unknown> => {
 /** Maps an official Chat Completions or Messages envelope's usage block to comparison usage; absent fields stay undefined. */
 export function providerResponseUsage(provider: ComparisonProvider, raw: Record<string, unknown>): ComparisonUsage {
   const usage = raw.usage === undefined ? {} : object(raw.usage);
-  const cached = provider === "openai" && usage.prompt_tokens_details !== undefined ? object(usage.prompt_tokens_details).cached_tokens : usage.cache_read_input_tokens;
+  const promptDetails = provider === "openai" && usage.prompt_tokens_details !== undefined ? object(usage.prompt_tokens_details) : undefined;
+  const cached = promptDetails ? promptDetails.cached_tokens : usage.cache_read_input_tokens;
   const reasoning = provider === "openai" && usage.completion_tokens_details !== undefined ? object(usage.completion_tokens_details).reasoning_tokens : undefined;
   const observedTier = usage.service_tier ?? raw.service_tier;
   const tier = provider === "openai" ? observedTier === "default" ? "standard" : observedTier ?? "unknown"
@@ -35,7 +36,7 @@ export function providerResponseUsage(provider: ComparisonProvider, raw: Record<
   const contextTokens = provider === "openai" && typeof usage.prompt_tokens === "number" && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0 && typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && cached <= usage.prompt_tokens ? usage.prompt_tokens : undefined;
   return { model: raw.model,
     inputTokens: provider === "openai" ? usage.prompt_tokens : usage.input_tokens, outputTokens: provider === "openai" ? usage.completion_tokens : usage.output_tokens,
-    cacheReadTokens: cached, ...(provider === "anthropic" ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}), reasoningTokens: reasoning, tier, contextTokens };
+    cacheReadTokens: cached, cacheWriteTokens: provider === "openai" ? promptDetails?.cache_write_tokens : usage.cache_creation_input_tokens, reasoningTokens: reasoning, tier, contextTokens };
 }
 async function responseJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!response.body) throw new ComparisonProviderError("invalid_response", true);

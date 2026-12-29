@@ -248,9 +248,10 @@ function openAiAccumulator(): StreamAccumulator {
       state.responseModel = str(data.model) ?? state.responseModel;
       const usage = record(data.usage);
       if (usage) {
+        const promptDetails = record(usage.prompt_tokens_details);
         state.usage = {
           inputTokens: count(usage.prompt_tokens), outputTokens: count(usage.completion_tokens),
-          cachedInputTokens: count(record(usage.prompt_tokens_details)?.cached_tokens), cacheWriteInputTokens: null,
+          cachedInputTokens: count(promptDetails?.cached_tokens), cacheWriteInputTokens: count(promptDetails?.cache_write_tokens),
           reasoningTokens: count(record(usage.completion_tokens_details)?.reasoning_tokens), totalTokens: count(usage.total_tokens),
         };
       }
