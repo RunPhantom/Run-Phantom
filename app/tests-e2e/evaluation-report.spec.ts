@@ -47,6 +47,16 @@ test("evaluation reports: user downloads JSON/JUnit and a real CLI gate distingu
       expect(validity).toEqual({ errors: 0, tests: "1" });
     }
   }
+  const tablePromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download table (CSV)", exact: true }).click();
+  const table = await tablePromise;
+  expect(table.suggestedFilename()).toBe(`results-${passed}.csv`);
+  const tableFile = testInfo.outputPath(table.suggestedFilename());
+  await table.saveAs(tableFile);
+  const lines = await readFile(tableFile, "utf8");
+  expect(lines).toContain("Describe the result of this checkout.");
+  expect(lines).toContain('"{""status"":""paid""}"');
+  await expect(page.getByText("Table downloaded. It holds the inputs and responses of the cases, so check it before you share it.")).toBeVisible();
   for (const [id, code] of [[passed, 0], [failed, 1], [unknown, 1]] as const) {
     const result = await gate(["--url", runPhantom.url, "--experiment", id]);
     expect(result.exitCode, result.stderr).toBe(code);

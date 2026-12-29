@@ -47,6 +47,14 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Results in a spreadsheet
+
+Open an experiment, then **Reports and CI**, **Download table (CSV)**. The file opens in Excel, Numbers and Google Sheets. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
+
+- An empty cell means that nobody reported the value. It is never a zero.
+- Text that starts like a formula, such as `=1+1` or `-5`, gets an apostrophe in front, so a spreadsheet does not run what an agent wrote.
+- The table holds inputs and responses. The JSON and JUnit reports do not, so use those in CI.
+
 ## Time, tokens and cost
 
 The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.

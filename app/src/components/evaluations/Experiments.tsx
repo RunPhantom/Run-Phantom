@@ -20,6 +20,7 @@ import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
 import { JudgeSpendSummary } from "./JudgeCost";
+import { resultsCsv } from "./results-csv";
 import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
@@ -166,6 +167,12 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
         downloadReport(blob, `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`);
         setNotice("Report downloaded. It fails unless every case passed. Check the names of the cases before you share it, because a name can hold text of an input or a reply.");
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
+        <Button size="sm" variant="outline" disabled={busy || active} title="One row for each case and run, with inputs, responses, reasons and your reviews. Opens in Excel, Numbers and Google Sheets." onClick={() => void perform(async () => {
+          const ids = data.batch ? experiments.filter(item => item.batch?.id === data.batch!.id).map(item => item.id) : [data.id];
+          const [runs, notes] = await Promise.all([Promise.all(ids.map(id => evaluationsApi.experiment(id))), Promise.all(ids.map(evaluationsApi.reviews))]);
+          downloadReport(new Blob([resultsCsv(runs, new Map(ids.map((id, index) => [id, notes[index]])))], { type: "text/csv;charset=utf-8" }), `results-${data.id}.csv`);
+          setNotice("Table downloaded. It holds the inputs and responses of the cases, so check it before you share it.");
+        })}>Download table (CSV)</Button>
         <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
       </div></details>
       {!active && <TagSummary cases={rows} mustPass={evidence?.policy.mustPassTags ?? data.gate?.mustPassTags ?? []} selected={query.tag} onSelect={tag => onQuery({ tag }, true)} />}
