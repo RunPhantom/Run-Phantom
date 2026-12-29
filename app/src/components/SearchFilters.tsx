@@ -27,9 +27,11 @@ export function SearchFilters({query,onChange,scopeKey,team=false,suggestions,hi
   let filter;try {filter=uiSearchFilter(new URLSearchParams(query).get("filter")??"");}catch {filter=null;}
   const storage=()=>team?sessionStorage:localStorage;
   useEffect(()=>{
-    if(query===last.current)return;
+    // React may run the updater below after the ref has moved on, so it must not read the ref.
+    const before=last.current;
+    if(query===before)return;
     if(skip.current===query)skip.current=null;
-    else if(safeSearchHistory(last.current))setJournal(previous=>({past:[...previous.past,last.current].slice(-20),future:[]}));
+    else if(safeSearchHistory(before))setJournal(previous=>({past:[...previous.past,before].slice(-20),future:[]}));
     last.current=query;
   },[query]);
   useEffect(()=>{

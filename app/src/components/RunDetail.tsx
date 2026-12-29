@@ -38,6 +38,7 @@ import {
   getSavedAnnotationPreview,
   getSavedEvents,
   isEventSaved,
+  isEventStored,
   removeSavedEvent,
   saveEvent,
   type SavedAnnotationPreview,
@@ -382,6 +383,7 @@ function ViewHeader({
   const forkMode = "local" as const;
   const [setupModalOpen, setSetupModalOpen] = useState(false);
   const [isSaved, setIsSaved] = useState(() => run ? isEventSaved(run.id) : false);
+  const [isStored, setIsStored] = useState(() => run ? isEventStored(run.id) : false);
   const [currentFolder, setCurrentFolder] = useState<string | null>(() => {
     if (!run) return null;
     return getSavedEvents().find(e => e.id === run.id)?.folder ?? null;
@@ -393,6 +395,7 @@ function ViewHeader({
   useEffect(() => {
     const refresh = () => {
       setIsSaved(run ? isEventSaved(run.id) : false);
+      setIsStored(run ? isEventStored(run.id) : false);
       setCurrentFolder(run ? (getSavedEvents().find(e => e.id === run.id)?.folder ?? null) : null);
     };
     refresh();
@@ -410,6 +413,8 @@ function ViewHeader({
     void saveEvent(buildSavedEventFromRun({ run, spans: allSpans ?? [], folder }));
     setIsSaved(true);
   }, [run, allSpans, isSaved]);
+
+  const saveLabel = !isSaved ? "Save" : isStored ? "Saved" : "Saving…";
 
   const optionsRef = useRef<HTMLDivElement>(null);
   const replayOptionsButtonRef = useRef<HTMLButtonElement>(null);
@@ -571,10 +576,10 @@ function ViewHeader({
                   className={cn(HEADER_ACTION, "max-md:hidden", isSaved && "border-rp-wash-border bg-rp-wash text-rp-blue hover:bg-rp-wash")}
                   onClick={() => openSave()}
                   title={isSaved ? "Move folder or unsave" : "Save run"}
-                  aria-label={isSaved ? "Saved" : "Save"}
+                  aria-label={saveLabel}
                 >
                   <Bookmark aria-hidden="true" className={cn(isSaved && "fill-current")} />
-                  <span data-action-label>{isSaved ? "Saved" : "Save"}</span>
+                  <span data-action-label>{saveLabel}</span>
                 </button>
                 {savePopoverOpen && (
                   <SavePopover

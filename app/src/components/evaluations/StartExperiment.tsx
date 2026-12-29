@@ -190,6 +190,8 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
     : startBlocker(cases, name, caseId => assignments.has(caseId), limited ? !allowed : !!plan.calls && !allowModelJudges);
 
   function update(next: Map<string, Selection>) {
+    // The list may be open only because nothing was chosen. It must not close under the reader who is choosing.
+    setReviewing(true);
     setAssignments(next);
     setPreview(null);
     setApproval(null);

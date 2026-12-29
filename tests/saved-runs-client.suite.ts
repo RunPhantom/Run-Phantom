@@ -177,6 +177,17 @@ test("bulk removal still throws its own count and keeps the refused run", async 
   expect(api.getSavedChangeError()).toBeNull();
 });
 
+test("a new bookmark counts as stored only after the server has it", async () => {
+  const api = await loadedClient(), { promise, release } = gate();
+  intercept = async call => { if (call.method === "PUT") await promise; };
+  const result = api.saveEvent(run("c"));
+  await settle();
+  expect([api.isEventSaved("c"), api.isEventStored("c")]).toEqual([true, false]);
+  release();
+  expect(await result).toBe(true);
+  expect(api.isEventStored("c")).toBe(true);
+});
+
 describe("a request that never answers", () => {
   const LIMIT_MS = 10_000;
   const never = () => new Promise<never>(() => {});
