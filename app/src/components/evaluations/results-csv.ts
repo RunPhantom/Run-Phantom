@@ -10,8 +10,8 @@ const FORMULA = /^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]/u;
 const cell = (value: Cell): string => typeof value === "number" ? String(value) : value ? `"${(FORMULA.test(value) ? `'${value}` : value).replaceAll('"', '""')}"` : "";
 
 const MISSING: Readonly<Record<MissingReason, string>> = { newCase: "This case was added later and has no run yet.", noRun: "No run was given for this case.", notSelected: "This case was left out." };
-const responseStatus = ({ output, truncated }: CaseResult["snapshot"]): string =>
-  output.value === null ? "Unavailable" : !output.complete || output.doubt || truncated ? "Maybe not complete" : output.value.trim() ? "Complete" : "Empty";
+const responseStatus = ({ output }: CaseResult["snapshot"]): string =>
+  output.value === null ? "Unavailable" : !output.complete || output.doubt ? "Maybe not complete" : output.value.trim() ? "Complete" : "Empty";
 
 /** One row for each case and run. `runs` holds every pass of a batch, or the one experiment. A run that was never reviewed has no entry in `reviews`. */
 export function resultsCsv(runs: readonly Experiment[], reviews: ReadonlyMap<string, readonly Review[]>): string {

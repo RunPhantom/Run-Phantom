@@ -49,7 +49,7 @@ The sentence about chance is an exact two-sided sign test on the cases that chan
 
 ## Results in a spreadsheet
 
-Open an experiment, then **Reports and CI**, **Download table (CSV)**. The file opens in Excel, Numbers and Google Sheets. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
+Open an experiment, then **Reports and CI**, **Download table (CSV)**. It is a plain CSV file for a spreadsheet. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
 
 - An empty number means that nobody reported the value. It is never a zero. **Response status** tells an empty response from one that is missing or cut.
 - Text that starts like a formula, such as `=1+1` or `-5`, gets an apostrophe in front, so a spreadsheet does not run what an agent wrote.

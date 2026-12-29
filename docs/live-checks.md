@@ -26,7 +26,7 @@ Add **A model judges the response** to a live check. Then set three things:
 
 A run waits for the model after its other checks passed. When one of them failed, or the run did not finish, the model is not asked and nothing is paid. A run that was not judged because of a limit counts as **missed**, never as passed. A run that was waiting when Run Phantom stopped is judged after the next start, if it arrived on the same day.
 
-Each answer shows its reason, and the card shows what today's calls cost. If the provider fails, the run is "could not be checked", with the reason. A run that gets more steps later is judged again, unless nothing changed that the model reads. A call that the provider refuses, because the key is wrong or the quota is used up, counts as a call and costs nothing.
+Each answer shows its reason, and the card shows what today's calls cost. If the provider fails, the run is "could not be checked", with the reason. A run that gets more steps later is judged again, unless nothing changed that the model reads. After a restart of the daemon it can be asked once more about the same text. A call that the provider refuses, because the key is wrong or the quota is used up, counts as a call and costs nothing.
 
 New runs have no expected answer, so the judge cannot compare with one. "Try it on the last 100 runs" leaves the model out.
 
