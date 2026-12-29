@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Skeleton } from "../ui/skeleton";
 import { checkSentence, explainCheck } from "./check-text";
+import { shareText } from "./LiveJudging";
 import { LiveTrendChart, RunRow } from "./LiveParts";
 import { checksKey, LIVE_KEY, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
 
@@ -20,8 +21,8 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
   async function toggle() {
     setBusy(true); setError("");
     try {
-      const { name, agent, rules, enabled } = check;
-      await liveApi.update(check, { name, agent, rules, enabled: !enabled });
+      const { name, agent, rules, enabled, judging } = check;
+      await liveApi.update(check, { name, agent, rules, enabled: !enabled, ...(judging ? { judging } : {}) });
     } catch (cause) { setError((cause as Error).message); }
     await queryClient.invalidateQueries({ queryKey: checksKey });
     void queryClient.invalidateQueries({ queryKey: LIVE_KEY });
@@ -34,7 +35,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
     <header className="live-card-head">
       <div className="min-w-0">
         <h2 id={titleId}>{check.name}</h2>
-        <p className="evaluation-meta">{check.agent ?? "Every agent"}</p>
+        <p className="evaluation-meta">{check.agent ?? "Every agent"}{check.judging && ` · A model judges ${shareText(check.judging.samplePercent)}`}</p>
       </div>
       <div className="live-card-actions">
         <Button variant="ghost" size="icon" aria-label={`Edit ${check.name}`} title="Edit" onClick={onEdit}><Pencil aria-hidden="true" /></Button>
@@ -51,7 +52,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
         <div className="live-counts">
           <p className="live-today" data-failing={!!today?.fail || undefined}><strong>{today?.fail ?? 0}</strong> failed today</p>
           <ul aria-label={`Results of the last ${days} days`}>{trendParts(trendTotals(trend)).map(part => <li key={part.text} data-tone={part.tone}>{part.text}</li>)}</ul>
-          <ul className="live-notes">{trendNotes(trend, check.enabled, check.updatedAt).map(note => <li key={note}>{note}</li>)}</ul>
+          <ul className="live-notes">{trendNotes(trend, check.enabled, check.updatedAt, check.judging).map(note => <li key={note}>{note}</li>)}</ul>
         </div>
         <LiveTrendChart trend={trend} name={check.name} />
       </div>

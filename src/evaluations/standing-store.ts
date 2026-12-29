@@ -2,14 +2,15 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { bucketEdges, bucketIndex, zoneOffsetMs } from "../stats/time-buckets";
 import { sanitizeSnapshotText } from "./snapshot";
-import { EVALUATION_LIMITS as L, type Rule, type RuleResult, type StandingCheck, type StandingCheckDraft, type Status } from "./protocol";
+import { EVALUATION_LIMITS as L, type LiveJudging, type Rule, type RuleResult, type StandingCheck, type StandingCheckDraft, type Status } from "./protocol";
 import { STANDING_LIMITS as S, type StandingCheckView, type StandingDay, type StandingRun, type StandingTrendDetail } from "./standing-protocol";
 import type { StandingOutcome } from "./standing-evaluate";
 import { OwnRuns, type RunHead } from "./standing-runs";
-import { parseRule } from "./validation";
+import { assertPriced } from "./judge-consent";
+import { parseJudgeConsent, parseRule } from "./validation";
 import { array, boundedText, EvaluationError, fields, object, parseId, parseVersion } from "./validation-primitives";
 
-interface CheckRow { id: string; name: string; agent: string | null; rules: string; enabled: number; revision: number; created_at: number; updated_at: number }
+interface CheckRow { id: string; name: string; agent: string | null; rules: string; judging: string | null; enabled: number; revision: number; created_at: number; updated_at: number }
 interface StoredResult { writes: number; notFinished?: true; checks: RuleResult[] }
 /** Why a run has no result: the check never got to it, or it never ended and never said which agent it belongs to. */
 type Unchecked = "missed" | "unknownAgent";
@@ -19,17 +20,29 @@ function parseDraft(value: Record<string, unknown>): StandingCheckDraft {
   if (name.value === null || name.redacted) throw new EvaluationError("The name looks like it holds a secret or masked text. Choose another name.");
   if (typeof value.enabled !== "boolean") throw new EvaluationError("enabled must be true or false");
   const rules = array(value.rules, "rules", L.MAX_RULES, 1).map(parseRule);
-  if (rules.some(rule => rule.kind === "rubric")) throw new EvaluationError("Live checks run on every run, so they cannot ask a model. Remove the check that does.");
-  return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled };
+  const rubrics = rules.filter(rule => rule.kind === "rubric");
+  if (rubrics.length && value.judging === undefined) throw new EvaluationError("A live check that asks a model needs a share of the runs and a limit for each day.");
+  if (!rubrics.length && value.judging !== undefined) throw new EvaluationError("Only a live check that asks a model has a limit for each day.");
+  if (rubrics.some(rule => rule.evidence?.expectedAnswer)) throw new EvaluationError("New runs have no expected answer, so a live check cannot show one to the judge.");
+  assertPriced(rubrics);
+  return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled, ...(rubrics.length ? { judging: parseJudging(value.judging) } : {}) };
 }
-const DRAFT = ["name", "agent", "rules", "enabled"];
+function parseJudging(raw: unknown): LiveJudging {
+  const value = object(raw, "judging"); fields(value, ["samplePercent", "maxCallsPerDay", "maxCostUsdPerDay"], "judging");
+  const { samplePercent, maxCallsPerDay, maxCostUsdPerDay } = value;
+  if (typeof samplePercent !== "number" || !Number.isInteger(samplePercent) || samplePercent < 1 || samplePercent > 100) throw new EvaluationError("The share of the runs must be a whole number from 1 to 100 percent.");
+  const { maxCalls, maxCostUsd } = parseJudgeConsent({ maxCalls: maxCallsPerDay, maxCostUsd: maxCostUsdPerDay });
+  return { samplePercent, maxCallsPerDay: maxCalls, maxCostUsdPerDay: maxCostUsd };
+}
+const DRAFT = ["name", "agent", "rules", "enabled", "judging"];
 export function parseStandingDraft(body: unknown): StandingCheckDraft {
   const value = object(body, "live check");
   fields(value, DRAFT, "live check");
   return parseDraft(value);
 }
 
-const toCheck = (row: CheckRow): StandingCheckView => ({ tag: createHash("sha256").update(JSON.stringify([row.name, row.agent, row.rules, row.enabled, row.revision])).digest("hex").slice(0, 16), id: row.id, name: row.name, agent: row.agent, rules: JSON.parse(row.rules) as Rule[], enabled: !!row.enabled,
+const storedJudging = ({ judging }: StandingCheckDraft) => judging ? JSON.stringify(judging) : null;
+const toCheck = (row: CheckRow): StandingCheckView => ({ tag: createHash("sha256").update(JSON.stringify([row.name, row.agent, row.rules, row.enabled, row.revision, ...(row.judging === null ? [] : [row.judging])])).digest("hex").slice(0, 16), id: row.id, name: row.name, agent: row.agent, rules: JSON.parse(row.rules) as Rule[], enabled: !!row.enabled, ...(row.judging === null ? {} : { judging: JSON.parse(row.judging) as LiveJudging }),
   revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at });
 /** After the limit is passed, results are dropped down to this many, so that not every later result has to drop one. */
 const KEEP_RESULTS = S.MAX_RESULTS - 100;
@@ -56,8 +69,8 @@ export class StandingStore {
     const draft = parseStandingDraft(body), id = randomUUID(), now = this.now();
     this.db.transaction(() => {
       if (this.list().length >= S.MAX_CHECKS) throw new EvaluationError(`You can have ${S.MAX_CHECKS} live checks. Delete one to add another.`, 409);
-      this.db.query("INSERT INTO standing_checks(id,name,agent,rules,enabled,revision,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)")
-        .run(id, draft.name, draft.agent, JSON.stringify(draft.rules), Number(draft.enabled), now, now);
+      this.db.query("INSERT INTO standing_checks(id,name,agent,rules,judging,enabled,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)")
+        .run(id, draft.name, draft.agent, JSON.stringify(draft.rules), storedJudging(draft), Number(draft.enabled), now, now);
     }).immediate();
     this.#enabled = null;
     return this.get(id);
@@ -74,11 +87,11 @@ export class StandingStore {
     this.db.transaction(() => {
       const before = this.get(id);
       if (before.revision !== expected || value.expectedTag !== undefined && value.expectedTag !== before.tag) throw new EvaluationError("This live check changed in another window. Close this and open it again to see the change.", 409);
-      const restarts = before.agent !== draft.agent || JSON.stringify(before.rules) !== JSON.stringify(draft.rules) || draft.enabled && !before.enabled;
+      const restarts = before.agent !== draft.agent || JSON.stringify(before.rules) !== JSON.stringify(draft.rules) || before.judging?.samplePercent !== draft.judging?.samplePercent || draft.enabled && !before.enabled;
       if (before.enabled && !draft.enabled) this.#settle(before);
       const touched = restarts || draft.enabled !== before.enabled;
-      this.db.query("UPDATE standing_checks SET name=?,agent=?,rules=?,enabled=?,revision=?,updated_at=? WHERE id=?")
-        .run(draft.name, draft.agent, JSON.stringify(draft.rules), Number(draft.enabled), before.revision + Number(restarts), touched ? this.now() : before.updatedAt, id);
+      this.db.query("UPDATE standing_checks SET name=?,agent=?,rules=?,judging=?,enabled=?,revision=?,updated_at=? WHERE id=?")
+        .run(draft.name, draft.agent, JSON.stringify(draft.rules), storedJudging(draft), Number(draft.enabled), before.revision + Number(restarts), touched ? this.now() : before.updatedAt, id);
     }).immediate();
     this.#enabled = null;
     return this.get(id);
@@ -96,17 +109,33 @@ export class StandingStore {
       WHERE NOT EXISTS(SELECT 1 FROM standing_results WHERE check_id=?1 AND revision=?2 AND run_id=value)`);
     for (const reason of ["missed", "unknownAgent"] as const) write.run(check.id, check.revision, reason, JSON.stringify(runs.filter(run => whyUnchecked(check, run) === reason).map(run => run.id)));
   }
-  /** Writes what every enabled check says about this run. One that no longer covers the run loses its result. A check that is off keeps its own. */
-  save(run: RunHead, outcomes: ReadonlyMap<string, StandingOutcome>): void {
+  /** Writes what every enabled check says about this run. One that no longer covers the run loses its result. A check that is off keeps its own. `asking` holds the checks that wait for a model. */
+  save(run: RunHead, outcomes: ReadonlyMap<string, StandingOutcome>, asking: ReadonlySet<string> = new Set()): void {
     const write = this.db.transaction(() => {
       for (const check of this.enabled()) {
         this.#write(run, check, outcomes.get(check.id) ?? null);
         this.db.query("DELETE FROM standing_unchecked WHERE check_id=? AND run_id=?").run(check.id, run.id);
-        if (whyUnchecked(check, run) === "unknownAgent") this.db.query("INSERT INTO standing_unchecked(check_id,revision,run_id,reason) VALUES(?,?,?,'unknownAgent')").run(check.id, check.revision, run.id);
+        if (asking.has(check.id)) this.db.query("INSERT INTO standing_unchecked(check_id,revision,run_id,reason) VALUES(?,?,?,'missed')").run(check.id, check.revision, run.id);
+        else if (whyUnchecked(check, run) === "unknownAgent") this.db.query("INSERT INTO standing_unchecked(check_id,revision,run_id,reason) VALUES(?,?,?,'unknownAgent')").run(check.id, check.revision, run.id);
       }
       this.db.query("UPDATE run_arrivals SET checked_writes=? WHERE run_id=?").run(run.writes, run.id);
     });
     try { write.immediate(); } catch (error) { this.#counts.clear(); throw error; }
+  }
+  /** Keeps the answer of a model, unless the run or the check has changed since it was asked. */
+  saveJudged(run: RunHead, check: StandingCheck, outcome: StandingOutcome): void {
+    const write = this.db.transaction(() => {
+      const current = this.db.query("SELECT 1 FROM standing_checks c JOIN run_arrivals a ON a.run_id=? AND a.writes=? WHERE c.id=? AND c.revision=? AND c.enabled=1").get(run.id, run.writes, check.id, check.revision);
+      if (!current) return;
+      this.#write(run, check, outcome);
+      this.db.query("DELETE FROM standing_unchecked WHERE check_id=? AND run_id=?").run(check.id, run.id);
+    });
+    try { write.immediate(); } catch (error) { this.#counts.clear(); throw error; }
+  }
+  /** Runs that still wait for a model after a restart. The limits are per day, so older ones stay missed. */
+  unasked(since: number): Array<{ check: StandingCheck; run: RunHead }> {
+    return this.enabled().filter(check => check.judging).flatMap(check => this.runs.select("a.writes=a.checked_writes AND a.last_at>=? AND r.id IN (SELECT run_id FROM standing_unchecked WHERE check_id=? AND revision=? AND reason='missed')", [since, check.id, check.revision])
+      .filter(run => covers(check, run)).slice(0, S.MAX_RECOVERED).map(run => ({ check, run })));
   }
   #write(run: RunHead, check: StandingCheck, outcome: StandingOutcome | null): void {
     let count = this.#counts.get(check.id) ?? this.#count(check.id);
@@ -136,7 +165,7 @@ export class StandingStore {
   }
 
   /** `queued` runs have steps that no result covers yet. */
-  trend(id: string, days: number, timeZone: string, queued: readonly string[], now = this.now()): StandingTrendDetail {
+  trend(id: string, days: number, timeZone: string, queued: readonly string[], asking: ReadonlySet<string> = new Set(), now = this.now()): StandingTrendDetail {
     return this.db.transaction(() => {
       const check = this.get(id), waitingIds = new Set(queued);
       const edges = bucketEdges(dayStart(now, days, timeZone), now + 1, 86_400_000, { timeZone });
@@ -161,7 +190,7 @@ export class StandingStore {
       // While the check is on, a run with new steps is found again below. Without it, the run may have named its agent since.
       const noted = this.db.query(`SELECT u.run_id runId,u.reason,r.started_at startedAt FROM standing_unchecked u JOIN runs r ON r.id=u.run_id JOIN run_arrivals a ON a.run_id=u.run_id
         WHERE u.check_id=? AND u.revision=? AND (r.started_at>=? OR a.last_at>=?) AND NOT (? AND a.writes<>a.checked_writes)`).all(id, check.revision, from, from, Number(check.enabled)) as Array<{ runId: string; reason: Unchecked; startedAt: number }>;
-      for (const { reason, startedAt } of noted) if (reason === "missed") miss(startedAt);
+      for (const { runId, reason, startedAt } of noted) if (reason === "missed") { if (asking.has(runId)) waiting++; else miss(startedAt); }
       const unclaimed = noted.filter(({ reason }) => reason === "unknownAgent").map(({ runId }) => runId);
       if (unclaimed.length) for (const run of this.runs.select("r.id IN (SELECT value FROM json_each(?))", [JSON.stringify(unclaimed)])) {
         const reason = whyUnchecked(check, run);
@@ -196,12 +225,15 @@ export class StandingStore {
   }
 }
 
+type Scope = Pick<StandingCheckDraft, "agent" | "judging"> & { id?: string };
+/** The same run is always in or out, so a run with late steps is not drawn again. It decides about the whole check: with failures of every run and passes of only some, the numbers would be wrong. */
+const sampled = ({ id, judging }: Scope, run: Pick<RunHead, "id">): boolean => !judging || !id || createHash("sha256").update(`${id}:${run.id}`).digest().readUInt32BE() / 2 ** 32 * 100 < judging.samplePercent;
 /** Whether a run is one of those that a check is about. */
-export const covers = (check: Pick<StandingCheck, "agent">, run: Pick<RunHead, "agent">): boolean => check.agent === null || check.agent === run.agent;
-const whyUnchecked = (check: Pick<StandingCheck, "agent">, run: RunHead): Unchecked | null => covers(check, run) ? "missed" : run.agent === null && !run.finished ? "unknownAgent" : null;
+export const covers = (check: Scope, run: Pick<RunHead, "id" | "agent">): boolean => (check.agent === null || check.agent === run.agent) && sampled(check, run);
+const whyUnchecked = (check: Scope, run: RunHead): Unchecked | null => !sampled(check, run) ? null : covers(check, run) ? "missed" : run.agent === null && !run.finished ? "unknownAgent" : null;
 function dayStart(now: number, days: number, timeZone: string): number {
   // Midday, so that neither a 23-hour nor a 25-hour day moves the date.
   const [today] = bucketEdges(now, now + 1, 86_400_000, { timeZone });
   return bucketEdges(today + 43_200_000 - (days - 1) * 86_400_000, today, 86_400_000, { timeZone })[0];
 }
-const localDay = (instant: number, timeZone: string) => new Date(instant + zoneOffsetMs(timeZone, instant)).toISOString().slice(0, 10);
+export const localDay = (instant: number, timeZone: string) => new Date(instant + zoneOffsetMs(timeZone, instant)).toISOString().slice(0, 10);

@@ -486,14 +486,16 @@ export interface ConversationRun {
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;
 }
 
-export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean }
+/** Set when a check asks a model. It asks about this share of the runs, inside these limits for each day. */
+export interface LiveJudging { samplePercent: number; maxCallsPerDay: number; maxCostUsdPerDay: number }
+export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean; judging?: LiveJudging }
 export interface StandingCheck extends StandingCheckDraft { id: string; revision: number; createdAt: number; updatedAt: number }
 export interface StandingTrend {
   checkId: string; revision: number; from: number; to: number; retained: number; oldestRetainedAt: number | null; waiting: number; missed: number;
   days: Array<{ day: string; pass: number; fail: number; inconclusive: number }>;
   recent: Array<{ runId: string; runName: string; status: Status; checkedAt: number; checks: RuleResult[] }>;
 }
-export interface StandingPreview { scanned: number; pass: number; fail: number; inconclusive: number; notFinished: number; failingRunIds: string[] }
+export interface StandingPreview { scanned: number; pass: number; fail: number; inconclusive: number; notFinished: number; failingRunIds: string[]; /** The checks that ask a model were left out. */ withoutJudge?: true }
 export interface FailureGroup {
   key: string; signatureVersion: 1; source: "error" | "standingCheck";
   /** Display text. Parts may be hidden, so compare and look up groups by `key` only. */

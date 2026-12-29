@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from "express";
 import { canonicalTimeZone } from "../../stats/time-buckets";
 import { FailurePatternReader } from "../failure-patterns";
+import type { Judge } from "../judge-consent";
 import type { FailureReport } from "../protocol";
 import { FAILURE_DAYS, STANDING_LIMITS } from "../standing-protocol";
 import { StandingRuntime, type StandingClock } from "../standing-runtime";
@@ -24,8 +25,8 @@ function zone(value: unknown): string {
   return name;
 }
 
-export const createFExtension = ({ database }: Pick<ExtensionContext, "database">, clock?: StandingClock): EvaluationExtension => {
-  const runtime = new StandingRuntime(database, clock), patterns = new FailurePatternReader(database, runtime.store, clock?.now), { store } = runtime;
+export const createFExtension = ({ database, spend }: Pick<ExtensionContext, "database" | "spend">, clock?: StandingClock, judge?: Judge): EvaluationExtension => {
+  const runtime = new StandingRuntime(database, spend, clock, judge), patterns = new FailurePatternReader(database, runtime.store, clock?.now), { store } = runtime;
   const route = (handler: (req: Request, res: Response) => unknown, status = 200): RequestHandler => (req, res, next) => {
     Promise.resolve().then(() => { runtime.assertOpen(); return handler(req, res); }).then(value => {
       if (res.destroyed) return;

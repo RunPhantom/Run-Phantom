@@ -39,7 +39,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "model-calls", label: "Makes at most a number of model calls", hint: "Catches agents that loop.", words: "llm steps loop", create: () => ({ kind: "limit", measure: "modelCalls" }) },
   ] },
   { title: "Judge", options: [
-    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider. An experiment asks first.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
+    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider, inside a limit that you set.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
   ] },
   { title: "Your code", options: [
     { id: "reported", label: "A check from your own code passes", hint: "Your agent reports it as a span event.", words: "reported custom event runphantom.check", create: facts => ({ kind: "reported", name: only(facts.reported) }) },

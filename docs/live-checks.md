@@ -4,7 +4,7 @@ Open **Evaluations, Live checks**.
 
 ## Checks on every run
 
-A live check is a set of checks that Run Phantom applies to every new run on this machine. They are the same checks that cases use, without the ones that ask a model. A run passes when all of them pass. No model is called and your agent is never contacted. Nothing is checked until you create the first check.
+A live check is a set of checks that Run Phantom applies to every new run on this machine. They are the same checks that cases use. A run passes when all of them pass. Your agent is never contacted, and no model is called unless you add a check that asks one. Nothing is checked until you create the first check.
 
 - **When:** about two seconds after the last step of a run arrives. If more steps arrive later, the run is checked again and the new result replaces the old one. The old result is not shown while the run waits.
 - **Which runs:** all of them, or those of one agent. Sample runs and Playground runs are left out.
@@ -15,6 +15,20 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 - **Limits:** 10 live checks, 8 checks in each, and the latest 5,000 results of each check. Runs that hold more than 8 MB of captured data cannot be checked as they arrive.
 
 **Try it on the last 100 runs** shows what it says about runs you already have. It stores nothing.
+
+## Let a model judge new runs
+
+Add **A model judges the response** to a live check. Then set three things:
+
+- **Runs to check:** every run, or a share picked at random. The same run is always in or out. The share counts for the whole check, so its pass rate is not skewed. For rules that every run has to meet, make a second live check without a model.
+- **Most it may cost per day, and most calls per day:** both are tested before each call, with the most that this call can cost. A day begins at midnight on this machine.
+- **What the model gets to read:** nothing is sent before you tick the box.
+
+A run waits for the model after its other checks passed. When one of them failed, or the run did not finish, the model is not asked and nothing is paid. A run that was not judged because of a limit counts as **missed**, never as passed. A run that was waiting when Run Phantom stopped is judged after the next start, if it arrived on the same day.
+
+Each answer shows its reason, and the card shows what today's calls cost. If the provider fails, the run is "could not be checked", with the reason. A run that gets more steps later is judged again.
+
+New runs have no expected answer, so the judge cannot compare with one. "Try it on the last 100 runs" leaves the model out.
 
 ## Repeated errors
 
@@ -34,7 +48,7 @@ All paths start with `/api/evaluations`.
 
 | Method and path | Use |
 |---|---|
-| `GET`, `POST /standing-checks` | List or create checks |
+| `GET`, `POST /standing-checks` | List or create checks. A check that asks a model needs `judging` with `samplePercent`, `maxCallsPerDay` and `maxCostUsdPerDay` |
 | `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`, and `expectedTag` to refuse an outdated save) or delete one |
 | `POST /standing-checks/preview` | Try a check on the last 100 runs |
 | `GET /standing-checks/:id/trend?days=7&timeZone=Europe/Berlin` | Results by day, 1 to 30 days |

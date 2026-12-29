@@ -847,6 +847,8 @@ export const standing_checks = sqliteTable("standing_checks", {
   name: text("name").notNull(),
   agent: text("agent"),
   rules: text("rules").notNull(),
+  /** The share of the runs and the limits for each day, for a check that asks a model. */
+  judging: text("judging"),
   enabled: integer("enabled").notNull(),
   revision: integer("revision").notNull(),
   created_at: integer("created_at").notNull(),

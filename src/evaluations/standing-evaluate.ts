@@ -9,7 +9,8 @@ import { evaluateRule } from "./rules";
 import type { RunHead } from "./standing-runs";
 import { EvaluationError } from "./validation-primitives";
 
-export interface StandingOutcome { status: Status; notFinished: boolean; checks: RuleResult[] }
+/** `asks` is set while only a model can decide. */
+export interface StandingOutcome { status: Status; notFinished: boolean; checks: RuleResult[]; asks?: true }
 /** The rules of a check are stored once, with the check, so the results leave them out. */
 export type RunEvidence = { snapshot: Snapshot } | { problem: string; notFinished: boolean };
 
@@ -39,17 +40,22 @@ export function readRunEvidence(db: Database, run: RunHead): RunEvidence | null 
   }
 }
 
+const unanswered = (rule: Rule, reason: string): RuleResult => ({ status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule), score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false });
+const notAsked = (rule: Rule) => unanswered(rule, "The model was not asked, because another check already decided this run.");
 /** The same answer for every rule, for a run that no rule could be applied to. */
 export function refusedOutcome(rules: readonly Rule[], reason: string, notFinished = false): StandingOutcome {
-  return { status: "inconclusive", notFinished, checks: rules.map(rule => ({ status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule), score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false })) };
+  return { status: "inconclusive", notFinished, checks: rules.map(rule => unanswered(rule, reason)) };
 }
 /** The evaluator is the one experiments use. Only a run that ended can pass or fail. */
 export function evaluateStanding(rules: readonly Rule[], evidence: RunEvidence): StandingOutcome {
   if ("problem" in evidence) return refusedOutcome(rules, evidence.problem, evidence.notFinished);
   const checks = rules.map(rule => {
+    if (rule.kind === "rubric") return notAsked(rule);
     const result = evaluateRule(rule, evidence.snapshot);
     return structurallyEqual(result.expected, rule) ? { ...result, expected: null } : result;
   });
-  const status = checks.some(check => check.status === "fail") ? "fail" : checks.every(check => check.status === "pass") ? "pass" : "inconclusive";
-  return { status, notFinished: false, checks };
+  // Nobody pays for an answer that cannot change the result.
+  const asks = rules.every((rule, index) => rule.kind === "rubric" || checks[index].status === "pass") && rules.some(rule => rule.kind === "rubric");
+  return { status: decided(checks), notFinished: false, checks, ...(asks ? { asks } : {}) };
 }
+export const decided = (checks: readonly RuleResult[]): Status => checks.some(check => check.status === "fail") ? "fail" : checks.every(check => check.status === "pass") ? "pass" : "inconclusive";

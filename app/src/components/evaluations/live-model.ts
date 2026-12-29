@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import type { LiveJudging } from "../../../../src/evaluations/protocol";
 import type { FailurePattern, StandingRun, StandingTrendDetail } from "../../api/evaluations-f";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { LIVE_PATH, withQuery } from "../../pages/evaluations/legacy-path";
 import { plural } from "../../utils/helpers";
+import { usd } from "./judge-text";
 
 export const PATTERNS_PATH = `${LIVE_PATH}/patterns`;
 export const patternPath = (key: string, range: string) => withQuery(`${PATTERNS_PATH}/${encodeURIComponent(key)}`, range === "7" ? {} : { range });
@@ -39,11 +41,17 @@ export const count = (value: number) => value.toLocaleString("en-US");
 export const runs = (value: number) => value >= 1000 ? `${count(value)} runs` : plural(value, "run");
 
 /** What a reader has to know before trusting the numbers. */
-export function trendNotes(trend: StandingTrendDetail, enabled: boolean, updatedAt: number): string[] {
-  const notes: string[] = [];
+export function trendNotes(trend: StandingTrendDetail, enabled: boolean, updatedAt: number, limits?: LiveJudging): string[] {
+  const notes: string[] = [], { judging } = trend;
+  if (limits && judging) {
+    const cost = limits.maxCostUsdPerDay ? `${usd(judging.costUsd)} of ${usd(limits.maxCostUsdPerDay)} and ` : "";
+    notes.push(`Model judge today: ${cost}${judging.calls} of ${plural(limits.maxCallsPerDay, "call")}.`);
+    if (judging.reached === "cost" && !judging.calls) notes.push("One answer can cost more than the limit for the day, so no run was judged. Raise the limit.");
+    else if (judging.reached) notes.push(`The ${judging.reached === "cost" ? "cost" : "call"} limit for today is reached. Judging goes on tomorrow, or when you raise it.`);
+  }
   if (!enabled) notes.push(`Turned off ${shortTime(updatedAt)}. Runs since then are not checked.`);
-  if (trend.missed) notes.push(`${runs(trend.missed)} ${trend.missed === 1 ? "was" : "were"} not checked, because too many arrived at once, Run Phantom was not running, or the check was turned off first.`);
-  if (trend.waiting) notes.push(`${runs(trend.waiting)} waiting for ${trend.waiting === 1 ? "its" : "their"} last step.`);
+  if (trend.missed) notes.push(`${runs(trend.missed)} ${trend.missed === 1 ? "was" : "were"} not checked, because too many arrived at once, Run Phantom was not running, ${limits ? "a limit for the day was reached, " : ""}or the check was turned off first.`);
+  if (trend.waiting) notes.push(`${runs(trend.waiting)} waiting for ${trend.waiting === 1 ? "its" : "their"} last step${limits ? " or for the model" : ""}.`);
   if (trend.unknownAgent) notes.push(`${plural(trend.unknownAgent, "unfinished run")} did not say which agent ${trend.unknownAgent === 1 ? "it belongs" : "they belong"} to, so ${trend.unknownAgent === 1 ? "it is" : "they are"} not counted here.`);
   if (trend.outdated) notes.push(`${runs(trend.outdated)} got more steps after this check was turned off, so ${trend.outdated === 1 ? "its old result is" : "their old results are"} not counted.`);
   if (trend.datedEarlier) notes.push(`${runs(trend.datedEarlier)} arrived in this period but ${trend.datedEarlier === 1 ? "is" : "are"} dated before it, so no day shows ${trend.datedEarlier === 1 ? "it" : "them"}.`);
