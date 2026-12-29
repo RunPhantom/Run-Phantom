@@ -188,6 +188,18 @@ test("a new bookmark counts as stored only after the server has it", async () =>
   expect(api.isEventStored("c")).toBe(true);
 });
 
+test("a run saved again while its removal still waits does not count as stored", async () => {
+  const api = await loadedClient(), { promise, release } = gate();
+  intercept = async call => { if (call.method === "DELETE") await promise; };
+  expect(api.isEventStored("a")).toBe(true);
+  const removed = api.removeSavedEvent("a"), again = api.saveEvent(run("a"));
+  await settle();
+  expect([api.isEventSaved("a"), api.isEventStored("a")]).toEqual([true, false]);
+  release();
+  expect(await Promise.all([removed, again])).toEqual([true, true]);
+  expect(api.isEventStored("a")).toBe(true);
+});
+
 describe("a request that never answers", () => {
   const LIMIT_MS = 10_000;
   const never = () => new Promise<never>(() => {});

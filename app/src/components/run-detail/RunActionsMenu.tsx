@@ -23,7 +23,7 @@ export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerR
   onAnnotate?: () => void;
   onDownload?: () => void;
   /** Header actions that have no room of their own on a small screen. */
-  compact?: { saved: boolean; onSave: () => void; onDebug: () => void };
+  compact?: { saved: boolean; saveLabel: string; onSave: () => void; onDebug: () => void };
   /** The identifiers this menu can copy. */
   ids?: Pick<Run, "id" | "user_id" | "convo_id">;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
@@ -163,7 +163,7 @@ export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerR
       </Dialog>}
       {open && (
         <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 w-[272px] overflow-y-auto overscroll-contain rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
-          {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onSave(); }}><Bookmark aria-hidden="true" className={cn(compact.saved && "fill-current")} />{compact.saved ? "Saved" : "Save"}</button>}
+          {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onSave(); }}><Bookmark aria-hidden="true" className={cn(compact.saved && "fill-current")} />{compact.saveLabel}</button>}
           {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onDebug(); }}><MessageCircle aria-hidden="true" />Debug</button>}
           {onAnnotate && <button type="button" role="menuitem" className={item} onClick={() => { close(); onAnnotate(); }}><Pencil aria-hidden="true" />Annotate</button>}
           {onDownload && <button type="button" role="menuitem" className={item} onClick={() => { close(); onDownload(); }}><Download aria-hidden="true" />Download</button>}

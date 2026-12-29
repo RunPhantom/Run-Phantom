@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
+import { createEvaluationDataset, EVALUATION_RUNS, reviewRuns, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
 
 // Each action follows the one before it inside the page, so the result does not depend on how fast the machine is.
 
@@ -18,6 +18,43 @@ test("a run says Saved only once the bookmark is stored", async ({ page, request
   await expect(page.getByRole("button", { name: "Saved", exact: true })).toHaveCount(0);
   release();
   await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+});
+
+test("the menu of a phone says Saved only once the bookmark is stored", async ({ page, request, runPhantom: { url } }) => {
+  expect((await request.post(`${url}/api/import-run`, { data: importRun })).ok()).toBe(true);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/saved-runs/events/*", async route => { await held; await route.continue(); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/runs/${RUN}`);
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Save", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await more.click();
+  await expect(page.getByRole("menuitem", { name: "Saving…", exact: true })).toBeVisible();
+  release();
+  await expect(page.getByRole("menuitem", { name: "Saved", exact: true })).toBeVisible();
+});
+
+test("a preview that arrives late does not open a list the reader has closed", async ({ page, request, runPhantom: { url } }) => {
+  await seedEvaluationRuns(request, url);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = await reviewRuns(page), review = dialog.locator("details").filter({ hasText: "Review choices" });
+  await dialog.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/snapshot**", async route => { await held; await route.continue(); });
+  const answered = page.waitForResponse(response => response.url().includes("/snapshot"));
+  await dialog.getByRole("button", { name: "Preview candidate for Checkout result", exact: true }).click();
+  await review.locator("summary").first().click();
+  await expect(review).not.toHaveAttribute("open");
+  release();
+  await answered;
+  await expect(dialog.getByRole("region", { name: "Candidate snapshot", exact: true, includeHidden: true })).toHaveCount(1);
+  await expect(review).not.toHaveAttribute("open");
 });
 
 test("Back right after opening a case closes it, and Escape right after opening it does too", async ({ page, request, runPhantom: { url } }) => {

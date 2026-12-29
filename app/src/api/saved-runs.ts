@@ -476,7 +476,10 @@ export function isEventSaved(id: string): boolean {
 
 /** False while the bookmark is only on screen. Leaving the page then can still lose it. */
 export function isEventStored(id: string): boolean {
-  return stored.events.some(e => e.id === id);
+  // A removal may still be waiting before the new bookmark, so the run must be there after every waiting change too.
+  const holds = (data: SavedData) => data.events.some(event => event.id === id);
+  let data = stored;
+  return holds(data) && pending.every(change => holds(data = change(data)));
 }
 
 export type SummarySource = "local" | "provider";

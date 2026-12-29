@@ -739,7 +739,7 @@ function ViewHeader({
                   triggerRef={moreBtnRef}
                   onAnnotate={onAnnotateRun ? () => { setSavePopoverOpen(false); setOptionsOpen(false); setAnnotationPopoverOpen(true); } : undefined}
                   onDownload={onDownload}
-                  compact={isPhone ? { saved: isSaved, onSave: () => openSave(true), onDebug: openDebug } : undefined}
+                  compact={isPhone ? { saved: isSaved, saveLabel, onSave: () => openSave(true), onDebug: openDebug } : undefined}
                   ids={run}
                 /></div>
                 {annotationPopoverOpen && onAnnotateRun && (
