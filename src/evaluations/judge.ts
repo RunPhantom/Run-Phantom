@@ -236,7 +236,7 @@ export async function evaluateRubric(
 type Answer = NonNullable<RuleResult["requirements"]>[number];
 const MAX_NAMED = 2, MAX_NAMED_TEXT = 90, MAX_NAMED_BYTES = 480;
 /** The written requirements, as many as a saved reason can hold. */
-function named(label: string, texts: readonly string[]): string {
+export function named(label: string, texts: readonly string[]): string {
   if (!texts.length) return "";
   const shown = texts.slice(0, MAX_NAMED).map(text => text.replace(/\.$/, "")).map(text => `“${[...text].length > MAX_NAMED_TEXT ? `${[...text].slice(0, MAX_NAMED_TEXT - 1).join("")}…` : text}”`), more = texts.length - shown.length;
   return ` ${label}: ${shown.join(", ")}${more ? ` and ${more} more` : ""}.`;
