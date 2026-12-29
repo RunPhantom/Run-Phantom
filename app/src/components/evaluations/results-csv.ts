@@ -1,15 +1,17 @@
-import type { Experiment, Review } from "../../../../src/evaluations/protocol";
+import type { CaseResult, Experiment, MissingReason, Review } from "../../../../src/evaluations/protocol";
 import { checkSentence, explainCheck, STATUS_WORDS } from "./check-text";
 
-const COLUMNS = ["Case", "Tags", "Result", "Not passed", "Input", "Expected answer", "Response", "Time (ms)", "Tokens", "Cost (USD)", "Human review", "Review note", "Run", "Case ID", "Run ID"] as const;
+const COLUMNS = ["Case", "Tags", "Result", "Not passed", "Input", "Expected answer", "Response", "Response status", "Time (ms)", "Tokens", "Cost (USD)", "Human review", "Review note", "Run", "Case ID", "Run ID"] as const;
 type Cell = string | number | null | undefined;
 
-/** A spreadsheet runs text that starts like a formula, and an agent or its user wrote this text. The apostrophe turns that off. */
-const cell = (value: Cell): string => {
-  if (typeof value === "number") return String(value);
-  const text = value ?? "", safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-};
+/** What a spreadsheet may take for the start of a formula, also behind white space and characters that nobody sees. */
+const FORMULA = /^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]/u;
+/** An agent or its user wrote this text. The apostrophe keeps a spreadsheet from running it, and the quotes from splitting it at a semicolon. */
+const cell = (value: Cell): string => typeof value === "number" ? String(value) : value ? `"${(FORMULA.test(value) ? `'${value}` : value).replaceAll('"', '""')}"` : "";
+
+const MISSING: Readonly<Record<MissingReason, string>> = { newCase: "This case was added later and has no run yet.", noRun: "No run was given for this case.", notSelected: "This case was left out." };
+const responseStatus = ({ output, truncated }: CaseResult["snapshot"]): string =>
+  output.value === null ? "Unavailable" : !output.complete || output.doubt || truncated ? "Maybe not complete" : output.value.trim() ? "Complete" : "Empty";
 
 /** One row for each case and run. `runs` holds every pass of a batch, or the one experiment. A run that was never reviewed has no entry in `reviews`. */
 export function resultsCsv(runs: readonly Experiment[], reviews: ReadonlyMap<string, readonly Review[]>): string {
@@ -24,10 +26,10 @@ export function resultsCsv(runs: readonly Experiment[], reviews: ReadonlyMap<str
           return [[rule ? `${checkSentence(rule)}: ${explainCheck(rule, check)}` : check.reason, ...notes].join(" ")];
         });
         const { durationMs, totalTokens, costUsd } = snapshot.metrics, review = latest.get(caseId);
-        return [caseName, item.tags.join(", "), STATUS_WORDS[status], problems.join("\n"), item.input ?? snapshot.input, item.expectedAnswer, snapshot.output.value, durationMs, totalTokens, costUsd,
+        return [caseName, item.tags.join(", "), STATUS_WORDS[status], problems.join("\n"), item.input ?? snapshot.input, item.expectedAnswer, snapshot.output.value, responseStatus(snapshot), durationMs, totalTokens, costUsd,
           review && (review.rating === "pass" ? "Pass" : "Fail"), review?.note, number, caseId, runId];
       }),
-      ...(run.partial?.missing ?? []).map(({ caseId, caseName, detail }): Cell[] => [caseName, "", STATUS_WORDS.inconclusive, detail ?? "This case has no run.", "", "", "", null, null, null, "", "", number, caseId, ""]),
+      ...(run.partial?.missing ?? []).map(({ caseId, caseName, reason, detail }): Cell[] => [caseName, "", STATUS_WORDS.inconclusive, detail ?? MISSING[reason], "", "", "", "", null, null, null, "", "", number, caseId, ""]),
     ];
   });
   // Excel reads UTF-8 only with this mark in front.
