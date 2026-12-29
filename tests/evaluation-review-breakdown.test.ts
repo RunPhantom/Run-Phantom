@@ -94,10 +94,13 @@ test("agreement counts only cases that one judge decided", () => {
   const latest = new Map(rows.filter(item => item.caseId !== "not-rated").map(item => [item.caseId, review(item.caseId, ["both-fail", "missed", "code-failed"].includes(item.caseId) ? "fail" : "pass", 1)]));
   const [luna, nano, ...others] = judgeAgreement(rows, latest);
   expect(others).toEqual([]);
-  expect(luna).toMatchObject({ bothPass: 1, bothFail: 1, falsePass: 1, falseFail: 1, instructions: new Set(["a", "b"]) });
+  expect(luna).toMatchObject({ bothPass: 1, bothFail: 1, falsePass: 1, falseFail: 1, undecided: 1, instructions: new Set(["a", "b"]) });
   expect(nano).toMatchObject({ bothPass: 1, bothFail: 0, falsePass: 0, falseFail: 0 });
   expect(beyondChance(luna)).toBe(0);
   expect(beyondChance(nano)).toBeNull();
+  // The same model with another passing score, or with more to read, is another judge.
+  const variants = [judge("a"), { ...judge("a"), threshold: 0.3 }, { ...judge("a"), evidence: { expectedAnswer: true } }] as Rule[];
+  expect(judgeAgreement(variants.map((rule, index) => row(`s${index}`, "pass", [rule], ["pass"])), new Map(variants.map((_, index) => [`s${index}`, review(`s${index}`, "pass", 1)])))).toHaveLength(3);
   // Worked example: 20 + 15 of 50 agree, chance alone gives half.
   expect(beyondChance({ ...luna, bothPass: 20, bothFail: 15, falsePass: 5, falseFail: 10 })).toBeCloseTo(0.4, 10);
 });

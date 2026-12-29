@@ -51,7 +51,7 @@ The sentence about chance is an exact two-sided sign test on the cases that chan
 
 Rate cases yourself with **Pass** or **Fail**, then open **How well each judge agrees with you** below the results. For each judge model it shows how many of your ratings it shares, how many of the cases you failed it found, and how many of the cases you passed it failed.
 
-- Only cases that the judge decided count: every other check passed, and no second judge was asked. Your rating is about the whole case.
+- Only cases count where every other check passed and no second judge was asked, because your rating is about the whole case. Cases that the judge could not decide are named, and are not part of the numbers.
 - **Agreement beyond chance** is Cohen's kappa. 1 is full agreement and 0 is what guessing gives. It is missing until both you and the judge have given a pass and a fail.
 - Rate at least 20 cases, good and bad ones, before you rely on it.
 
