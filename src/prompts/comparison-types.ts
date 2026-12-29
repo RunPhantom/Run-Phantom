@@ -12,6 +12,10 @@ export const COMPARISON_MODELS = Object.freeze([
   Object.freeze({ provider: "openai", model: "gpt-6.3-astra" }), Object.freeze({ provider: "openai", model: "gpt-6-luna" }), Object.freeze({ provider: "openai", model: "gpt-5.4-nano" }),
   Object.freeze({ provider: "anthropic", model: "claude-opus-5-6" }), Object.freeze({ provider: "anthropic", model: "claude-sonnet-5-6" }), Object.freeze({ provider: "anthropic", model: "claude-haiku-5-5" }),
 ] as const);
+const versionOf = (model: string): number => { const [, major = 0, minor = 0] = /-(\d{1,2})(?:[.-](\d{1,2})(?!\d))?/.exec(model) ?? []; return Number(major) * 100 + Number(minor); };
+/** For lists that people choose from: OpenAI, then Anthropic, each with the highest version in the name first. */
+export const newestFirst = <T extends { provider: string; model: string }>(models: readonly T[]): T[] =>
+  [...models].sort((a, b) => b.provider.localeCompare(a.provider) || versionOf(b.model) - versionOf(a.model));
 export interface ComparisonModelSettings {
   readonly reasoningEffort: "none" | "medium" | null; readonly thinking: "disabled" | "between_tools" | "adaptive" | null; readonly temperature: "requested" | "provider_default";
 }

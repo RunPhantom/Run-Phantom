@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
-import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT } from "../../../../src/prompts/comparison-types";
+import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, newestFirst } from "../../../../src/prompts/comparison-types";
 import { evaluationsApi } from "../../api/evaluations";
 import { promptRunsApi, type PromptRunPreviewRequest, type PromptRunRequest, type PromptVariable } from "../../api/evaluations-g";
 import { ApiError } from "../../api/request";
@@ -88,7 +88,7 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
     <div className="prompt-run-form">
       <Field label="Dataset" htmlFor={`${id}-dataset`} hint={dataset && `${dataset.caseCount === 1 ? "1 case" : `${dataset.caseCount} cases`}, revision ${dataset.latestVersion}`}><Select id={`${id}-dataset`} value={dataset?.id ?? ""} onChange={event => change({ datasetId: event.target.value })}>{!dataset && <option value="">Choose…</option>}{datasets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
       {source.variableNames.map(name => <VariableField key={name} name={name} value={form.variables[name] ?? null} onChange={value => change({ variables: { ...form.variables, [name]: value } })} />)}
-      <Field label="Model" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} onChange={event => change({ model: event.target.value })}>{COMPARISON_MODELS.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.model}</option>)}</Select></Field>
+      <Field label="Model" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} onChange={event => change({ model: event.target.value })}>{newestFirst(COMPARISON_MODELS).map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.model}</option>)}</Select></Field>
       <div className="prompt-form-row">
         <Field label="Longest answer" htmlFor={`${id}-tokens`} hint={`In tokens, up to ${COMPARISON_OUTPUT_TOKEN_LIMIT}`}><Input id={`${id}-tokens`} inputMode="numeric" value={form.maxOutputTokens} onChange={event => change({ maxOutputTokens: event.target.value })} /></Field>
         <Field label="Temperature" htmlFor={`${id}-temperature`} hint={usesTemperature(form.model) ? "0 for steady answers, 1 for varied" : "This model sets its own"}><Input id={`${id}-temperature`} inputMode="decimal" disabled={!usesTemperature(form.model)} value={usesTemperature(form.model) ? form.temperature : ""} onChange={event => change({ temperature: event.target.value })} /></Field>
