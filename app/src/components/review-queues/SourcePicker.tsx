@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { evaluationsApi } from "../../api/evaluations";
 import { lookupRunFacts, searchRuns } from "../../api/runs";
 import { runOptionLabel } from "../evaluations/EvaluationOverview";
+import type { Run } from "../../utils/types";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { Field } from "./fields";
@@ -26,12 +27,11 @@ export function SourcePicker({ linkedRunId, busy, onAdd }: {
     const { signal } = controller;
     async function load() {
       const result = await searchRuns({ q: search.q, limit: 50 }, signal);
-      const choices = result.runs.slice(0, 50);
-      const id = search.linkedRunId;
-      if (id && !choices.some(run => run.id === id)) {
-        const linked = (await lookupRunFacts([id], signal)).get(id);
-        if (linked) choices.unshift(linked);
-      }
+      const id = search.linkedRunId, found = result.runs.slice(0, 50);
+      const facts = await lookupRunFacts([...found.map(run => run.id), ...(id ? [id] : [])], signal);
+      // The search does not say what a run was asked.
+      const choices = found.map((run): Run => facts.get(run.id) ?? run), linked = facts.get(id);
+      if (linked && !choices.some(run => run.id === id)) choices.unshift(linked);
       if (signal.aborted) return;
       setRuns(choices.slice(0, 50).map(run => ({ id: run.id, name: runOptionLabel(run) })));
       if (id && choices.some(run => run.id === id)) setRun(id);

@@ -1,10 +1,9 @@
-import { ago, runDisplayName, runStatus, type RunStatus } from "../utils/helpers";
+import { ago, runDisplayName, runQuestion, runStatus, type RunStatus } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import type { Run } from "../utils/types";
 import type { PaletteCommand, PaletteStatus } from "./commands";
 import { matchesWords } from "./palette-model";
 
-type ListedRun = Run & { input_preview?: string | null };
 
 export const RECENT_RUN_LIMIT = 8;
 /** Older runs listed for a typed query; the Search fallback below them finds the rest. */
@@ -33,17 +32,16 @@ export function recentRuns(runs: readonly Run[] | undefined): Run[] {
 }
 
 /** Every name a run is known by, including a captured name the display name hides, plus its input, agent, model and id. */
-function runSearchText(run: ListedRun): string {
+function runSearchText(run: Run): string {
   return [...new Set([runDisplayName(run), run.display_name, run.event_name, run.name, run.input_preview, run.agent, run.model, run.id])]
     .filter(Boolean).join(" ");
 }
 
-const shorten = (text: string): string => text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
 
 /** `latest` returns the freshest copy of the run so details and status do not go stale while the palette is open. */
-export function runCommand(run: ListedRun, group: string, order: number, latest: (run: Run) => Run = item => item): PaletteCommand {
+export function runCommand(run: Run, group: string, order: number, latest: (run: Run) => Run = item => item): PaletteCommand {
   const agent = run.agent ?? null;
-  const name = runDisplayName(run), input = run.input_preview && run.input_preview !== name ? shorten(run.input_preview) : null;
+  const name = runDisplayName(run), input = runQuestion(run);
   return {
     id: `run:${run.id}`,
     group,

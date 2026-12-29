@@ -16,6 +16,8 @@ export interface Run {
   model?: string | null;
   /** Server-derived by deriveRunAgent (src/run-agent.ts); absent on rows that did not come from GET /api/runs. */
   agent?: string | null;
+  /** What the run was asked, cut short. Absent on rows that did not come from GET /api/runs. */
+  input_preview?: string | null;
   finished?: number | null; // 1 if root span has OK/ERROR status
   error_count?: number | null;
   tool_error_count?: number | null;
