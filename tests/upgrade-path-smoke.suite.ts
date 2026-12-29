@@ -12,8 +12,11 @@ const root = path.resolve(import.meta.dir, "..");
 const script = path.join(root, "scripts/upgrade-path-smoke.sh");
 // The shell harness requires /bin/bash, executable fixtures, and POSIX signals.
 const describePosix = process.platform === "win32" ? describe.skip : describe;
-// Allow the 10s watchdog and 6s shutdown grace to finish before Bun times out.
-const testTimeout = 20_000;
+// The watchdog only ends a harness that hangs; how long a shutdown may take is asserted in the tests. A harness starts
+// about 30 programs, which takes over 10 seconds on a busy Mac.
+const watchdogMs = 30_000;
+// Allow the watchdog and the 6s shutdown grace to finish before Bun times out.
+const testTimeout = watchdogMs + 10_000;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** A signal to a group succeeds while an unreaped member is left, so on Linux every member's own state decides. */
@@ -84,7 +87,7 @@ async function run(f: ReturnType<typeof fixture>, port: number, commandPath = pr
       // Include descendants if Bash is stuck waiting for a foreground command.
       try { process.kill(-child.pid!, "SIGKILL"); } catch { /* Already exited. */ }
     }, 6_000);
-  }, 10_000);
+  }, watchdogMs);
   try {
     const [code, signal] = await once(child, "close");
     if (timedOut) throw new Error(`Upgrade smoke harness timed out:\n${output}`);
@@ -340,6 +343,7 @@ exec /usr/bin/curl "$@"
   for (const failure of ["startup", "seed", "stubborn-seed", "slow-stubborn-seed"] as const) {
     test.concurrent(`${failure} failure removes only owned state and foreground process`, async () => {
       const f = fixture(), unrelated = await unrelatedProcess();
+      const stopping = path.join(f.directory, "stopping");
       try {
         f.binary(`
 if (process.argv[2] === "--version") { console.log("fixture-baseline"); process.exit(0); }
@@ -350,7 +354,7 @@ fs.writeFileSync(${JSON.stringify(f.snapshot)}, JSON.stringify({
   bindHost: process.env.RUNPHANTOM_BIND_HOST, chat: process.env.RUNPHANTOM_CLAUDE_CLI_CHAT,
   hasProvider: !!(process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY),
 }));
-${failure.includes("stubborn") ? 'process.on("SIGTERM", () => {});' : ""}
+${failure.includes("stubborn") ? `process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(stopping)}, String(Date.now())));` : ""}
 ${failure === "startup" ? "process.exit(37);" : `Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.RUNPHANTOM_PORT), fetch(req) {
   return new URL(req.url).pathname === "/health"
     ? Response.json({ pid: process.pid, status: "ok" })
@@ -366,6 +370,8 @@ ${failure === "startup" ? "process.exit(37);" : `Bun.serve({ hostname: "127.0.0.
         }
         const result = await run(f, await freePort(), commandPath);
         expect(result.code).toBe(1);
+        // The grace period is 5 seconds of time, however long each "sleep" in it takes.
+        if (failure.includes("stubborn")) expect(Date.now() - Number(readFileSync(stopping, "utf8"))).toBeLessThan(10_000);
         expect(f.commands()).toEqual(["--version", "serve"]);
         const snapshot = JSON.parse(readFileSync(f.snapshot, "utf8")) as {
           pid: number; cwd: string; home?: string; db: string; secrets: string;
