@@ -284,6 +284,7 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
+export type ExperimentPass = Pick<Experiment, "id" | "status">;
 /** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
 export type ExperimentDetail = Experiment & { changedRuns?: string[] };
 /** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */

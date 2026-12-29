@@ -47,6 +47,15 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Results in a spreadsheet
+
+Open an experiment, then **Reports and CI**, **Download table (CSV)**. The file opens in Excel, Numbers and Google Sheets. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
+
+- An empty number means that nobody reported the value. It is never a zero. **Response status** tells an empty response from one that is missing or cut.
+- Text that starts like a formula, such as `=1+1` or `-5`, gets an apostrophe in front, so a spreadsheet does not run what an agent wrote.
+- The columns are separated by commas. A spreadsheet set to a language that writes `1,5` for one and a half may expect semicolons. Import the file there, as text with commas, instead of opening it.
+- The table holds inputs and responses. The JSON and JUnit reports do not, so use those in CI.
+
 ## Time, tokens and cost
 
 The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and cost of a case on both sides.
@@ -71,6 +80,7 @@ All paths start with `/api/evaluations`.
 | `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
 | `DELETE /datasets/:id/baselines/current` | End the approval |
 | `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
+| `GET /experiments/:id/passes` | `{ id, status }` of every saved run of the same batch, in order |
 | `GET /datasets/:id/history?limit=10` | One verdict per case for the last full results |
 | `GET /datasets/:id/cases/:caseId/history` | Every saved result of a case, with changes marked |
 | `POST /datasets/:id/restore` | Bring back an older revision, or only some of its cases: `{ version, expectedVersion, caseIds? }` |

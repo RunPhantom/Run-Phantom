@@ -3,7 +3,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import type { EvaluationService } from "./service";
 import { fields, object, parseId, parseVersion, EvaluationError } from "./validation";
 import { changedRuns } from "./late-steps";
-import type { ExperimentDetail } from "./protocol";
+import type { ExperimentDetail, ExperimentPass } from "./protocol";
 import { getDrizzleDb } from "../db";
 import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
@@ -99,6 +99,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/experiments/:id", route((req, res) => {
     const experiment = service.getExperiment(parseId(req.params.id)), changed = changedRuns(getDrizzleDb().$client, experiment);
     res.json({ ...experiment, ...(changed.length ? { changedRuns: changed } : {}) } satisfies ExperimentDetail);
+  }));
+  router.get("/experiments/:id/passes", route((req, res) => {
+    const experiment = service.getExperiment(parseId(req.params.id));
+    res.json((experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment]).map(({ id, status }): ExperimentPass => ({ id, status })));
   }));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
