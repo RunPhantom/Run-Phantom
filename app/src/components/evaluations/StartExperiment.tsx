@@ -189,6 +189,12 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
     : needsPreview ? "Preview each unverified response before approving judge calls."
     : startBlocker(cases, name, caseId => assignments.has(caseId), limited ? !allowed : !!plan.calls && !allowModelJudges);
 
+  /** The list may be open only because nothing was chosen. It must not close under the reader who is choosing. */
+  function choose(next: Map<string, Selection>) {
+    setReviewing(true);
+    update(next);
+  }
+
   function update(next: Map<string, Selection>) {
     setAssignments(next);
     setPreview(null);
@@ -197,7 +203,7 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
   }
 
   function fill() {
-    update(new Map([...newest, ...every]));
+    choose(new Map([...newest, ...every]));
   }
 
   async function perform(work: (signal: AbortSignal) => Promise<void>) {
@@ -295,12 +301,12 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
                 const next = new Map(every);
                 if (runId) next.set(item.id, { runId, outputSpanId: "", updatedAt: roster.updated.get(runId)! });
                 else next.delete(item.id);
-                update(next);
+                choose(next);
               }} />
             {selection && <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
               <div className="min-w-0 flex-[1_1_16rem]">
                 <ResponseSpanSelect runId={selection.runId} value={selection.outputSpanId} label={`Response span for ${item.name}`}
-                  onChange={outputSpanId => update(new Map(every).set(item.id, { ...selection, outputSpanId, checked: undefined }))} />
+                  onChange={outputSpanId => choose(new Map(every).set(item.id, { ...selection, outputSpanId, checked: undefined }))} />
               </div>
               <Button variant="outline" size="sm" className="sm:mt-6" aria-label={`Preview candidate for ${item.name}`}
                 disabled={!roster.updated.has(selection.runId)} onClick={() => inspect(item, selection)}>Preview candidate</Button>

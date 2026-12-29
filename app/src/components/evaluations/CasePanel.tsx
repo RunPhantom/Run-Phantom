@@ -112,6 +112,9 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
     first.current = false;
     if (!root || !heading) return;
     let frame = 0;
+    const held = root.contains(document.activeElement);
+    // A key can be pressed before the next frame, and Escape only reaches the panel while the focus is inside.
+    if (compact && !held) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
     const deadline = performance.now() + RESTORE_MS;
     // The runs and reviews of a case load after it, so wait until the panel is tall enough.
     const restore = () => {
@@ -121,7 +124,7 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
     };
     frame = requestAnimationFrame(() => {
       const target = group && saved === undefined ? root.querySelector<HTMLElement>(`[data-group="${group}"]`) : null;
-      if (root.contains(document.activeElement) && !target) return;
+      if ((held || root.contains(document.activeElement) && document.activeElement !== heading) && !target) return;
       (target ?? heading).tabIndex = -1;
       (target ?? heading).focus({ preventScroll: true });
       if (target) target.scrollIntoView({ block: "nearest" });
