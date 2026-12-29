@@ -67,6 +67,9 @@ bun run install:local --install-dir="$HOME/.local/bin"
 runphantom
 ```
 
+To remove it, run `runphantom uninstall`. It asks first, and `--dry-run` only
+lists what would go. Your runs stay unless you add `--wipe`.
+
 Without the installed command, for example on Windows, run `bun run build` once
 in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
 instead of `runphantom`, in the folder of your own agent.
