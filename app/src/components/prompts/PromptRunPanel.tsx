@@ -77,7 +77,7 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
       void client.invalidateQueries({ queryKey: refused ? ["evaluations", "datasets"] : promptRunsKey(source.id) });
     },
   });
-  const send = () => start.mutate({ ...request!, name: `${shortName(source.name)} · revision ${source.revision}`, operationKey: crypto.randomUUID(), maxCostUsd: Number(limit),
+  const send = () => start.mutate({ ...request!, name: `${shortName(source.name, 70)} · revision ${source.revision} · ${request!.target.model}`, operationKey: crypto.randomUUID(), maxCostUsd: Number(limit),
     ...(current!.judgeCalls ? { judgeConsent: { maxCalls: current!.judgeCalls, maxCostUsd: paysJudges(current!) ? Number(judge.limit) : 0 } } : {}) });
   // The box stands for exactly this sentence and this dataset revision. When either changes, it is open again.
   const terms = current?.judgeCalls ? `${promptJudgeText(current.judges)} Up to ${current.judgeCalls} ${current.judgeCalls === 1 ? "call" : "calls"}${paysJudges(current) ? ` and $${judge.limit}` : ""}.` : "", agreement = `${wanted} ${terms}`, agreed = !!terms && judge.given === agreement;
