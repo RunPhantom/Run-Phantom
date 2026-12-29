@@ -11,6 +11,7 @@ import { responseIdOf } from "../pricing/repeated-calls";
 import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
+import { collectDeclared, compareWithDeclared } from "./declared-input";
 
 export const SNAPSHOT_EXTRAS_READY = true;
 const encoder = new TextEncoder();
@@ -55,6 +56,7 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
 
   const byId = new Map(spans.map(span => [span.row.id, span]));
+  const declared = snapshot.tools.length ? collectDeclared(spans.map(({ attributes }) => attributes)) : new Map<string, unknown[]>();
   let total = 0;
   for (const tool of snapshot.tools) {
     const span = byId.get(tool.spanId);
@@ -71,6 +73,15 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
     else total += bytes;
     if (cost(result) > room) continue;
     tool.result = result; room -= cost(result);
+  }
+  // Last, because the checks that read results are older.
+  for (const tool of snapshot.tools) {
+    const verdict = compareWithDeclared(tool, declared);
+    if (!verdict) continue;
+    const kept = verdict.fits !== "no" ? verdict : { fits: "no" as const, problems: verdict.problems.map(problem => clean(problem).value ?? "A field with a masked name does not fit") };
+    const bytes = size({ declared: kept });
+    if (bytes > room) break;
+    tool.declared = kept; room -= bytes;
   }
   return snapshot;
 }
@@ -252,7 +263,8 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   };
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
-  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  const dropRest = (snapshot: Snapshot) => { for (const tool of snapshot.tools) delete tool.declared; delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  give(cases.filter(item => !item.case.rules.some(rule => rule.kind === "toolInput")), ({ tools }) => { for (const tool of tools) delete tool.declared; });
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };

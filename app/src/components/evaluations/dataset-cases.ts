@@ -10,7 +10,7 @@ function groupOf(rule: Rule): Group {
   if (full.kind === "rubric") return "judge";
   if (full.kind === "reported") return "own";
   if (full.kind === "budget" || full.kind === "errors" || full.kind === "limit") return "limit";
-  if (full.kind === "tools" || full.kind === "toolCount" || full.kind === "calls") return "tool";
+  if (full.kind === "tools" || full.kind === "toolCount" || full.kind === "calls" || full.kind === "toolInput") return "tool";
   return "from" in full && "tool" in full.from ? "tool" : "response";
 }
 /** "3 checks: 2 tool, 1 response": what a case looks at, without listing every check. */

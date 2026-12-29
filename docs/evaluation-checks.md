@@ -30,7 +30,7 @@ the meantime, you choose which version to keep.
 
 | Check | What it compares |
 | --- | --- |
-| Response | Exact text, contains, does not contain, starts or ends with, or a pattern. |
+| Response | Exact text, contains, does not contain, starts or ends with, a pattern, or similar to a text. |
 | JSON field | One field of the response: equal, one of several values, a range, a length, a type, or that it exists. |
 | Shape | Fields and types of a response, tool input or tool result. Learn it from a run, then edit it. |
 | Tool is called, never called, or the only one allowed | Tool names. Calls that ended in an error count too. |
@@ -39,6 +39,7 @@ the meantime, you choose which version to keep.
 | Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
 | Calls with the same input | At most a number of calls of one tool with exactly the same input. It finds an agent that goes in circles, whichever tool it calls. |
 | Tool input or result | One field, for every call, at least one call or the last call. |
+| Tool input fits its declaration | Every call of one tool or of any tool: fields that are missing, invented or of a wrong type, and values outside the declared limits. |
 | Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
 | Steps that fail | None, or a fixed number. |
 | Your own check | A result that your code adds to the trace. See below. |
@@ -105,6 +106,11 @@ Some rules apply to all of them:
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
   was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
   older version saved does not show whether a step recorded an error without ending in one.
+- "Similar" counts the words that both texts have in the same order (ROUGE-L), without upper case and punctuation. It says
+  nothing about meaning: "was refunded" and "was not refunded" are 80% alike. Use a model judge for meaning.
+- A tool declares its input as a JSON Schema, and most libraries record it with each model call. Types, required and extra
+  fields, allowed values, lengths, ranges, lists and nested forms are compared. If the schema uses anything else, such as a
+  pattern, or if no model call recorded it, a call that has no other fault cannot be decided, and the reason says why.
 - Calls have the same input when every argument is the same. The order of the fields does not matter. If an input was
   lost, hidden, shortened or could not be read, and it could change the answer, the check is **Could not check**. So is a
   repeat that may be one call recorded by two steps, one inside the other.

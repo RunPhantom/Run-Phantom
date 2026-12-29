@@ -4,6 +4,7 @@ import { limitCheck } from "./limit";
 import { pending } from "./pending";
 import { reportedCheck } from "./reported";
 import { shapeCheck } from "./shape";
+import { toolInputCheck } from "./tool-input";
 import { valueCheck } from "./value";
 
 type NewKind = NewCodeRule["kind"];
@@ -12,7 +13,7 @@ export const PENDING_CHECKS: ReadonlySet<NewKind> = new Set<NewKind>();
 const open = <R extends NewCodeRule>(check: CheckModule<R>): CheckModule<R> => PENDING_CHECKS.has(check.kind) ? pending(check) : check;
 
 export const CHECKS: CheckRegistry = {
-  calls: open(callsCheck), value: open(valueCheck), shape: open(shapeCheck), limit: open(limitCheck), reported: open(reportedCheck),
+  calls: open(callsCheck), value: open(valueCheck), shape: open(shapeCheck), limit: open(limitCheck), toolInput: open(toolInputCheck), reported: open(reportedCheck),
 };
 export const isNewCodeKind = (kind: unknown): kind is NewKind => typeof kind === "string" && Object.hasOwn(CHECKS, kind);
 export const isNewCodeRule = (rule: Rule): rule is NewCodeRule => isNewCodeKind(rule.kind);
@@ -27,7 +28,7 @@ export const RULE_KINDS: ReadonlySet<string> = new Set<Rule["kind"]>([...EXISTIN
 
 /** A verdict on these needs a complete list of tool steps, whatever kind of check asks. */
 export function readsTools(rule: Rule): boolean {
-  if (rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "toolArgument" || rule.kind === "calls") return true;
+  if (rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "toolArgument" || rule.kind === "calls" || rule.kind === "toolInput") return true;
   if (rule.kind === "budget") return rule.metric === "toolCalls";
   if (rule.kind === "limit") return rule.measure !== "modelCalls";
   return (rule.kind === "value" || rule.kind === "shape") && (rule.from.in === "toolArgument" || rule.from.in === "toolResult");

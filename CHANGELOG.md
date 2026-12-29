@@ -13,6 +13,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   same decision in CI and on every machine. A file that is missing, edited or
   out of date leaves no decision.
   ([#320](https://github.com/RunPhantom/Run-Phantom/pull/320))
+- **A check for wrong tool input.** One check compares every tool call with the
+  fields, types and limits that the model was told about. It finds missing and
+  invented fields without a model and without an expected value.
+- **A check for similar text.** The response, a field or a tool value can be
+  compared with a text by its common words, in percent.
 - **A check for loops.** One check now finds an agent that repeats a call with
   the same input, whichever tool it is.
   ([#275](https://github.com/RunPhantom/Run-Phantom/pull/275))

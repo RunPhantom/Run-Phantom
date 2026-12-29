@@ -65,11 +65,11 @@ const shaped = (value: unknown, shape: RegExp, max = 64): string | null => typeo
 const whole = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const date = (value: unknown): string | null => typeof value === "number" && value >= 0 && value <= 8.64e15 ? new Date(value).toISOString() : null;
 
-const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, reported: true };
+const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, toolInput: true, reported: true };
 /** Every word that a check can use to say how it works. */
 const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow", "must work",
   "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "sameCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
-  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists", "inText", "ignoreCase", "wholeWords", "ignoreTypography"]);
+  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "similar", "atLeast", "atMost", "between", "length", "type", "exists", "inText", "ignoreCase", "wholeWords", "ignoreTypography"]);
 const EVIDENCE: ReadonlySet<unknown> = new Set(["available", "missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"]);
 
 const inText = ({ from }: Extract<Rule, { kind: "value" | "shape" }>) => from?.in === "responseJson" && from.inText ? ["inText"] : [];
