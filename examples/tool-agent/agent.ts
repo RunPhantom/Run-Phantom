@@ -33,6 +33,8 @@ export interface TurnOptions {
   conversationId: string;
   /** Run name shown in Run Phantom's run list. */
   eventName?: string;
+  /** Names the run, so that a test run finds its own trace. */
+  eventId?: string;
   /** Messages from earlier turns of the same conversation. */
   history?: Message[];
   maxSteps?: number;
@@ -258,7 +260,7 @@ export async function runTurn(userText: string, options: TurnOptions): Promise<T
   const trace = new Trace();
   const root = trace.startSpan("invoke_agent support-agent").set({
     "runphantom.span.kind": "agent_root",
-    "runphantom.event.id": randomUUID(),
+    "runphantom.event.id": options.eventId ?? randomUUID(),
     "runphantom.event.name": options.eventName ?? defaultRunName(userText),
     "runphantom.conversation.id": options.conversationId,
     "runphantom.input": userText,
@@ -339,6 +341,7 @@ const USAGE = `Usage: bun agent.ts [options]
   --provider openai|anthropic|gemini   Model provider (default openai)
   --model <id>                         Override the default model for the provider
   --prompt <text>                      A user turn; repeat for a multi-turn conversation
+                                       Started by "runphantom eval", it takes the input of the test case instead
   --interactive                        Chat in the terminal (exit or Ctrl-D to stop); turns share one conversation id
   --subagent                           Let the agent delegate policy research to a nested researcher agent
   --help                               Show this message`;
@@ -371,12 +374,22 @@ async function main(): Promise<number> {
 
   let history: Message[] = [];
   let failures = 0;
-  const turn = async (text: string) => {
-    const result = await runTurn(text, { provider, model, subagent: values.subagent, conversationId, history });
+  const turn = async (text: string, eventId?: string) => {
+    const result = await runTurn(text, { provider, model, subagent: values.subagent, conversationId, history, eventId });
     history = result.history;
     if (!result.ok || result.exportError) failures++;
     console.log(describeTurn(result));
   };
+
+  const testRun = process.env.RUNPHANTOM_RUN_ID;
+  if (testRun) {
+    if (values.prompt?.length || values.interactive) throw new Error("--prompt and --interactive cannot be used in a test run, because the input comes from the test case.");
+    // The trace must record exactly the text of the case, so nothing is trimmed, not even a leading byte order mark.
+    const input = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await Bun.stdin.bytes());
+    if (!input) throw new Error("The test run gave no input on standard input.");
+    await turn(input, testRun);
+    return failures ? 1 : 0;
+  }
 
   if (values.interactive) {
     const terminal = createInterface({ input: process.stdin, output: process.stdout });

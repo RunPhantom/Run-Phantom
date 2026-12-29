@@ -59,6 +59,24 @@ bun scenarios.ts --provider gemini --gemini-model <model-id>
 
 A call that fails this way is still recorded as a failed run.
 
+## Test it with saved cases
+
+When `runphantom eval` starts this agent, it answers the input of the test case
+and marks its trace, so that the test finds it. You can try the whole loop:
+
+1. Run the ledger conflict: `bun scenarios.ts --provider openai --scenario ledger-conflict`.
+2. Open the failed run, choose **Create regression case** and then **Save case**.
+3. Under **Evaluations → Datasets**, open the dataset and choose
+   **Prepare for a repository file**, then **Download file**.
+4. In this folder, run the case against the agent:
+
+```bash
+runphantom eval exec ~/Downloads/support-agent-cases.json -- bun agent.ts --provider openai
+```
+
+The case still fails, because the ledger tool always refuses order A1005. Change
+the tool in `tools.ts`, run the command again, and the case passes.
+
 ## Scenario batch
 
 `scenarios.ts` runs a fixed set of conversations against each provider so you
