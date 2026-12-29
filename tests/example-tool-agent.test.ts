@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import path from "node:path";
 import { defaultRunName, describeTurn, MAX_STEPS, runTurn, type TurnResult } from "../examples/tool-agent/agent";
 import { missingKeys, redactMaskedKeys } from "../examples/tool-agent/providers";
 import { isAccessError, matchesExpectation, observedOutcome, runName, SCENARIOS } from "../examples/tool-agent/scenarios";
@@ -326,6 +327,36 @@ describe("tool-agent example: exported traces", () => {
     expect(byType(exported(), "AGENT_ROOT")[0]!.eventName).toBe("Where is my order A1002?");
     const followUp = SCENARIOS.find((scenario) => scenario.turns.length > 1)!;
     expect(runName(followUp, 1)).toBe(`Turn 2 · ${followUp.title}`);
+  });
+
+  test("a test run takes the exact input of its case and names its trace", async () => {
+    const received: Array<{ path: string; body: unknown }> = [];
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async request => {
+      const { pathname } = new URL(request.url);
+      received.push({ path: pathname, body: await request.json() });
+      return Response.json(pathname === "/v1/traces" ? {} : openAiText("It is on its way.").body);
+    } });
+    const start = (args: string[], input: string) => {
+      const child = Bun.spawn([process.execPath, "--no-env-file", "examples/tool-agent/agent.ts", ...args], {
+        cwd: path.resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "pipe",
+        env: { ...savedEnv, OPENAI_API_KEY: "test-openai", OPENAI_BASE_URL: `${server.url.origin}/v1`, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${server.url.origin}/v1/traces`, RUNPHANTOM_RUN_ID: "case-run-1" },
+      });
+      // An agent that refuses its arguments may be gone before it reads.
+      const send = async () => { await child.stdin.write(input); await child.stdin.end(); };
+      send().catch(() => {});
+      return Promise.all([child.exited, new Response(child.stderr).text(), new Response(child.stdout).text()]);
+    };
+    try {
+      const input = "\uFEFF  Where is order A1002?\nThanks\n";
+      expect(await start([], input)).toEqual([0, "", expect.stringContaining("It is on its way.")]);
+      expect(received.map(item => item.path)).toContain("/v1/traces");
+      const root = parseOtlpRequest(received.find(item => item.path === "/v1/traces")!.body as never).find(span => !span.parentSpanId)!;
+      expect(root.attributes).toMatchObject({ "runphantom.event.id": "case-run-1", "runphantom.input": input });
+      received.length = 0;
+      expect(await start([], "")).toEqual([1, expect.stringContaining("no input"), expect.any(String)]);
+      for (const args of [["--prompt", "Hello"], ["--interactive"]]) expect(await start(args, input)).toEqual([1, expect.stringContaining("cannot be used in a test run"), expect.any(String)]);
+      expect(received).toEqual([]);
+    } finally { await server.stop(true); }
   });
 
   test("missing keys are reported before anything runs, and masked keys never reach a trace", async () => {
