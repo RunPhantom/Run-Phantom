@@ -203,7 +203,7 @@ export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT
     ...(unmet.length ? [`${unmet.length === 1 ? "Requirement" : "Requirements"} ${list(unmet)} of ${wanted.length} ${unmet.length === 1 ? "was" : "were"} not met.`] : []),
     ...(others.length ? [`${checks(others)} also failed.`] : []), "",
     ...(captured ? [`- Captured: ${captured}`] : []), `- Case: ${caseId ?? "ID not shown"}`, `- Run: ${run ?? "ID not shown"}`,
-    ...(experiment ? [`- Open what was expected and what was found: ${origin}/evaluations/experiments/${experiment}${caseId ? `?case=${caseId}` : ""}`, `- MCP: eval_run {"action":"get","experimentId":"${experiment}"}`] : []),
+    ...(experiment ? [`- Open what was expected and what was found: ${origin}/evaluations/experiments/${experiment}${caseId ? `?case=${caseId}` : ""}`, `- MCP: eval_run {"action":"get","experimentId":"${experiment}"${caseId ? `,"caseId":"${caseId}"` : ""}}`] : []),
     ...(run ? [`- Open the run: ${origin}/runs/${run}`, `- MCP: get_run_outline {"run_id":"${run}"}`] : []), "",
     "## First wrong step", "", text, ...(step ? ["", ...describeStep(`Tool step ${stepNumber(snapshot, step)}`, step, failed.runId, origin)] : []), "",
     "## Matching step from a good run", "",

@@ -208,6 +208,8 @@ describe("deterministic tool argument expectations", () => {
     const rule = args("any");
     const portable = parseDatasetExport({ format: "runphantom-evaluations/v1", name: "Arguments", cases: [{ name: "Refund", input: "Refund", rules: [rule] }] });
     expect(portable.cases[0].rules).toEqual([rule]);
+    expect(() => parseDatasetExport({ format: "runphantom-evaluations/v1", name: "Arguments", cases: [{ name: "Refund", input: "Refund", rules: [{ kind: "output", operation: "contains", expected: "30 days" }] }] }))
+      .toThrow('output rule has an unsupported field "expected". It can have kind, operation, value');
     const schema = EVALUATION_TOOLS.find(tool => tool.name === "eval_dataset")!.inputSchema;
     const definitions = (schema.properties!.cases as { items: { properties: { rules: { items: { oneOf: unknown[] } } } } }).items.properties.rules.items.oneOf;
     expect(definitions).toContainEqual(expect.objectContaining({ required: ["kind", "name", "path", "equals", "match"], properties: expect.objectContaining({ kind: { const: "toolArgument" }, match: expect.objectContaining({ enum: ["any", "all"] }) }) }));
