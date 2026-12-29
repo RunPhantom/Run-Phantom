@@ -11,6 +11,8 @@ export const STANDING_LIMITS = {
 export const FAILURE_LIMITS = { MAX_RUNS: 2000, MAX_GROUPS: 100, MAX_EXAMPLES: 10, MAX_MARKS: 2000 } as const;
 export const FAILURE_DAYS = [1, 7, 30] as const;
 
+/** What the judges of a check used today. `costUsd` holds the most that calls without a known cost can have cost. */
+export interface StandingJudging { calls: number; costUsd: number; unknownCostCalls: number; /** The limit that stopped a run today. */ reached?: "calls" | "cost" }
 /** `tag` changes with every edit. Sending it back refuses a save that would undo what someone else just did. */
 export interface StandingCheckView extends StandingCheck { tag: string }
 /** `missed` runs arrived while the check was on and were never checked. They are in no other count. */
@@ -31,6 +33,7 @@ export interface StandingTrendDetail extends StandingTrend {
   datedEarlier: number;
   /** When the current rules started, or null when they never changed. `earlier` counts results of older rules in this period. */
   changedAt: number | null;
+  judging?: StandingJudging;
   earlier: number;
 }
 export type UngroupedRun = { runId: string; reason: string };

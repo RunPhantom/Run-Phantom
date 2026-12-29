@@ -1,0 +1,1 @@
+ALTER TABLE `standing_checks` ADD `judging` text;

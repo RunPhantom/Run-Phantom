@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import type { Rule } from "../../../../src/evaluations/protocol";
 import { getRunFacets } from "../../api/runs";
 import { liveApi, type StandingCheck, type StandingCheckDraft, type StandingPreview } from "../../api/evaluations-f";
 import { runPath } from "../../utils/navigation";
@@ -10,6 +11,7 @@ import { Dialog, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
 import { LiveCheckRules, type LiveCheckRulesHandle } from "./LiveCheckRules";
+import { judgingDraft, LiveJudgingFields, readJudging } from "./LiveJudging";
 import { checksKey, LIVE_KEY, runs } from "./live-model";
 
 /** `check` is the one to edit, or null for a new one. */
@@ -20,7 +22,7 @@ export function LiveCheckDialog({ check, onClose, returnFocus }: { check: Standi
   return <>
     <Dialog open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="live-dialog evaluation-dialog-body max-w-2xl" title={check ? "Edit live check" : "New live check"}
-        description="It looks at every new run on this machine. It never calls a model and never contacts your agent."
+        description="It looks at every new run on this machine. It never contacts your agent, and asks a model only when you add a check that does."
         onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore} onInteractOutside={event => { if (changed) event.preventDefault(); }}>
         <CheckForm check={check} onChanged={() => setChanged(true)} onCancel={close} onSaved={onClose} />
       </DialogContent>
@@ -33,6 +35,8 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
   const queryClient = useQueryClient(), rules = useRef<LiveCheckRulesHandle>(null), nameField = useRef<HTMLInputElement>(null), errorId = useId();
   const [name, setName] = useState(check?.name ?? ""), [agent, setAgent] = useState(check?.agent ?? "");
   const [busy, setBusy] = useState<"save" | "preview" | null>(null), [error, setError] = useState(""), [preview, setPreview] = useState<StandingPreview | null>(null);
+  const [chosen, setChosen] = useState<readonly Rule[]>(check?.rules ?? []), [judging, setJudging] = useState(() => judgingDraft(check?.judging, check?.rules ?? []));
+  const asksModel = chosen.some(rule => rule.kind === "rubric"), onlyModel = asksModel && chosen.every(rule => rule.kind === "rubric");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => { request.current?.abort(); }, []);
   const facets = useQuery({ queryKey: ["run-facets", "live-checks"], queryFn: ({ signal }) => getRunFacets(signal) });
@@ -43,7 +47,8 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
     if (busy === "save") return;
     setError("");
     let draft: StandingCheckDraft;
-    try { draft = { name: name.trim() || (kind === "preview" ? "Preview" : ""), agent: agent || null, enabled: check?.enabled ?? true, rules: rules.current!.read() }; }
+    try { draft = { name: name.trim() || (kind === "preview" ? "Preview" : ""), agent: agent || null, enabled: check?.enabled ?? true, rules: rules.current!.read() };
+      const limits = readJudging(judging, draft.rules); if (limits) draft.judging = limits; }
     catch (cause) { setError((cause as Error).message); return; }
     if (!draft.name) { setError("Give this check a name."); nameField.current?.focus(); return; }
     request.current?.abort();
@@ -71,13 +76,14 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
         <option value="">Every agent</option>{agents.map(item => <option key={item} value={item}>{item}</option>)}</Select></Field>
     </div>
     <fieldset className="live-form-rules"><legend className="rp-field-label">A run passes when all of these checks pass</legend>
-      <LiveCheckRules ref={rules} initial={check?.rules ?? []} agent={agent} disabled={busy === "save"} onChange={touched} /></fieldset>
-    <div className="live-preview">
+      <LiveCheckRules ref={rules} initial={check?.rules ?? []} agent={agent} disabled={busy === "save"} onChange={next => { setChosen(next); touched(); }} /></fieldset>
+    {asksModel && <LiveJudgingFields rules={chosen} draft={judging} disabled={busy === "save"} onChange={next => { setJudging(next); setError(""); onChanged(); }} />}
+    {!onlyModel && <div className="live-preview">
       <Button type="button" variant="outline" size="sm" loading={busy === "preview"} disabled={busy === "save"} onClick={() => { void run("preview", async (draft, signal) => { setPreview(null); setPreview(await liveApi.preview(draft, signal)); }); }}>
         {busy === "preview" ? "Checking the last 100 runs" : "Try it on the last 100 runs"}</Button>
       <div role="status">{preview && <PreviewResult preview={preview} />}</div>
-    </div>
-    {check && <p className="evaluation-hint">Changing the agent or a check starts a new trend. Earlier results are not mixed in.</p>}
+    </div>}
+    {check && <p className="evaluation-hint">Changing the agent, a check or the share of the runs starts a new trend. Earlier results are not mixed in.</p>}
     {error && <p id={errorId} role="alert" className="live-form-error">{error}</p>}
     <DialogFooter>
       <Button type="button" variant="outline" disabled={busy === "save"} onClick={onCancel}>Cancel</Button>
@@ -86,8 +92,8 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
   </div>;
 }
 
-function PreviewResult({ preview: { scanned, pass, fail, inconclusive, notFinished, failingRunIds } }: { preview: StandingPreview }) {
+function PreviewResult({ preview: { scanned, pass, fail, inconclusive, notFinished, failingRunIds, withoutJudge } }: { preview: StandingPreview }) {
   if (!scanned) return <p>There are no runs of this agent yet. The check starts with the next one.</p>;
   const parts = [`${pass} pass`, `${fail} fail`, ...(inconclusive ? [`${inconclusive} could not be checked`] : []), ...(notFinished ? [`${notFinished} did not finish`] : [])];
-  return <p><strong>Of the last {runs(scanned)}: {parts.join(", ")}.</strong>{failingRunIds.length > 0 && <> <Link to={runPath(failingRunIds[0])} target="_blank" rel="noreferrer">Open the newest failure in a new tab</Link></>}</p>;
+  return <p><strong>Of the last {runs(scanned)}: {parts.join(", ")}.</strong>{failingRunIds.length > 0 && <> <Link to={runPath(failingRunIds[0])} target="_blank" rel="noreferrer">Open the newest failure in a new tab</Link></>}{withoutJudge && " The model was not asked, so only the other checks are counted."}</p>;
 }

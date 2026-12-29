@@ -60,7 +60,7 @@ test("a clear removes the content of every new table and keeps only identities a
     INSERT INTO evaluation_case_index VALUES('experiment','case','dataset',1,'fail',NULL,NULL,NULL,'run','agentRun',NULL,NULL,1,1,'${secret}','[]',1);
     INSERT INTO evaluation_judge_index VALUES('key','experiment','case',0,1);
     INSERT INTO evaluation_scenarios VALUES('scenario','${secret}',1,1); INSERT INTO evaluation_scenario_revisions VALUES('scenario',1,'h','${record}',1);
-    INSERT INTO standing_checks VALUES('check','${secret}','${secret}','[]',1,1,1,1); INSERT INTO standing_results VALUES('check',1,'run',1,'fail','${record}',1);
+    INSERT INTO standing_checks(id,name,agent,rules,enabled,revision,created_at,updated_at) VALUES('check','${secret}','${secret}','[]',1,1,1,1); INSERT INTO standing_results VALUES('check',1,'run',1,'fail','${record}',1);
     INSERT INTO failure_marks VALUES('${secret}',1); INSERT INTO evaluation_rubric_trials VALUES('trial','trial-key','completed','${record}',1);
     INSERT INTO provider_spend VALUES('spend','judge','operation','openai','gpt-4.1','settled',5,0,5,1,1);`);
   for (const status of ["running", "completed"]) {

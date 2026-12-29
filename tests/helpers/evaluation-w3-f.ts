@@ -8,6 +8,7 @@ import path from "node:path";
 import { closeDb } from "../../src/db";
 import * as extensions from "../../src/evaluations/extensions";
 import { createFExtension } from "../../src/evaluations/extensions/f";
+import type { Judge } from "../../src/evaluations/judge-consent";
 import type { EvaluationExtension } from "../../src/evaluations/extensions/types";
 import type { StandingCheckView, StandingTrendDetail } from "../../src/evaluations/standing-protocol";
 import type { Rule } from "../../src/evaluations/protocol";
@@ -43,6 +44,8 @@ export class LiveDaemon {
   now = Date.now();
   base = "";
   database!: Database;
+  /** Stands in for the provider that a model judge asks. */
+  judge: Judge | undefined;
   /** Every check takes one millisecond, however slow the machine is. */
   #elapsed = 0;
   #arrived = new Set<string>();
@@ -61,7 +64,7 @@ export class LiveDaemon {
         const timer = { at: this.now + ms, work };
         this.#timers.add(timer);
         return () => { this.#timers.delete(timer); };
-      } })]);
+      } }, this.judge)]);
     });
     ({ server: this.#server } = await createServer(0));
     spy.mockRestore();

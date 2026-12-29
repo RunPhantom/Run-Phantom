@@ -5,7 +5,7 @@ import type { JudgeConsent, RubricRule } from "./protocol";
 import { PRICE_UNKNOWN, worstCaseMicrousd, type ModelCallRequest, type SpendLedger } from "./spend";
 import { EvaluationError } from "./validation-primitives";
 
-export const COST_LIMIT_REACHED = "Cost limit reached before this check";
+export const COST_LIMIT_REACHED = "Cost limit reached before this check", CALL_LIMIT_REACHED = "Call limit reached before this check";
 export type Judge = typeof evaluateRubric;
 export const toMicrousd = (usd: number): number => Math.round(usd * 1_000_000);
 
@@ -43,7 +43,7 @@ export function consentedJudge({ spend, consent, operationId, purpose, calls, ju
 }): Judge {
   const operationCapMicrousd = toMicrousd(consent.maxCostUsd);
   const admit: NonNullable<JudgeOptions["admit"]> = ({ provider, model, promptBytes, maxOutputTokens }) => {
-    if (calls.get(operationId) >= consent.maxCalls) throw new EvaluationError("Call limit reached before this check");
+    if (calls.get(operationId) >= consent.maxCalls) throw new EvaluationError(CALL_LIMIT_REACHED);
     let settle: SettleCall = () => undefined;
     if (provider !== "local") {
       let id: string;

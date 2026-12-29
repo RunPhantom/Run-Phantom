@@ -38,7 +38,7 @@ test("live checks: a check made by keyboard tries old runs, then catches a new f
   await expect(check.getByRole("row").last()).toContainText("11");
 });
 
-test("live checks: the picker offers no model and the names of the latest run, and an unfinished check stops the save", async ({ page, request, runPhantom: { url } }) => {
+test("live checks: the picker offers the names of the latest run, and an unfinished check stops the save", async ({ page, request, runPhantom: { url } }) => {
   await captureLive(request, url, [{ id: "twice", refunds: 2 }]);
   await page.goto(live(url));
   await page.getByRole("button", { name: "New live check" }).click();
@@ -46,7 +46,6 @@ test("live checks: the picker offers no model and the names of the latest run, a
   await dialog.getByLabel("Name", { exact: true }).fill("One refund");
   await dialog.getByRole("button", { name: "Add a check" }).press("Enter");
   const picker = page.getByRole("dialog", { name: "Add a check" });
-  await expect(picker.getByRole("button", { name: /model judges/i })).toHaveCount(0);
   await page.keyboard.type("twice");
   await page.keyboard.press("Enter");
   await expect(picker).toHaveCount(0);
@@ -170,4 +169,37 @@ for (const theme of ["light", "dark"] as const) test(`live checks: long names fi
     await expect(page.getByRole("heading", { level: 1, name: "connection refused" })).toBeVisible();
     expect(await fits(page)).toBe(true);
   }
+});
+
+test("live checks: a check that asks a model needs a share, a limit and a yes, and keeps them", async ({ page, request, runPhantom: { url } }) => {
+  await captureLive(request, url, [{ id: "old" }]);
+  await page.goto(live(url));
+  await page.getByRole("button", { name: "New live check" }).click();
+  const dialog = page.getByRole("dialog", { name: "New live check" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Polite answers");
+  await expect(dialog.getByRole("group", { name: "What the model judge may do" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Add a check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /A model judges the response/ }).click();
+  const limits = dialog.getByRole("group", { name: "What the model judge may do" });
+  await dialog.getByRole("textbox", { name: /Requirement 1/ }).fill("The reply is polite");
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Tick the box" })).toBeVisible();
+  await limits.getByLabel("Runs to check").selectOption("10");
+  await limits.getByLabel("Most it may cost per day (USD)").fill("0.25");
+  await limits.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Try it on the last 100 runs" }).click();
+  await expect(dialog.getByText("The model was not asked, so only the other checks are counted.")).toBeVisible();
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); expect(await fits(page)).toBe(true); }
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog).toHaveCount(0);
+  const read = async () => (await (await request.get(`${url}/api/evaluations/standing-checks`)).json() as StandingCheck[])[0];
+  expect((await read()).judging).toEqual({ samplePercent: 10, maxCallsPerDay: 200, maxCostUsdPerDay: 0.25 });
+  const check = card(page, "Polite answers");
+  await expect(check).toContainText("A model judges 10% of the runs");
+  await expect(check).toContainText("Model judge today: $0.00 of $0.2500 and 0 of 200 calls.");
+  await check.getByRole("switch").click();
+  await expect(check.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  expect(await read()).toMatchObject({ enabled: false, judging: { samplePercent: 10 } });
+  await check.getByRole("button", { name: "Edit Polite answers" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit live check" }).getByRole("checkbox", { name: /Send .* to OpenAI/ })).toBeChecked();
 });
