@@ -237,6 +237,19 @@ function removeEmptyDir(target: string): void {
   }
 }
 
+/** Deletes folders that hold nothing but folders. */
+function removeEmptyTree(target: string): void {
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const entry of fs.readdirSync(target, { withFileTypes: true })) if (entry.isDirectory()) removeEmptyTree(path.join(target, entry.name));
+  removeEmptyDir(target);
+}
+
+/** Hooks can only be removed with the database that lists them. Without it, their entries stay and call a program that is gone. */
+function leftoverHooks(folders: Iterable<string>): string[] {
+  const files = [...new Set(folders)].flatMap(folder => [[".claude", "settings.json"], [".claude", "settings.local.json"], [".cursor", "hooks.json"], [".codex", "hooks.json"]].map(parts => path.join(folder, ...parts)));
+  return files.filter(file => { try { return /\bhooks\W+handle\W+(claude|cursor|codex)\b/.test(fs.readFileSync(file, "utf8")); } catch { return false; } });
+}
+
 function fallbackEntries(homeDir: string, cwd: string): InstallRegistryEntry[] {
   const now = new Date().toISOString();
   const entries: InstallRegistryEntry[] = [];
@@ -487,9 +500,10 @@ function removeBinary(
   homeDir: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[]; warnings: string[] },
 ): void {
-  const name = path.basename(execPath), running = realPath(execPath);
-  // From a source checkout, the running program is Bun.
-  if (!/^runphantom(\.exe)?$/i.test(name)) return;
+  const running = realPath(execPath);
+  // From a source checkout, the running program is Bun. A build has the name of its platform, such as runphantom-bun-darwin-arm64.
+  if (!/^runphantom/i.test(path.basename(execPath))) return;
+  const name = /\.exe$/i.test(execPath) ? "runphantom.exe" : "runphantom";
   const folders = new Map([[".runphantom", "bin"], [".local", "bin"]].map(parts => path.join(homeDir, ...parts)).reverse().map(folder => [realPath(folder), folder]));
   // Read before anything is deleted, because a link leads nowhere once its target is gone.
   const entries = [...folders.values()].map(folder => path.join(folder, name)).filter(present)
@@ -504,10 +518,7 @@ function removeBinary(
 }
 
 function cleanupEmptyStateDirs(homeDir: string): void {
-  for (const hooks of ["coding-hooks", "codex-hooks"].map(name => path.join(homeDir, ".runphantom", name))) {
-    if (fs.existsSync(hooks)) for (const vendor of fs.readdirSync(hooks)) removeEmptyDir(path.join(hooks, vendor));
-    removeEmptyDir(hooks);
-  }
+  for (const hooks of ["coding-hooks", "codex-hooks"]) removeEmptyTree(path.join(homeDir, ".runphantom", hooks));
   removeEmptyDir(path.join(homeDir, ".runphantom", "bin"));
   removeEmptyDir(path.join(homeDir, ".runphantom"));
 }
@@ -580,11 +591,14 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }
 
-  if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
-  else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
+  if (failures.length === 0) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
+  else warnings.push("kept the Run Phantom binary, so that you can run uninstall again");
   } finally { hold?.release(wiped || undefined); }
 
-  if (!dryRun) cleanupEmptyStateDirs(homeDir);
+  if (!dryRun) {
+    cleanupEmptyStateDirs(homeDir);
+    for (const file of leftoverHooks([homeDir, cwd, ...entries.flatMap(entry => entry.cwd ?? [])])) warnings.push(`${file} still has hooks that call Run Phantom, because the data that lists them is gone. Delete the entries with "hooks handle" in that file`);
+  }
   warnings.push(...keptData(homeDir, wipe && !daemonStopFailed && !hookCleanupFailed));
 
   return { ok: failures.length === 0, dryRun, removed, warnings, failures };

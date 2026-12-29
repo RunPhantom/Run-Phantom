@@ -100,10 +100,40 @@ test("removes the program and the link to it, and names another copy", async () 
 test("names the runs in a database that the person chose, and leaves no empty folders of hooks", async () => {
   const chosen = path.join(home, "elsewhere.db"), before = process.env.RUNPHANTOM_DB_PATH;
   const database = new Database(chosen); database.exec("CREATE TABLE runs (id TEXT)"); database.close();
-  for (const folder of [["coding-hooks", "claude"], ["codex-hooks"]]) mkdirSync(file(...folder), { recursive: true, mode: 0o700 });
+  for (const folder of [["coding-hooks", "claude"], ["coding-hooks", "cursor", "sources", "0f"], ["codex-hooks"]]) mkdirSync(file(...folder), { recursive: true, mode: 0o700 });
   process.env.RUNPHANTOM_DB_PATH = chosen;
   try { for (const wipe of [false, true]) expect((await uninstall(wipe)).warnings.join("\n")).toContain(`kept your runs and test cases in ${chosen}, which RUNPHANTOM_DB_PATH names`); }
   finally { if (before === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = before; }
   expect(existsSync(chosen)).toBe(true);
   expect(existsSync(file())).toBe(false);
+}, 60_000);
+
+test("keeps the program when something failed, so that uninstall can run again", async () => {
+  const skills = path.join(home, ".agents", "skills", "instrument-agent"), now = new Date().toISOString();
+  mkdirSync(skills, { recursive: true });
+  // A folder where the registry says a config file is, so that reading it fails on every system.
+  mkdirSync(path.join(home, ".mcp.json"));
+  writeFileSync(file("install-registry.json"), JSON.stringify({ version: 1, installs: [{ id: `local:claude-code:${home}`, agent: "claude-code", scope: "local", cwd: home, installer: "agent-install", runPhantomVersion: "1", installedAt: now, updatedAt: now }] }));
+  const failed = await uninstall(false);
+  expect(failed.ok).toBe(false);
+  expect(failed.warnings).toContain("kept the Run Phantom binary, so that you can run uninstall again");
+  expect(existsSync(file("bin", "runphantom"))).toBe(true);
+  rmSync(path.join(home, ".mcp.json"), { recursive: true });
+  expect((await uninstall(false)).ok).toBe(true);
+  expect(existsSync(file("bin", "runphantom"))).toBe(false);
+}, 60_000);
+
+test("names hooks that it cannot remove because their database is gone", async () => {
+  const settings = path.join(home, ".claude", "settings.json");
+  mkdirSync(path.dirname(settings)); writeFileSync(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "/x/runphantom", args: ["hooks", "handle", "claude"] }] }] } }, null, 2));
+  expect((await uninstall(true)).warnings.join("\n")).toContain(`${settings} still has hooks that call Run Phantom`);
+  writeFileSync(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo done" }] }] } }));
+  expect((await uninstall(true)).warnings.join("\n")).not.toContain("still has hooks");
+}, 60_000);
+
+test("a dry run writes nothing into the folder of the database", async () => {
+  const database = new Database(file("runphantom.db")); database.exec("PRAGMA journal_mode=WAL; CREATE TABLE coding_hook_installations (id TEXT); INSERT INTO coding_hook_installations VALUES ('a')"); database.close();
+  const state = () => ["runphantom.db", "runphantom.db-wal", "runphantom.db-shm"].map(name => existsSync(file(name)) ? readFileSync(file(name)).toString("base64") : null), before = state();
+  expect((await uninstall(false, true)).removed).toContain("would remove 1 owned Claude hook installations");
+  expect(state()).toEqual(before);
 }, 60_000);

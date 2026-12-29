@@ -1,7 +1,8 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { closeDb, getDbPath, getDrizzleDb } from "../db";
 import { capabilityOwnerKey } from "./capability";
 import { executeHookManagement, parseHookManagementCommand, type HookManagementCommand } from "./configuration";
@@ -136,9 +137,16 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
   finally { closeDb(); }
 }
 /** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */
+/** Opening a database the usual way can write to its folder. Only a log with changes that are not in the file yet needs that. */
+function openUntouched(file: string): Database {
+  if ((statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0) return new Database(file, { readonly: true });
+  return new Database(`${pathToFileURL(file).href}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+}
+
 export async function removeConfiguredClaudeHooks(databasePath = getDbPath(), countOnly = false): Promise<number> {
   if (!existsSync(databasePath)) return 0;
-  const db = new Database(realpathSync(databasePath), { create: false, readwrite: true });
+  const file = realpathSync(databasePath);
+  const db = countOnly ? openUntouched(file) : new Database(file, { create: false, readwrite: true });
   try {
     if (!db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='coding_hook_installations'").get()) return 0;
     const manager = new ClaudeHookManagement(new CodingHookStore(db));
