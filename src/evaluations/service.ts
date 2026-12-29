@@ -9,6 +9,7 @@ import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { shedUnreadContext } from "./agent-context";
 import { evaluateRubric, isNeverAsked } from "./judge";
+import { COST_LIMIT_REACHED } from "./judge-consent";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
@@ -38,7 +39,8 @@ function assertPortable(name: string, cases: DatasetCase[]): void {
     throw new EvaluationError("Dataset portable export exceeds the import size limit; use fewer or smaller cases", 413);
   }
 }
-function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
+const NOT_STARTED = "Pending evaluation";
+function pending(rule: Rule, reason = NOT_STARTED): RuleResult {
   return boundRuleResult({ status: "inconclusive", source: rule.kind === "rubric" ? "llm" : "code",
     evaluatorVersion: evaluatorVersion(rule), score: null, reason,
     actual: null, expected: rule, spanIds: [], redacted: false, truncated: false });
@@ -81,10 +83,11 @@ const measureCase: MeasureCase = (left, right) => {
 /** A request that already left was paid for, whatever stopped the check. */
 const stopped = (rule: Rule, reason: string, { sent, usage }: RuleResult): RuleResult => boundRuleResult({ ...pending(rule, reason),
   ...(sent ? { sent } : {}), ...(sent && usage ? { usage: unavailableJudgeUsage(usage.provider, usage.model, NO_ANSWER_RECORDED) } : {}) });
-function finishUnstarted(experiment: Experiment, completedChecks: number, reason: string, cancelled: boolean): void {
-  let index = 0;
+/** Judges answer in any order, so a count cannot say which checks are done. A check that waits, or whose request is still out, keeps this reason. */
+const unfinished = ({ status, reason }: RuleResult): boolean => status === "inconclusive" && reason === NOT_STARTED;
+function finishUnstarted(experiment: Experiment, reason: string, cancelled: boolean): void {
   for (const result of experiment.results) result.checks = result.checks.map((check, position) =>
-    index++ < completedChecks ? check : stopped(result.case.rules[position], reason, check));
+    unfinished(check) ? stopped(result.case.rules[position], reason, check) : check);
   experiment.status = cancelled ? "cancelled" : "completed";
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
@@ -113,6 +116,7 @@ export interface PreparedExperiment extends JudgeChoice {
   notBefore?: number;
 }
 const MAX_QUEUED = 20;
+const JUDGES_AT_ONCE = 4;
 
 export class EvaluationService {
   private jobs = new Map<string, Job>();
@@ -128,7 +132,7 @@ export class EvaluationService {
     // Recover persisted work without repeating a possibly paid provider request.
     for (const { id } of store.activeExperiments()) {
       const record = store.getExperimentRecord(id);
-      finishUnstarted(record.experiment, record.completedChecks, "Interrupted by daemon restart", false);
+      finishUnstarted(record.experiment, "Interrupted by daemon restart", false);
       store.updateExperiment(record.experiment, record.token, record.completedChecks);
     }
   }
@@ -311,9 +315,10 @@ export class EvaluationService {
     try {
       const experiment = store.getExperiment(id); experiment.status = "running";
       if (!store.updateExperiment(experiment, job.token, completedChecks)) return;
-      for (const result of experiment.results) for (let i = 0; i < result.case.rules.length; i++) {
+      const waiting = experiment.results.flatMap(result => result.case.rules.map((rule, i) => ({ result, rule, i }))), asking = new Set<Promise<RuleResult>>();
+      const work = async (): Promise<void> => { for (let next = waiting.shift(); next; next = waiting.shift()) {
         if (!this.valid(id, job)) return;
-        const rule = result.case.rules[i];
+        const { result, rule, i } = next;
         let check: RuleResult;
         const kept = job.finishedChecks?.get(result.caseId)?.[i];
         if (result.inputMatch !== "match") check = pending(rule, unmatched(result));
@@ -329,9 +334,15 @@ export class EvaluationService {
             finally { if (!stored) result.checks[i] = before; }
             if (!stored) throw new EvaluationError("This experiment has ended");
           };
+          const ask = async (): Promise<RuleResult> => {
+            const asked = job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal, onSend, ...(result.case.expectedAnswer ? { expectedAnswer: result.case.expectedAnswer } : {}) });
+            asking.add(asked);
+            try { return await asked; } finally { asking.delete(asked); }
+          };
           try {
-            check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
-              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal, onSend, ...(result.case.expectedAnswer ? { expectedAnswer: result.case.expectedAnswer } : {}) });
+            check = (job.reuse ? this.hooks.reuse?.(rule, result) : null) ?? await ask();
+            // Every request that is out holds the most it can cost. Its real cost is far lower, so there may be room again once it is known.
+            while (check.reason === COST_LIMIT_REACHED && !check.sent && asking.size && this.valid(id, job)) { await Promise.race([...asking].map(other => other.catch(() => null))); check = await ask(); }
           }
           catch { check = stopped(rule, "Model judge could not produce a usable result", result.checks[i]); }
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
@@ -341,15 +352,19 @@ export class EvaluationService {
         if ((!job.frozenCaseIds || rule.kind === "rubric") && !store.updateExperiment(experiment, job.token, completedChecks)) return;
         // Yield between persisted checks so cancellation and other daemon requests remain responsive.
         await new Promise<void>((resolve) => setImmediate(resolve));
-      }
+      } };
+      // A local model answers one question at a time, and the others would only run into their time limit.
+      const local = waiting.some(({ rule }) => rule.kind === "rubric" && rule.provider === "local");
+      await Promise.all(Array.from({ length: local ? 1 : JUDGES_AT_ONCE }, work));
       if (!this.valid(id, job)) return;
       experiment.status = "completed"; experiment.completedAt = Date.now(); aggregate(experiment);
       store.updateExperiment(experiment, job.token, completedChecks);
     } catch {
       if (this.valid(id, job)) {
+        job.abort.abort();
         try {
           const record = store.getExperimentRecord(id);
-          finishUnstarted(record.experiment, record.completedChecks, "Evaluation interrupted by an internal error", false);
+          finishUnstarted(record.experiment, "Evaluation interrupted by an internal error", false);
           store.updateExperiment(record.experiment, job.token, record.completedChecks);
         } catch { /* A clear may have removed the row. Never recreate it. */ }
       }
@@ -360,7 +375,7 @@ export class EvaluationService {
     if (record.experiment.status === "completed" || record.experiment.status === "cancelled") return record.experiment;
     const job = this.jobs.get(id);
     if (job) { clearTimeout(job.timer); job.abort.abort(); this.jobs.delete(id); }
-    finishUnstarted(record.experiment, record.completedChecks, "Cancelled before all checks completed", true);
+    finishUnstarted(record.experiment, "Cancelled before all checks completed", true);
     store.updateExperiment(record.experiment, record.token, record.completedChecks);
     return record.experiment;
   }

@@ -243,6 +243,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **Judges answer four at a time.** An experiment asks a hosted model about up
+  to four cases at once, so its results are there in about a third of the
+  time. The call and cost limits hold as before. A local model still gets one
+  question at a time.
+- **The model is in the name of a prompt run,** so the experiments of one prompt
+  with several models can be told apart.
 - **Workspace layout.** A header holds the palette, the theme toggle and the
   Ask button (Cmd/Ctrl+J). The sidebar is grouped into Debug, Improve and Ship,
   with counts for runs, saved runs and review drafts, and Home comes first.
