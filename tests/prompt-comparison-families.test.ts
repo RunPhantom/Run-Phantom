@@ -6,9 +6,10 @@ import { comparisonRate, estimateComparisonUsage, reserveComparisonAttempt } fro
 
 const options = { maxOutputTokens: 128, temperature: 0.2 };
 test("full-model roster freezes explicit compatible request families and refuses budget-model substitution", () => {
-  expect(COMPARISON_MODELS.map(value => value.model)).toEqual(["gpt-5.4", "gpt-4.1", "claude-opus-4-6", "claude-sonnet-4-6", "gpt-6.1-terra", "claude-sonnet-5-5"]);
+  expect(COMPARISON_MODELS.map(value => value.model)).toEqual(["gpt-5.4", "gpt-4.1", "claude-opus-4-6", "claude-sonnet-4-6", "gpt-6.1-terra", "claude-sonnet-5-5",
+    "gpt-6.3-astra", "gpt-6-luna", "gpt-5.4-nano", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]);
   const template = "Literal {{topic}}", promptId = randomUUID(), families = [];
-  for (const targets of [COMPARISON_MODELS.slice(0, 4), COMPARISON_MODELS.slice(4)]) {
+  for (const targets of [COMPARISON_MODELS.slice(0, 4), COMPARISON_MODELS.slice(4, 8), COMPARISON_MODELS.slice(8)]) {
     const input = parseComparisonRequest({ operationKey: randomUUID(), promptId, revision: 1, variables: { topic: "$& {{literal}}" }, targets, options, operationBudgetMicrousd: 1000000, expectedGeneration: 1 });
     const frozen = freezeComparisonRequest(input, { id: promptId, revision: 1, name: "Family", template, templateSha256: createHash("sha256").update(template).digest("hex"), variableNames: ["topic"], policy: "literal-v1", createdAt: 1 });
     expect(Object.isFrozen(frozen.families)).toBe(true); families.push(...frozen.families);
@@ -17,7 +18,9 @@ test("full-model roster freezes explicit compatible request families and refuses
     { provider: "openai", model: "gpt-5.4", reasoningEffort: "none", temperature: "requested", tier: "default" }, { provider: "openai", model: "gpt-4.1", reasoningEffort: null, temperature: "requested" },
     { provider: "anthropic", model: "claude-opus-4-6", thinking: "disabled", temperature: "requested", tier: "standard_only", inferenceGeo: "global" }, { provider: "anthropic", model: "claude-sonnet-4-6", thinking: "disabled", temperature: "requested", tier: "standard_only", inferenceGeo: "global" },
     { provider: "openai", model: "gpt-6.1-terra", reasoningEffort: "medium", thinking: null, temperature: "provider_default", tier: "default" },
-    { provider: "anthropic", model: "claude-sonnet-5-5", reasoningEffort: null, thinking: "between_tools", temperature: "provider_default", tier: "standard_only", inferenceGeo: "global" }]);
+    { provider: "anthropic", model: "claude-sonnet-5-5", reasoningEffort: null, thinking: "between_tools", temperature: "provider_default", tier: "standard_only", inferenceGeo: "global" },
+    { model: "gpt-6.3-astra", reasoningEffort: "medium", temperature: "provider_default" }, { model: "gpt-6-luna", reasoningEffort: "none", temperature: "requested" }, { model: "gpt-5.4-nano", reasoningEffort: "none", temperature: "requested" },
+    ...["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"].map(model => ({ model, thinking: "adaptive", temperature: "provider_default" }))]);
   expect(() => parseComparisonRequest({ operationKey: randomUUID(), promptId, revision: 1, variables: {}, targets: COMPARISON_MODELS.slice(0, 5), options, operationBudgetMicrousd: 1000000, expectedGeneration: 1 })).toThrow();
   for (const model of ["gpt-4.1-mini", "claude-haiku-4-5-20251001", "unknown-model", "gpt-6.1", "gpt-6.1-terra-2026-11-01", "claude-sonnet-5"]) expect(() => comparisonRate({ provider: model.startsWith("claude") ? "anthropic" : "openai", model })).toThrow();
   expect(() => comparisonRate({ provider: "anthropic", model: "gpt-6.1-terra" })).toThrow();
@@ -110,4 +113,23 @@ test("native GPT5.4 context threshold and missing/conflicting cache observations
       if (expected === "unavailable") expect(cost.estimate.totalUsd).toBeNull();
     } finally { await server.stop(true); }
   }
+});
+
+test("a newer Claude model is asked without a temperature, its thinking is left out and its whole prompt decides the price", async () => {
+  let body: Record<string, unknown> = {};
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    body = await request.json() as Record<string, unknown>;
+    return Response.json({ model: body.model, content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text: "Output" }], stop_reason: "end_turn",
+      usage: { input_tokens: 30, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens_details: { thinking_tokens: 12 }, service_tier: "standard", inference_geo: "global" } });
+  } });
+  try {
+    const client = createComparisonProviderClient({ credentials: { anthropic: "fixture-token" }, transport: (_url, init) => fetch(server.url, init), provenance: "controlled-http-fixture" });
+    for (const [model, usd] of [["claude-haiku-5-5", (30 * 0.1 + 20 * 0.5) / 1e6], ["claude-opus-5-6", (30 * 4 + 20 * 20) / 1e6]] as const) {
+      const target = { provider: "anthropic", model } as const, result = await client.execute({ target, compiled: "Frozen", options, signal: new AbortController().signal });
+      expect(body).toEqual({ model, messages: [{ role: "user", content: "Frozen" }], max_tokens: 128, stream: false, thinking: { type: "adaptive" }, output_config: { effort: "low" }, service_tier: "standard_only", inference_geo: "global" });
+      expect(result.output).toBe("Output");
+      expect(result.usage.reasoningTokens).toBe(12);
+      expect(estimateComparisonUsage(target, result.usage).estimate.totalUsd).toBeCloseTo(usd, 12);
+    }
+  } finally { await server.stop(true); }
 });

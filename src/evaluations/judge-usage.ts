@@ -34,6 +34,9 @@ export function measureJudgeUsage(provider: JudgeUsage["provider"], model: strin
   let target;
   try { target = comparisonTarget({ provider, model }); }
   catch { return listPricedJudgeUsage(usage); }
+  // A judge does not ask for a tier, and a reply that names none is billed at the list price.
+  const { service_tier: tier, usage: reported } = envelope as { service_tier?: unknown; usage: { service_tier?: unknown } };
+  if ((reported.service_tier ?? tier) === undefined) return listPricedJudgeUsage(usage);
   const { estimate } = estimateComparisonUsage(target, source);
   if (estimate.coverage !== "complete" || estimate.totalUsd === null || !Number.isFinite(estimate.totalUsd)) {
     return { ...usage, rateRevision: estimate.rateRevision?.revision ?? null, costUnavailableReason: estimate.reasons[0] ?? "Cost could not be estimated" };

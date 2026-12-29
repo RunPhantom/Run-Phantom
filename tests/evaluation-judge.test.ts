@@ -108,6 +108,15 @@ describe.serial("bounded optional model judges", () => {
     }
   });
 
+  test("gpt-6.3-astra judges with the request that its saved results were made with", async () => {
+    let body: Record<string, unknown> = {};
+    await evaluateRubric({ ...openaiRule, model: "gpt-6.3-astra" }, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {
+      body = JSON.parse(String(init.body));
+      return reply("openai", { score: 1, reason: "Correct." });
+    }) });
+    expect(Object.keys(body)).toEqual(["model", "max_completion_tokens", "response_format", "messages"]);
+  });
+
   test("gpt-6.1-terra judges at medium reasoning with room for reasoning tokens and no sampling parameters", async () => {
     let calls = 0;
     const result = await evaluateRubric({ ...openaiRule, model: "gpt-6.1-terra" }, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {
@@ -120,6 +129,21 @@ describe.serial("bounded optional model judges", () => {
     }) });
     expect(calls).toBe(1);
     expect(result).toMatchObject({ status: "pass", score: 0.95 });
+  });
+
+  test.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-9"])("%s judges without a temperature, and its thinking is not taken for the answer", async model => {
+    const requirement = { requirements: [{ id: "a", text: "The reply is polite." }], threshold: 1 } as const;
+    for (const [rule, answer] of [[anthropicRule, { score: 1, reason: "Correct." }], [{ ...anthropicRule, ...requirement }, { requirements: [{ id: "R1", note: "Polite.", step: 0, met: "yes" }] }]] as const) {
+      let body: Record<string, unknown> = {};
+      const result = await evaluateRubric({ ...rule, model }, snapshot(), snapshot().input, { fetch: fetchStub((_url, init) => {
+        body = JSON.parse(String(init.body));
+        return Response.json({ type: "message", role: "assistant", model, stop_reason: "end_turn", usage: { input_tokens: 80, output_tokens: 40 },
+          content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text: JSON.stringify(answer) }] });
+      }) });
+      expect(result).toMatchObject({ status: "pass", score: 1 });
+      expect(body).toMatchObject({ max_tokens: 4096, thinking: { type: "adaptive" }, output_config: { effort: "low", format: { type: "json_schema" } } });
+      expect(body).not.toHaveProperty("temperature");
+    }
   });
 
   test("claude-sonnet-5-5 judges without temperature and with its lowest thinking setting", async () => {

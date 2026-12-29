@@ -1,6 +1,7 @@
 import { strictEvidenceJson } from "../evaluations/evidence-reader/json";
 import { readerLimits } from "../evaluations/evidence-reader/limits";
 import { COMPARISON_LIMITS, comparisonJson, comparisonTarget, comparisonFamily, type ComparisonOptions, type ComparisonProvider, type ComparisonTarget } from "./comparison-protocol";
+import { ADAPTIVE_THINKING, isThinkingBlock } from "./comparison-types";
 import { promptInteger, promptText } from "./protocol";
 import type { ComparisonUsage } from "./spend-ledger";
 
@@ -24,16 +25,22 @@ const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ComparisonProviderError("invalid_response", true);
   return value as Record<string, unknown>;
 };
+/** Claude reports what it read from and wrote to the cache beside the input. The length of the prompt, which can decide the price, is all three. */
+function claudePromptTokens(usage: Record<string, unknown>): number | undefined {
+  const parts = [usage.input_tokens, usage.cache_read_input_tokens ?? 0, usage.cache_creation_input_tokens ?? 0];
+  return parts.every((part): part is number => typeof part === "number" && Number.isSafeInteger(part) && part >= 0) ? parts.reduce((sum, part) => sum + part, 0) : undefined;
+}
 /** Maps an official Chat Completions or Messages envelope's usage block to comparison usage; absent fields stay undefined. */
 export function providerResponseUsage(provider: ComparisonProvider, raw: Record<string, unknown>): ComparisonUsage {
   const usage = raw.usage === undefined ? {} : object(raw.usage);
   const promptDetails = provider === "openai" && usage.prompt_tokens_details !== undefined ? object(usage.prompt_tokens_details) : undefined;
   const cached = promptDetails ? promptDetails.cached_tokens : usage.cache_read_input_tokens;
-  const reasoning = provider === "openai" && usage.completion_tokens_details !== undefined ? object(usage.completion_tokens_details).reasoning_tokens : undefined;
+  const outputDetails = provider === "openai" ? usage.completion_tokens_details : usage.output_tokens_details;
+  const reasoning = outputDetails == null ? undefined : object(outputDetails)[provider === "openai" ? "reasoning_tokens" : "thinking_tokens"];
   const observedTier = usage.service_tier ?? raw.service_tier;
   const tier = provider === "openai" ? observedTier === "default" ? "standard" : observedTier ?? "unknown"
     : observedTier === "standard" && usage.inference_geo === "global" ? "standard" : "unknown";
-  const contextTokens = provider === "openai" && typeof usage.prompt_tokens === "number" && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0 && typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && cached <= usage.prompt_tokens ? usage.prompt_tokens : undefined;
+  const contextTokens = provider === "anthropic" ? claudePromptTokens(usage) : provider === "openai" && typeof usage.prompt_tokens === "number" && Number.isSafeInteger(usage.prompt_tokens) && usage.prompt_tokens >= 0 && typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && cached <= usage.prompt_tokens ? usage.prompt_tokens : undefined;
   return { model: raw.model,
     inputTokens: provider === "openai" ? usage.prompt_tokens : usage.input_tokens, outputTokens: provider === "openai" ? usage.completion_tokens : usage.output_tokens,
     cacheReadTokens: cached, cacheWriteTokens: provider === "openai" ? promptDetails?.cache_write_tokens : usage.cache_creation_input_tokens, reasoningTokens: reasoning, tier, contextTokens };
@@ -83,7 +90,7 @@ export function createComparisonProviderClient(client: ClientOptions = {}) {
       const family = comparisonFamily(target);
       const temperature = family.temperature === "requested" ? { temperature: input.options.temperature } : {};
       const body = target.provider === "openai" ? { model: target.model, messages: [{ role: "user", content: compiled }], max_completion_tokens: outputTokens, ...temperature, stream: false, store: false, service_tier: "default", ...(family.reasoningEffort ? { reasoning_effort: family.reasoningEffort } : {}) }
-        : { model: target.model, messages: [{ role: "user", content: compiled }], max_tokens: outputTokens, ...temperature, stream: false, thinking: { type: family.thinking }, service_tier: "standard_only", inference_geo: "global" };
+        : { model: target.model, messages: [{ role: "user", content: compiled }], max_tokens: outputTokens, ...temperature, stream: false, ...(family.thinking === "adaptive" ? { thinking: ADAPTIVE_THINKING.thinking, output_config: { effort: ADAPTIVE_THINKING.effort } } : { thinking: { type: family.thinking } }), service_tier: "standard_only", inference_geo: "global" };
       const headers: Record<string, string> = target.provider === "openai" ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
         : { "Content-Type": "application/json", "x-api-key": token, "anthropic-version": "2023-06-01" };
       let sent = false;
@@ -100,7 +107,7 @@ export function createComparisonProviderClient(client: ClientOptions = {}) {
           output = message.content; finishReason = String(choice.finish_reason);
         } else {
           if (!Array.isArray(raw.content) || raw.content.length > 16 || !["end_turn", "max_tokens", "stop_sequence"].includes(String(raw.stop_reason))) throw new ComparisonProviderError("invalid_response", true);
-          output = raw.content.map(value => { const content = object(value); if (content.type !== "text" || typeof content.text !== "string") throw new ComparisonProviderError("invalid_response", true); return content.text; }).join(""); finishReason = String(raw.stop_reason);
+          output = raw.content.filter(value => !isThinkingBlock(value)).map(value => { const content = object(value); if (content.type !== "text" || typeof content.text !== "string") throw new ComparisonProviderError("invalid_response", true); return content.text; }).join(""); finishReason = String(raw.stop_reason);
         }
         // The store retains a shortened prefix when an answer outgrows one attempt payload; the response bound applies here.
         try { output = promptText(output, COMPARISON_LIMITS.providerResponseBytes); }

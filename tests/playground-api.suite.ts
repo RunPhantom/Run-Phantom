@@ -462,8 +462,8 @@ describe.serial("GET /api/playground/models", () => {
     delete process.env.ANTHROPIC_API_KEY;
     const body = await (await fetch(`${base}/api/playground/models`)).json() as { providers: Array<{ id: string; configured: boolean; keySource: string | null; keyEnvVar: string | null; models: Array<{ id: string }> }>; limits: { maxOutputTokens: number } };
     expect(body.providers.map(item => [item.id, item.configured, item.keySource, item.keyEnvVar, item.models.map(model => model.id)])).toEqual([
-      ["openai", true, "env", "OPENAI_API_KEY", ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-4.1-mini", "gpt-4o-mini"]],
-      ["anthropic", false, null, null, ["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-sonnet-5-5"]],
+      ["openai", true, "env", "OPENAI_API_KEY", ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-6-luna", "gpt-4.1-mini", "gpt-4o-mini"]],
+      ["anthropic", false, null, null, ["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]],
       ["gemini", true, "env", "GEMINI_API_KEY", ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]],
     ]);
     expect(body.limits.maxOutputTokens).toBe(8192);

@@ -5,8 +5,9 @@ confirm **Run comparison**. The saved revision and literal variables are frozen;
 unsaved editor changes are excluded. Merely opening history, compiling or
 exporting never submits a provider request.
 
-The closed standard text roster contains GPT-5.4, GPT-4.1, GPT-6.1 Terra, Claude
-Opus 4.6, Claude Sonnet 4.6 and Claude Sonnet 5.5. Each target retains its own queued, running or terminal state,
+The models are GPT-6.3 Astra, GPT-6.1 Terra, GPT-6 Luna, GPT-5.4, GPT-5.4 nano and
+GPT-4.1, and Claude Opus 5.6 and 4.6, Sonnet 5.6, 5.5 and 4.6, and Haiku 5.5. Models
+that accept no temperature run with the setting of their provider. Each target retains its own queued, running or terminal state,
 reason, plain text output when available, observed usage, frozen rate reference
 and accounting record. A failure, timeout or cancellation preserves every
 requested row. Provider invoices and account balances are unavailable.

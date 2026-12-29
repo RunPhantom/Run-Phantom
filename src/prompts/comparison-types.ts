@@ -9,9 +9,11 @@ export const COMPARISON_MODELS = Object.freeze([
   Object.freeze({ provider: "openai", model: "gpt-5.4" }), Object.freeze({ provider: "openai", model: "gpt-4.1" }),
   Object.freeze({ provider: "anthropic", model: "claude-opus-4-6" }), Object.freeze({ provider: "anthropic", model: "claude-sonnet-4-6" }),
   Object.freeze({ provider: "openai", model: "gpt-6.1-terra" }), Object.freeze({ provider: "anthropic", model: "claude-sonnet-5-5" }),
+  Object.freeze({ provider: "openai", model: "gpt-6.3-astra" }), Object.freeze({ provider: "openai", model: "gpt-6-luna" }), Object.freeze({ provider: "openai", model: "gpt-5.4-nano" }),
+  Object.freeze({ provider: "anthropic", model: "claude-opus-5-6" }), Object.freeze({ provider: "anthropic", model: "claude-sonnet-5-6" }), Object.freeze({ provider: "anthropic", model: "claude-haiku-5-5" }),
 ] as const);
 export interface ComparisonModelSettings {
-  readonly reasoningEffort: "none" | "medium" | null; readonly thinking: "disabled" | "between_tools" | null; readonly temperature: "requested" | "provider_default";
+  readonly reasoningEffort: "none" | "medium" | null; readonly thinking: "disabled" | "between_tools" | "adaptive" | null; readonly temperature: "requested" | "provider_default";
 }
 /**
  * gpt-6.1-terra only accepts the default temperature (1) once reasoning is on, and claude-sonnet-5-5 rejects any
@@ -19,11 +21,23 @@ export interface ComparisonModelSettings {
  * when no tools are sent (developers.openai.com/api/docs/models/gpt-6.1-terra, platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5).
  */
 export function comparisonModelSettings(target: ComparisonTarget): ComparisonModelSettings {
-  if (target.provider === "anthropic") return target.model === "claude-sonnet-5-5"
-    ? { reasoningEffort: null, thinking: "between_tools", temperature: "provider_default" } : { reasoningEffort: null, thinking: "disabled", temperature: "requested" };
-  return target.model === "gpt-6.1-terra" ? { reasoningEffort: "medium", thinking: null, temperature: "provider_default" }
-    : { reasoningEffort: target.model === "gpt-5.4" ? "none" : null, thinking: null, temperature: "requested" };
+  if (target.provider === "anthropic") return target.model === "claude-sonnet-5-5" ? { reasoningEffort: null, thinking: "between_tools", temperature: "provider_default" }
+    : claudeTakesTemperature(target.model) ? { reasoningEffort: null, thinking: "disabled", temperature: "requested" }
+      : { reasoningEffort: null, thinking: "adaptive", temperature: "provider_default" };
+  return target.model === "gpt-6.1-terra" || target.model === "gpt-6.3-astra" ? { reasoningEffort: "medium", thinking: null, temperature: "provider_default" }
+    : { reasoningEffort: ["gpt-5.4", "gpt-5.4-nano", "gpt-6-luna"].includes(target.model) ? "none" : null, thinking: null, temperature: "requested" };
 }
+/**
+ * Every Claude model from Opus 4.7 on answers HTTP 400 to a temperature, and Opus 5.6 and Sonnet 5.6 to `thinking: disabled` as well.
+ * All of them take adaptive thinking (each was called on 2026-12-30). Only the older names are listed, so a newer model works unseen.
+ */
+function claudeTakesTemperature(model: string): boolean {
+  return /^claude-(?:[23]|instant|(?:opus|sonnet|haiku)-4(?:-[0-6])?(?:-\d{8})?$)/.test(model);
+}
+/** Newer Claude models may answer with their thinking before the text. */
+export const isThinkingBlock = (block: unknown): boolean => typeof block === "object" && block !== null && "type" in block && (block.type === "thinking" || block.type === "redacted_thinking");
+/** The lowest effort, because these answers are short and thinking is billed as output. */
+export const ADAPTIVE_THINKING = Object.freeze({ thinking: Object.freeze({ type: "adaptive" }), effort: "low" });
 export interface ComparisonOptions { readonly maxOutputTokens: number; readonly temperature: number }
 export interface ComparisonRequest {
   readonly operationKey: string; readonly promptId: string; readonly revision: number; readonly variables: Readonly<Record<string, string>>;

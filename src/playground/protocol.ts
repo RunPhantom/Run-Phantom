@@ -6,7 +6,7 @@ export interface PlaygroundModel {
   provider: PlaygroundProvider;
   model: string;
   label: string;
-  /** False where the provider rejects the parameter: Claude 5.5 models ("`temperature` is deprecated for this model", HTTP 400). */
+  /** False where the provider rejects the parameter: GPT-6 while it reasons, and Claude 5.5 and 5.6 models ("`temperature` is deprecated for this model", HTTP 400). */
   temperature: boolean;
   maxTemperature: number;
   reasoningEffort: boolean;
@@ -18,11 +18,14 @@ const model = (provider: PlaygroundProvider, id: string, label: string, options:
 export const PLAYGROUND_MODELS: readonly PlaygroundModel[] = Object.freeze([
   model("openai", "gpt-5.4-nano", "GPT-5.4 nano", { reasoningEffort: true }),
   model("openai", "gpt-5.4-mini", "GPT-5.4 mini", { reasoningEffort: true }),
+  model("openai", "gpt-6-luna", "GPT-6 Luna", { temperature: false, reasoningEffort: true }),
   model("openai", "gpt-4.1-mini", "GPT-4.1 mini"),
   model("openai", "gpt-4o-mini", "GPT-4o mini"),
   model("anthropic", "claude-haiku-4-5-20251001", "Claude Haiku 4.5", { maxTemperature: 1 }),
   model("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5", { temperature: false, maxTemperature: 1 }),
   model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", { temperature: false, maxTemperature: 1 }),
+  model("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6", { temperature: false, maxTemperature: 1 }),
+  model("anthropic", "claude-opus-5-6", "Claude Opus 5.6", { temperature: false, maxTemperature: 1 }),
   model("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash"),
   model("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash"),
   model("gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),

@@ -15,7 +15,7 @@ interface View { key: string; capabilities: ComparisonCapabilities; page: Compar
 const pending = (receipt: ComparisonReceipt | null) => !!receipt?.attempts.some(attempt => ["queued", "running"].includes(attempt.status));
 const settingsLabel = (target: { provider: "openai" | "anthropic"; model: string }) => {
   const settings = comparisonModelSettings(target);
-  return [settings.reasoningEffort === "medium" ? "reasoning medium" : "standard text", settings.temperature === "provider_default" ? "provider temperature" : null].filter(Boolean).join(" · ");
+  return [settings.reasoningEffort === "medium" ? "reasoning medium" : settings.thinking === "adaptive" ? "thinks when needed" : "standard text", settings.temperature === "provider_default" ? "provider temperature" : null].filter(Boolean).join(" · ");
 };
 const usd = (microusd: number) => `$${(microusd / 1000000).toFixed(6)}`;
 const outcomes: Record<string, string> = {

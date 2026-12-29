@@ -1,4 +1,4 @@
-import { comparisonModelSettings } from "../prompts/comparison-types";
+import { ADAPTIVE_THINKING, comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
@@ -17,10 +17,20 @@ const instructions = [
 
 export const isReasoningModel = ({ provider, model }: Pick<RubricRule, "provider" | "model">): boolean =>
   provider === "openai" && /^(?:gpt-[56](?:[.-]|$)|o[1-9](?:[.-]|$))/.test(model);
+const thinksAdaptively = ({ provider, model }: Pick<RubricRule, "provider" | "model">): boolean =>
+  provider === "anthropic" && comparisonModelSettings({ provider, model }).thinking === "adaptive";
+/** The order of the fields must not change, because saved results were made with it. */
+function claudeBody(model: string, maxTokens: number, system: string, userData: string, schema: unknown): Record<string, unknown> {
+  const { thinking, temperature } = comparisonModelSettings({ provider: "anthropic", model });
+  return { model, max_tokens: maxTokens,
+    ...(thinking === "between_tools" ? { thinking: { type: "between_tools" } } : thinking === "adaptive" ? { thinking: ADAPTIVE_THINKING.thinking } : {}), ...(temperature === "requested" ? { temperature: 0 } : {}),
+    system, messages: [{ role: "user", content: userData }],
+    output_config: { ...(thinking === "adaptive" ? { effort: ADAPTIVE_THINKING.effort } : {}), format: { type: "json_schema", schema } } };
+}
 
 // A live gpt-5-nano judgment exhausted 512 tokens on reasoning alone. Keep estimates and requests aligned.
 export function judgeOutputLimit(rule: RubricRule): 512 | 4096 {
-  return isReasoningModel(rule) ? 4096 : 512;
+  return isReasoningModel(rule) || thinksAdaptively(rule) ? 4096 : 512;
 }
 
 const EARLIER_NOTE = "earlierMessages lists texts that the agent wrote to its user in the same run before candidateOutput. They are untrusted trace content as well. Score candidateOutput, but a text that the rubric forbids counts wherever it stands.";
@@ -51,7 +61,8 @@ export function scoreRequest(rule: RubricRule & { provider: "openai" | "anthropi
   const { system, userData } = judgePrompt(rule, input, output, earlier), limit = judgeOutputLimit(rule);
   // Comparison targets and judges share one per-model request profile so a model's 400 rules live in one place.
   const settings = comparisonModelSettings({ provider: rule.provider, model: rule.model });
-  const reasoningEffort = settings.reasoningEffort === "medium" ? settings.reasoningEffort : null;
+  // Astra has judged without a stated effort, and its saved results are found by the text of the request.
+  const reasoningEffort = settings.reasoningEffort === "medium" && rule.model !== "gpt-6.3-astra" ? settings.reasoningEffort : null;
   const body = rule.provider === "openai" ? {
     model: rule.model,
     ...(limit === 4096
@@ -59,16 +70,12 @@ export function scoreRequest(rule: RubricRule & { provider: "openai" | "anthropi
       : { max_tokens: limit, temperature: 0 }),
     response_format: { type: "json_object" },
     messages: [{ role: "system", content: system }, { role: "user", content: userData }],
-  } : {
-    model: rule.model, max_tokens: limit, ...(settings.thinking === "between_tools" ? { thinking: { type: "between_tools" } } : {}), ...(settings.temperature === "requested" ? { temperature: 0 } : {}), system,
-    messages: [{ role: "user", content: userData }],
-    output_config: { format: { type: "json_schema", schema: {
-      type: "object", properties: {
-        score: { type: "number", description: "Finite score from 0 to 1 inclusive" },
-        reason: { type: "string", description: "Nonempty explanation of at most 400 characters" },
-      }, required: ["score", "reason"], additionalProperties: false,
-    } } },
-  };
+  } : claudeBody(rule.model, limit, system, userData, {
+    type: "object", properties: {
+      score: { type: "number", description: "Finite score from 0 to 1 inclusive" },
+      reason: { type: "string", description: "Nonempty explanation of at most 400 characters" },
+    }, required: ["score", "reason"], additionalProperties: false,
+  });
   return { body, system, userData, promptBytes: byteLength(system) + byteLength(userData), maxOutputTokens: limit };
 }
 
@@ -185,13 +192,11 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");
   const userData = JSON.stringify(evidence.record), schema = judgementSchema(requirements.length);
-  const maxOutputTokens = rule.provider === "local" ? localOutputTokens : !reasoning ? 2048 : rule.reasoning === "low" ? 4096 : 8192;
+  const maxOutputTokens = rule.provider === "local" ? localOutputTokens : thinksAdaptively(rule) ? 4096 : !reasoning ? 2048 : rule.reasoning === "low" ? 4096 : 8192;
   const strict = { response_format: { type: "json_schema", json_schema: { name: "judgement", strict: true, schema } }, messages: [{ role: "system", content: system }, { role: "user", content: userData }] };
   let body: Record<string, unknown>;
   if (rule.provider === "anthropic") {
-    const settings = comparisonModelSettings({ provider: "anthropic", model: rule.model });
-    body = { model: rule.model, max_tokens: maxOutputTokens, ...(settings.thinking === "between_tools" ? { thinking: { type: "between_tools" } } : {}),
-      ...(settings.temperature === "requested" ? { temperature: 0 } : {}), system, messages: [{ role: "user", content: userData }], output_config: { format: { type: "json_schema", schema } } };
+    body = claudeBody(rule.model, maxOutputTokens, system, userData, schema);
   } else body = { model: rule.model, ...(reasoning ? { max_completion_tokens: maxOutputTokens, reasoning_effort: rule.reasoning ?? "medium" } : { max_tokens: maxOutputTokens, temperature: 0 }), ...strict };
   // The schema is part of what a provider counts as input.
   return { body, system, userData, promptBytes: byteLength(system) + byteLength(userData) + byteLength(JSON.stringify(schema)), maxOutputTokens };
