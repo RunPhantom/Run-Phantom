@@ -25,6 +25,14 @@ test("a table holds text, numbers and reasons as they were saved", () => {
   expect(third).toMatchObject({ Case: "Case c", Result: "Could not check", "Not passed": "This case has no run.", "Run ID": "" });
 });
 
+test("a judge's explanation of what was not met is in the table", () => {
+  const judged = caseResult("a", "fail");
+  judged.case.rules = [{ kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Requirements", threshold: 1, requirements: [{ id: "r1", text: "Is polite" }, { id: "r2", text: "Names the limit" }] }];
+  judged.checks = [{ ...judged.checks[0], source: "llm", reason: "Not met.", evaluatorVersion: "rubric:3", requirements: [{ id: "r1", met: "yes", note: "It says please." }, { id: "r2", met: "no", note: "The limit is missing." }] }];
+  const [row] = read(resultsCsv([experiment("one", [judged])], new Map()));
+  expect(row["Not passed"]).toEndWith("Not met. The limit is missing.");
+});
+
 test("text that a spreadsheet would run stays text", () => {
   const results = ["=HYPERLINK(\"http://x\")", "+1", "-1", "@SUM(A1)", "\t=1", "plain = text"].map((reply, index) => {
     const result = caseResult(`c${index}`, "pass");

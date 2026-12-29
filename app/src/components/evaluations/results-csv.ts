@@ -18,7 +18,11 @@ export function resultsCsv(runs: readonly Experiment[], reviews: ReadonlyMap<str
     for (const review of reviews.get(run.id) ?? []) if (review.createdAt >= (latest.get(review.caseId)?.createdAt ?? 0)) latest.set(review.caseId, review);
     return [
       ...run.results.map(({ caseId, caseName, runId, status, checks, snapshot, case: item }): Cell[] => {
-        const problems = checks.flatMap((check, index) => check.status === "pass" ? [] : [`${item.rules[index] ? checkSentence(item.rules[index]) : "Check"}: ${item.rules[index] ? explainCheck(item.rules[index], check) : check.reason}`]);
+        const problems = checks.flatMap((check, index) => {
+          if (check.status === "pass") return [];
+          const rule = item.rules[index], notes = check.requirements?.flatMap(({ met, note }) => met !== "yes" && note ? [note] : []) ?? [];
+          return [[rule ? `${checkSentence(rule)}: ${explainCheck(rule, check)}` : check.reason, ...notes].join(" ")];
+        });
         const { durationMs, totalTokens, costUsd } = snapshot.metrics, review = latest.get(caseId);
         return [caseName, item.tags.join(", "), STATUS_WORDS[status], problems.join("\n"), item.input ?? snapshot.input, item.expectedAnswer, snapshot.output.value, durationMs, totalTokens, costUsd,
           review && (review.rating === "pass" ? "Pass" : "Fail"), review?.note, number, caseId, runId];
