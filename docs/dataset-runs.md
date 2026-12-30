@@ -109,7 +109,8 @@ alone, so changing a key removes one case and adds another.
 }
 ```
 
-A file from version 1 has no keys. Import it, prepare it, and download it again.
+A file from version 1 has no keys. Change its format and add the keys by hand, or import it
+in the app, prepare it, and download it again.
 An older build of Run Phantom cannot read a version 2 file.
 
 ## Keep the approved baseline in your repository
