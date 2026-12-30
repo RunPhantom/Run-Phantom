@@ -273,7 +273,8 @@ describe("while it runs", () => {
     expect(run.status).toBe("cancelled"); expect(run.cases.every(item => item.status === "failed" || item.status === "notSent")).toBe(true); expect(daemon.prompts).toHaveLength(3);
   }, 20_000);
   test("an answer that is saved but cannot be graded says so", async () => {
-    await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
+    await open({ client: { available: () => true, async execute() { return { output: "\u001b".repeat(12_000), finishReason: "stop", provenance: "controlled-http-fixture", usage: {} }; } } });
+    const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
     expect(run).toMatchObject({ experimentId: null, note: expect.stringContaining("could not be graded") }); expect(run.cases[0]).toMatchObject({ status: "completed", reason: expect.stringContaining("storage limit") });
   });
   test("nothing starts while the workspace is being cleared", async () => {

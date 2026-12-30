@@ -190,7 +190,7 @@ from a captured run** in a new conversation.
 | Saved conversations | 50, each with its latest 50 revisions |
 | Turns and checks | 12 turns, 8 checks per turn |
 | Message and script | 4,096 characters, 128 KiB |
-| Evidence of one turn | A reply of 16 KiB, and tool inputs of 16 KiB together, 8 KiB for one call and 4,096 characters for one text in it. A turn with more shows **Could not check** |
+| Evidence of one turn | A reply of 16 KiB, and tool inputs of 16 KiB together and 8 KiB for one call. A turn with more shows **Could not check** |
 | Time per turn | 0.1 to 120 seconds |
 | Wait for a trace | 3 to 30 seconds, and 2 seconds without new steps |
 | Saved results | 200 or 32 MiB. The oldest finished one is removed first |

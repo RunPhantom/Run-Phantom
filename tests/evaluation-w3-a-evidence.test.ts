@@ -8,12 +8,14 @@ import express from "express";
 import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
+import { judgeEvidence } from "../src/evaluations/judge-request";
 import { loadSnapshot } from "../src/evaluations/loader";
 import { EVALUATION_LIMITS as L, type Experiment, type Rule, type RuleResult, type Snapshot } from "../src/evaluations/protocol";
 import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
+import { addSnapshotExtras } from "../src/evaluations/snapshot-extras";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
@@ -190,9 +192,29 @@ describe("tool results", () => {
     expect(status(field({ is: "equals", value: 129 }), { status: 129 })).toBe("pass");
   });
   test("over the total keep the first ones and mark the rest as dropped", () => {
-    const captured = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => refund(`r${index}`, {}, { text: "y".repeat(3500) }, { start: 10 + index, end: 11 + index })));
+    const captured = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => refund(`r${index}`, {}, { text: "y".repeat(14_000) }, { start: 10 + index, end: 11 + index })));
     expect(captured.tools.map(tool => tool.result?.status)).toEqual(["available", "available", "available", "available", "shed", "shed"]);
     expect(captured).toMatchObject({ truncated: false, redacted: false });
+  });
+  test("a judge reads a long result to its end, and nothing of one that is too long", () => {
+    const rule: Rule = { kind: "rubric", provider: "openai", model: "gpt-5.4-mini", rubric: "Correct", threshold: 1, requirements: [{ id: "r", text: "The amount is the one on the page." }], evidence: { toolPath: true, toolResults: true } };
+    const asked = (result: unknown) => judgeEvidence(rule, snapshot(agent(), model("ask"), refund("page", {}, result), model("answer", SAID, { start: 80, end: 85 })), INPUT);
+    const page = (length: number) => `${"word ".repeat(length / 5)}The last line.`;
+    for (const long of [page(12_000), { page: page(12_000) }, { error: page(12_000) }, [...Array.from({ length: 400 }, (_, row) => ({ row })), "The last line."]]) {
+      const evidence = asked(long);
+      expect(evidence.gap).toBeNull();
+      expect(JSON.stringify(evidence)).toContain("The last line.");
+    }
+    for (const over of [page(17_000), { page: page(17_000) }]) expect(asked(over).gap).toContain("result");
+  });
+  test("a long text in a tool input is compared to its end", () => {
+    const body = `${"word ".repeat(1_400)}Kind regards`, sent = (text: string) => grade({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "issue_refund", args: { match: "exact", value: { body } } }] }, agent(), model("ask"), refund("mail", { body: text }, {})).status;
+    expect([sent(body), sent(`${body}.`)]).toEqual(["pass", "fail"]);
+  });
+  test("a secret deep inside a long result still hides the result", () => {
+    for (const secret of [{ password: "hunter2" }, { note: `sk-proj-${"x".repeat(50)}` }]) {
+      expect(snapshot(agent(), refund("rows", {}, [...Array.from({ length: 400 }, (_, row) => ({ row })), { a: { b: [secret] } }])).tools[0].result).toMatchObject({ status: "redacted", value: null });
+    }
   });
   test("a 1 MiB result leaves every unrelated check as it was", () => {
     const steps = (value: unknown) => [agent(), model("think"), refund("refund", { order: 1 }, value)], unrelated: Rule[] = [
@@ -448,19 +470,16 @@ describe("evidence that looks whole but is not", () => {
     for (const plain of ["**bold** and ***both***", "Your total is **129** today", "| **2024** | ok |", "2**100", "XXX", "a [link](https://a.test)", "<b>EMAIL</b>", "[1] first", "x * 2 ** 3"]) expect([plain, status(value("toolResult", clean), {}, plain)]).toEqual([plain, "pass"]);
   });
   test("a masked reply without room for its mark decides nothing", () => {
-    const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, answer = [{ role: "assistant", parts: [{ type: "text", content: "k" }] }], marked = new Set<boolean>();
-    const steps = Array.from({ length: 60 }, (_, index): Step => ({ id: `s${index}`, start: 10 + index, end: 90, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "n".repeat(120), "gen_ai.tool.call.arguments": JSON.stringify({ a: "q".repeat(250) }) } }));
-    const captured = (width: number) => snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": "in", "runphantom.output": `[MASKED] ${"w".repeat(15_000)}` } }), ...steps,
-      ...Array.from({ length: 90 }, (_, index) => model(`g${index}`, { "gen_ai.request.model": `m${index}`.padEnd(100 + width, "z"), "gen_ai.output.messages": JSON.stringify(answer) })));
-    // Each step in width adds 90 bytes, and the last bytes come from the reply.
-    for (let width = 0; width < 28; width++) {
-      const full = captured(width);
+    const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, marked = new Set<boolean>();
+    for (let room = 0; room < 40; room++) {
+      const full = snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": "in", "runphantom.output": "[MASKED] w" } }));
+      delete full.output.masked; delete full.earlierText; delete full.toolInventory; full.output.complete = true;
+      addSnapshotExtras(full, { complete: true, items: [] }, [], value => ({ value, redacted: false, truncated: false }), Buffer.byteLength(JSON.stringify(full)) + room);
       marked.add(full.output.masked === true);
-      expect([width, evaluateRule(absent, full).status]).toEqual([width, "inconclusive"]);
+      expect([room, evaluateRule(absent, full).status]).toEqual([room, "inconclusive"]);
     }
     expect(marked.size).toBe(2);
-    // Builds 28 snapshots of the largest size, which takes over 20 seconds on a slow machine.
-  }, 90_000);
+  });
   test("long runs of digits do not stall the reader", () => {
     const digits = "1234567890".repeat(1_600), started = performance.now();
     snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => model(`m${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: digits }] }]) })));

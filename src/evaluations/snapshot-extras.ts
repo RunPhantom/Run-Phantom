@@ -11,6 +11,7 @@ import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "../pricing/repeated-calls";
 import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
+import { STEP_VALUE_LIMITS } from "./snapshot-text";
 import { isToolName } from "./validation-primitives";
 import { compareWithDeclared } from "./declared-input";
 import { readRequests } from "./run-review/conversation";
@@ -205,7 +206,7 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
         const inner = clean(framed.content);
         return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
       }
-      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed);
+      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed, { limits: STEP_VALUE_LIMITS });
       return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
     } catch (error) {
       if (error instanceof LossyJsonNumberError) return unavailable("truncated");

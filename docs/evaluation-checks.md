@@ -102,7 +102,7 @@ Some rules apply to all of them:
 - **A call that must work.** "Tool is called" also counts a call that failed. Choose **Must work** for a call in a tool
   path, or add **A tool is called and works**. A step marked as failed does not count, and neither does a result that
   reports an error, such as `{"success": false}`. A retry that works is enough. The check is **Could not check** if the
-  result was not captured, is longer than 4 KB, hides its state behind a mask, or only reads as if something went wrong.
+  result was not captured, is longer than 16 KB, hides its state behind a mask, or only reads as if something went wrong.
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
   was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
   older version saved does not show whether a step recorded an error without ending in one.

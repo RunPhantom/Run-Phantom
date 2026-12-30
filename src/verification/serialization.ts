@@ -21,7 +21,14 @@ const MAX_KEY_LENGTH = 256;
 // UTF-8 encodes at most ~3 bytes per JS (UTF-16) code unit, so /4 is a provably-safe bound that never
 // exceeds the byte budget — /8 was ~1/8 of the real 1MiB wire budget and truncated legitimate state.
 const MAX_TOTAL_CHARACTERS = Math.floor(TRANSPORT_LIMITS.MAX_MESSAGE_BYTES / 4);
-const MAX_TOTAL_NODES = TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS * 5;
+
+/** Counts of one value: characters in all, of one text and of an error, entries of a list, keys of an object, values in all, and depth. */
+export interface SerializationLimits { characters: number; text: number; error: number; items: number; keys: number; nodes: number; depth: number }
+const TRANSPORT: SerializationLimits = {
+  characters: MAX_TOTAL_CHARACTERS,
+  text: TRANSPORT_LIMITS.MAX_STRING_LENGTH, error: TRANSPORT_LIMITS.MAX_ERROR_LENGTH, items: TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS,
+  keys: TRANSPORT_LIMITS.MAX_OBJECT_KEYS, nodes: TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS * 5, depth: TRANSPORT_LIMITS.MAX_SERIALIZE_DEPTH,
+};
 
 // Read collection storage through intrinsics; app-owned iterators, size accessors and
 // coercion methods are executable application code, just like ordinary object getters.
@@ -34,6 +41,7 @@ const setNext = Object.getPrototypeOf(new Set().values()).next as (this: Iterato
 const typedArrayLength = Reflect.get(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "length")!, "get") as (this: ArrayBufferView) => number;
 
 interface SanitizeState {
+  readonly limits: SerializationLimits;
   readonly seen: WeakSet<object>;
   remainingCharacters: number;
   nodes: number;
@@ -48,6 +56,8 @@ interface SanitizeState {
 export interface SerializationOptions {
   /** Browser-held fill values must be removed before generic truncation can cut an echo. */
   scrubString?: (text: string) => string;
+  /** For a value that does not cross to the browser and whose size the caller has already bounded. */
+  limits?: SerializationLimits;
 }
 
 function scrubInput(value: string, state: SanitizeState): string {
@@ -80,7 +90,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     state.redacted = true;
     return REDACTED_VALUE;
   }
-  if (depth > TRANSPORT_LIMITS.MAX_SERIALIZE_DEPTH || state.nodes >= MAX_TOTAL_NODES) {
+  if (depth > state.limits.depth || state.nodes >= state.limits.nodes) {
     state.truncatedValues += 1;
     return TRUNCATED_VALUE;
   }
@@ -91,14 +101,14 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     const scrubbed = scrubInput(value, state);
     const redacted = redactText(scrubbed);
     if (redacted !== value) state.redacted = true;
-    const scanned = redacted.slice(0, TRANSPORT_LIMITS.MAX_STRING_LENGTH * 4);
+    const scanned = redacted.slice(0, state.limits.text * 4);
     if (scanned.length !== redacted.length) state.truncatedValues += 1;
     return boundedString(
       scanned,
       state,
       'error' === key?.toLowerCase()
-        ? TRANSPORT_LIMITS.MAX_ERROR_LENGTH
-        : TRANSPORT_LIMITS.MAX_STRING_LENGTH,
+        ? state.limits.error
+        : state.limits.text,
     );
   }
   if ('number' === typeof value) {
@@ -129,7 +139,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     const total = mapSize.call(value) as number;
     let n = 0;
     for (;;) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         // Budget spent — STOP. `continue` iterated a million-entry Map to the end just to count drops
         // one at a time; size-n records the remainder in one shot (like the typed-array branch).
         state.droppedItems += total - n;
@@ -166,7 +176,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     const total = setSize.call(value) as number;
     let n = 0;
     for (;;) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         state.droppedItems += total - n; // stop; record the remainder at once, don't walk the rest
         break;
       }
@@ -188,7 +198,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     const out: number[] = [];
     let n = 0;
     for (; n < len; n += 1) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         state.droppedItems += len - n;
         break;
       }
@@ -237,12 +247,12 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
       // exact while the sample shrinks.
       const out: unknown[] = [];
       const length = Object.getOwnPropertyDescriptor(value, "length")?.value as number;
-      const considered = Math.min(length, TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS);
+      const considered = Math.min(length, state.limits.items);
       // Items beyond the collection cap are dropped before the loop even sees them; count them here
       // so the report covers BOTH reasons a caller is holding a short list.
       state.droppedItems += Math.max(0, length - considered);
       for (let index = 0; index < considered; index += 1) {
-        if (state.nodes >= MAX_TOTAL_NODES) {
+        if (state.nodes >= state.limits.nodes) {
           state.droppedItems += 1;
           continue;
         }
@@ -259,7 +269,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
         // `>=`, not `>`: sanitize stops AT the ceiling rather than passing it, so the budget never
         // reads as exceeded. Reaching it during this item means some field inside was replaced by a
         // placeholder, which makes the item schema-invalid — drop it and stop.
-        if (state.nodes >= MAX_TOTAL_NODES) {
+        if (state.nodes >= state.limits.nodes) {
           state.droppedItems += 1;
           continue;
         }
@@ -278,7 +288,7 @@ function sanitize(value: unknown, state: SanitizeState, depth: number, key?: str
     // object literal, so no caller has to know this rule to stay correct.
     const allKeys = Object.keys(value);
     state.droppedItems += Object.getOwnPropertySymbols(value).length;
-    const keys = allKeys.slice(0, TRANSPORT_LIMITS.MAX_OBJECT_KEYS);
+    const keys = allKeys.slice(0, state.limits.keys);
     // Keys past the cap are dropped — count them, like the array/Map/Set paths do, so a 5,000-key
     // store reported as 200 keys carries a droppedItems marker instead of reading as complete.
     state.droppedItems += Math.max(0, allKeys.length - keys.length);
@@ -360,8 +370,9 @@ export function sanitizeWithReport(value: unknown, options: SerializationOptions
   redacted?: true;
 } {
   const state: SanitizeState = {
+    limits: options.limits ?? TRANSPORT,
     seen: new WeakSet(),
-    remainingCharacters: MAX_TOTAL_CHARACTERS,
+    remainingCharacters: (options.limits ?? TRANSPORT).characters,
     nodes: 0,
     droppedItems: 0,
     truncatedValues: 0,
