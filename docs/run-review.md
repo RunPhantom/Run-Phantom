@@ -29,6 +29,11 @@ it.
 - An area says **Not checked** if the trace does not hold enough. The rules that
   read the wording of a reply know English only.
 
+## Review every new run
+
+The live check **Review every new run** does this for each run as it arrives, and
+lists the runs with a problem. See [live checks](live-checks.md#review-every-new-run).
+
 ## Ask a model
 
 A model can judge what facts cannot show. It answers these questions:
@@ -47,6 +52,9 @@ the full text first. Nothing is sent until you press the button with the price.
 What is sent holds the messages, the instructions of the agent and the tool
 calls with their results, also when they contain names or addresses. Only keys
 and passwords that Run Phantom recognises are hidden.
+
+A live check that asks a model as well shares its answers with this page. A run
+that it has read already shows the answer here, and is not paid for again.
 
 If the model reports a problem, it is asked once more. Only a problem that it
 reports both times is shown as one. A question on which the two answers differ

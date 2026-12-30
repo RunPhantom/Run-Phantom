@@ -7,11 +7,11 @@ import { liveApi, type StandingCheck, type StandingRun } from "../../api/evaluat
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Skeleton } from "../ui/skeleton";
-import type { Rule, RuleResult } from "../../../../src/evaluations/protocol";
-import { checkSentence, explainCheck } from "./check-text";
+import type { RuleResult, StandingRule } from "../../../../src/evaluations/protocol";
+import { explainCheck } from "./check-text";
 import { shareText } from "./LiveJudging";
 import { LiveTrendChart, RunRow } from "./LiveParts";
-import { checksKey, LIVE_KEY, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
+import { checksKey, LIVE_KEY, liveSentence, reviews, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
 
 const FAILURES_SHOWN = 3;
 export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: StandingCheck; days: number; onEdit: () => void; onDeleted: () => void }) {
@@ -36,7 +36,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
   }
   const titleId = `live-check-${check.id}`;
   const list = allRuns ? trend?.recent : trend?.recentFailures.slice(0, FAILURES_SHOWN);
-  const today = trend?.days.at(-1), sentences = check.rules.map(checkSentence);
+  const today = trend?.days.at(-1), sentences = check.rules.map(liveSentence);
   return <article className="evaluation-panel live-card" aria-labelledby={titleId} data-off={!check.enabled || undefined}>
     <header className="live-card-head">
       <div className="min-w-0">
@@ -65,7 +65,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
       {!!trend.recent.length && <section aria-label={allRuns ? "Latest runs" : "Latest failures"} className="live-runs">
         <div className="live-runs-head"><h3>{allRuns ? "Latest runs" : "Latest failures"}</h3>
           <Button variant="link" size="sm" onClick={() => setAllRuns(!allRuns)}>{allRuns ? "Show failures only" : "Show all recent runs"}</Button></div>
-        {list?.length ? <ul>{list.map(run => <RunRow key={run.runId} run={run} question={questions.data?.get(run.runId)} onlyFailures={!allRuns} reasons={<Reasons run={run} check={check} />} />)}</ul>
+        {list?.length ? <ul>{list.map(run => <RunRow key={run.runId} run={run} question={questions.data?.get(run.runId)} onlyFailures={!allRuns} review={reviews(check.rules)} reasons={<Reasons run={run} check={check} />} />)}</ul>
           : <p className="evaluation-meta">No failures in the last {days} days.</p>}
       </section>}
     </> : query.isError ? <p role="alert" className="live-form-error">Could not load the results. {query.error.message} <Button variant="link" size="sm" onClick={() => { void query.refetch(); }}>Try again</Button></p>
@@ -77,7 +77,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
 }
 
 /** What the judge said about each requirement that was not met. */
-function unmet(rule: Rule | undefined, { status, requirements }: RuleResult): string[] | null {
+function unmet(rule: StandingRule | undefined, { status, requirements }: RuleResult): string[] | null {
   if (rule?.kind !== "rubric" || status !== "fail") return null;
   const lines = (requirements ?? []).flatMap(({ id, met, note }) => {
     const text = rule.requirements?.find(item => item.id === id)?.text;
@@ -88,7 +88,7 @@ function unmet(rule: Rule | undefined, { status, requirements }: RuleResult): st
 function Reasons({ run, check }: { run: StandingRun; check: StandingCheck }) {
   const told = run.checks.map((result, index) => ({ result, rule: check.rules[index] })).filter(({ result }) => result.status === run.status && run.status !== "pass");
   // A run that did not finish has the same reason for every check.
-  const lines = [...new Set(told.flatMap(({ result, rule }) => unmet(rule, result) ?? [rule ? explainCheck(rule, result) : result.reason]))];
+  const lines = [...new Set(told.flatMap(({ result, rule }) => unmet(rule, result) ?? [rule && rule.kind !== "review" ? explainCheck(rule, result) : result.reason]))];
   if (!lines.length) return null;
   return <ul className="live-reasons">{lines.slice(0, 3).map(line => <li key={line}>{line}</li>)}{lines.length > 3 && <li>And {lines.length - 3} more.</li>}</ul>;
 }

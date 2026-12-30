@@ -54,7 +54,7 @@ export const suites = {
     "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
     "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants",
     "verification-source-vite", "short files 1", "short files 2", "short files 3", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
-    "evaluation-w3-f-standing-checks", "evaluation-live-judge", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
+    "evaluation-w3-f-standing-checks", "evaluation-live-judge", "evaluation-live-review", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
     "product-identity-contract", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
     "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],

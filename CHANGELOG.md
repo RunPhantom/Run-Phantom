@@ -7,6 +7,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Review every new run.** A ready-made live check looks for the problems that
+  **Review run** knows in every new run, without a key and without cost. It names
+  the problem and leads to the run. It can also ask a model, within limits for
+  each day, and shares its answers with **Review run**, so no run is paid for
+  twice.
 - **Results as a table.** **Reports and CI** in an experiment now downloads a
   CSV file with one row for each case and run: input, response, the checks that
   did not pass and why, time, tokens, cost and your review.

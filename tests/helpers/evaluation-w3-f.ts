@@ -8,10 +8,12 @@ import path from "node:path";
 import { closeDb } from "../../src/db";
 import * as extensions from "../../src/evaluations/extensions";
 import { createFExtension } from "../../src/evaluations/extensions/f";
+import { createRunReviewExtension } from "../../src/evaluations/extensions/run-review";
 import type { Judge } from "../../src/evaluations/judge-consent";
+import { connectJudge } from "../../src/evaluations/run-review/judge-link";
 import type { EvaluationExtension } from "../../src/evaluations/extensions/types";
 import type { StandingCheckView, StandingTrendDetail } from "../../src/evaluations/standing-protocol";
-import type { Rule } from "../../src/evaluations/protocol";
+import type { StandingCheckDraft, StandingRule } from "../../src/evaluations/protocol";
 import { createServer } from "../../src/server";
 import { skipDiskFlushes } from "./skip-disk-flushes";
 
@@ -64,7 +66,7 @@ export class LiveDaemon {
         const timer = { at: this.now + ms, work };
         this.#timers.add(timer);
         return () => { this.#timers.delete(timer); };
-      } }, this.judge)]);
+      } }, this.judge), createRunReviewExtension(connectJudge)]);
     });
     ({ server: this.#server } = await createServer(0));
     spy.mockRestore();
@@ -114,7 +116,7 @@ export class LiveDaemon {
     }
     this.now = end;
   }
-  async check(rules: Rule[], changes: Partial<{ name: string; agent: string | null; enabled: boolean }> = {}): Promise<StandingCheckView> {
+  async check(rules: StandingRule[], changes: Partial<StandingCheckDraft> = {}): Promise<StandingCheckView> {
     const { status, body } = await this.call<StandingCheckView>("POST", "/api/evaluations/standing-checks", { name: "No step fails", agent: null, enabled: true, rules, ...changes });
     if (status !== 201) throw new Error(JSON.stringify(body));
     return body;

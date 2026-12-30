@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Plus, ScanSearch } from "lucide-react";
 import { liveApi, type StandingCheck } from "../../api/evaluations-f";
 import { LiveCheckCard } from "../../components/evaluations/LiveCheckCard";
 import { LiveCheckDialog } from "../../components/evaluations/LiveCheckDialog";
@@ -24,7 +24,7 @@ const RANGES = ["7", "14", "30"] as const, MAX_CHECKS = 10, FULL_ID = "live-chec
 export function LivePage() {
   const [params, setParams] = useSearchParams();
   const range = RANGES.find(value => value === params.get("range")) ?? "14";
-  const [editing, setEditing] = useState<StandingCheck | "new" | null>(null);
+  const [editing, setEditing] = useState<StandingCheck | "new" | "review" | null>(null);
   const newCheck = useRef<HTMLButtonElement>(null), page = useRef<HTMLDivElement>(null);
   const checks = useQuery({ queryKey: checksKey, queryFn: ({ signal }) => liveApi.checks(signal), refetchOnWindowFocus: true });
   const refresh = useRefreshEvaluations();
@@ -42,22 +42,24 @@ export function LivePage() {
         onChange={value => { const next = new URLSearchParams(params); if (value === "14") next.delete("range"); else next.set("range", value); setParams(next, { replace: true, preventScrollReset: true }); }} /></div>}
       {checks.isLoading ? <div role="status" aria-label="Loading live checks" className="live-list"><Skeleton className="h-64" /><Skeleton className="h-64" /></div>
         : list?.length ? <div className="live-list">{list.map(check => <LiveCheckCard key={check.id} check={check} days={Number(range)} onEdit={() => setEditing(check)} onDeleted={() => { requestAnimationFrame(() => focusNew()?.focus()); }} />)}</div>
-          : list && <EmptyChecks button={newCheck} onCreate={() => setEditing("new")} />}
+          : list && <EmptyChecks button={newCheck} onReview={() => setEditing("review")} onCreate={() => setEditing("new")} />}
       <RepeatedErrors />
       <WatchDataset />
     </div>
-    {editing && <LiveCheckDialog check={editing === "new" ? null : editing} onClose={() => setEditing(null)} returnFocus={focusNew} />}
+    {editing && <LiveCheckDialog check={typeof editing === "string" ? null : editing} review={editing === "review"} onClose={() => setEditing(null)} returnFocus={focusNew} />}
   </>;
 }
 
-function EmptyChecks({ onCreate, button }: { onCreate: () => void; button: React.Ref<HTMLButtonElement> }) {
+function EmptyChecks({ onReview, onCreate, button }: { onReview: () => void; onCreate: () => void; button: React.Ref<HTMLButtonElement> }) {
   return <section aria-labelledby="live-empty" className="evaluation-panel live-empty">
     <h2 id="live-empty">Find out when a run goes wrong, without looking</h2>
-    <p>Set up a check once. Every new run is then checked about two seconds after its last step, and you see here which ones failed it.</p>
+    <p>Let Run Phantom review every new run. It looks for tools that failed, replies that stop in the middle and claims that the tool results do not support, about two seconds after the last step of a run.</p>
+    <Button onClick={onReview}><ScanSearch aria-hidden="true" />Review every new run</Button>
+    <p>Or say yourself what must be true for a run to pass:</p>
     <ul>
       <li>“No step fails”</li><li>“issue_refund is called at most once”</li><li>“A run uses at most 20,000 tokens”</li>
     </ul>
-    <Button ref={button} onClick={onCreate}><Plus aria-hidden="true" />New live check</Button>
+    <Button ref={button} variant="outline" onClick={onCreate}><Plus aria-hidden="true" />New live check</Button>
     <p className="evaluation-meta">Everything stays on this machine and costs nothing, unless you add a check that asks a model.</p>
   </section>;
 }

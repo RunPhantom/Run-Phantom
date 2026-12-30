@@ -6,8 +6,7 @@ import { liveApi, type FailurePattern, type FailurePatterns } from "../../api/ev
 import { Select } from "../../components/evaluations/field";
 import { LiveNavigation, RunActions, When } from "../../components/evaluations/LiveParts";
 import { MarkPattern, PatternList, PatternState, samePattern } from "../../components/evaluations/PatternList";
-import { failuresKey, LIVE_KEY, PATTERN_STATES, PATTERNS_PATH, patternFacts, patternMarks, patternTitle, runs, useLiveRefresh } from "../../components/evaluations/live-model";
-import { checkSentence } from "../../components/evaluations/check-text";
+import { failuresKey, LIVE_KEY, liveRunPath, liveSentence, PATTERN_STATES, PATTERNS_PATH, patternFacts, patternMarks, patternTitle, runs, useLiveRefresh } from "../../components/evaluations/live-model";
 import { Button } from "../../components/ui/button";
 import { EmptyPanel } from "../../components/ui/empty-panel";
 import { Skeleton } from "../../components/ui/skeleton";
@@ -91,7 +90,7 @@ function PatternDetail({ pattern, range, alert }: { pattern: FailurePattern; ran
     {alert}
     <section aria-label="What these runs share" className="evaluation-panel">
       <dl className="live-facts">
-        {pattern.check && <div><dt>Check</dt><dd>{checkSentence(pattern.check.rule)}</dd></div>}
+        {pattern.check && <div><dt>Check</dt><dd>{liveSentence(pattern.check.rule)}</dd></div>}
         {patternFacts(pattern).map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
         <div><dt>First seen</dt><dd><When at={pattern.firstSeen} /></dd></div><div><dt>Last seen</dt><dd><When at={pattern.lastSeen} /></dd></div>
       </dl>
@@ -101,7 +100,7 @@ function PatternDetail({ pattern, range, alert }: { pattern: FailurePattern; ran
     <section aria-labelledby="live-examples" className="evaluation-panel">
       <div className="evaluation-panel-head"><h2 id="live-examples">{pattern.runs > ids.length ? `Newest ${ids.length} of ${runs(pattern.runs)}` : pattern.runs === 1 ? "The run" : "Runs"}</h2></div>
       <ul className="live-examples">{ids.map(id => { const run = facts.data?.get(id), name = run?.display_name || run?.event_name || run?.name || `Run ${id.slice(0, 8)}`; return <li key={id}>
-        <div className="live-run-body"><p><Link to={runPath(id)} className="live-run-name">{name}</Link>{run && <When at={run.started_at} className="evaluation-meta" />}</p>
+        <div className="live-run-body"><p><Link to={liveRunPath(id, !!pattern.check?.problem)} className="live-run-name">{name}</Link>{run && <When at={run.started_at} className="evaluation-meta" />}</p>
           {run?.input_preview && !name.startsWith(run.input_preview.replace(/…$/, "").trimEnd()) && <p className="evaluation-meta">{run.input_preview}</p>}</div>
         <RunActions runId={id} runName={name} /></li>; })}</ul>
     </section>

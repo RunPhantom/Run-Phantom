@@ -4,7 +4,7 @@ Open **Evaluations, Live checks**.
 
 ## Checks on every run
 
-A live check is a set of checks that Run Phantom applies to every new run on this machine. They are the same checks that cases use. A run passes when all of them pass. Your agent is never contacted, and no model is called unless you add a check that asks one. Nothing is checked until you create the first check.
+A live check is a set of checks that Run Phantom applies to every new run on this machine. They are the same checks that cases use. A run passes when all of them pass. Your agent is never contacted, and no model is called unless you choose one that asks a model. Nothing is checked until you create the first check.
 
 - **When:** about two seconds after the last step of a run arrives. If more steps arrive later, the run is checked again and the new result replaces the old one. The old result is not shown while the run waits.
 - **Which runs:** all of them, or those of one agent. Sample runs and Playground runs are left out.
@@ -13,6 +13,24 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 - **Off:** a check that is off keeps its results. If a run gets more steps after that, its old result is no longer counted, and the page says so.
 - **Changes:** changing the agent or a check, or turning a check back on, starts a new count. Results from before are kept apart. A new name changes nothing else.
 - **Limits:** 10 live checks, 8 checks in each, and the latest 5,000 results of each check. Runs that hold more than 8 MB of captured data cannot be checked as they arrive.
+
+## Review every new run
+
+This live check is ready-made. It looks for the same problems as [Review run](run-review.md), in every new run, so you do not have to say what must be true. Choose **Review every new run** on the empty page or in **New live check**. It needs no key and costs nothing, and nothing leaves your machine.
+
+- **Failed:** a problem was found. The card names it and links to the run with its review open. In **Repeated errors**, each problem is a pattern of its own.
+- **Could not be checked:** no problem was found, but the trace does not hold enough to look at everything. For example, there is nothing to compare a reply with when the agent has no tools. The reason says what is missing.
+- **Passed:** no known problem was found. That does not mean that the answer is right.
+
+It cannot be mixed with other checks. Make a second live check for those. It works only as a live check, not in datasets, experiments, dataset files or team checks.
+
+**Ask a model as well** also asks the questions of [Ask a model](run-review.md#ask-a-model). It needs an OpenAI key, the limits below, and your yes to what is sent.
+
+- The model is asked only when no problem was found without it.
+- When the model reports a problem, it is asked once more. The run fails only if it reports the problem both times. Both calls count in the limits of the day.
+- A run is sent only while the limits have room for both calls. If a limit stops the second one all the same, the run counts as missed.
+- **Review run** and the live check share their answers. As long as the run has not changed, nobody pays for it twice.
+- The model can also say whether the claims in a reply have a source. A run passes then, even if there was nothing to compare the reply with.
 
 **Try it on the last 100 runs** shows what it says about runs you already have. It stores nothing.
 
@@ -48,7 +66,7 @@ All paths start with `/api/evaluations`.
 
 | Method and path | Use |
 |---|---|
-| `GET`, `POST /standing-checks` | List or create checks. A check that asks a model needs `judging` with `samplePercent`, `maxCallsPerDay` and `maxCostUsdPerDay` |
+| `GET`, `POST /standing-checks` | List or create checks. A check that asks a model needs `judging` with `samplePercent`, `maxCallsPerDay` and `maxCostUsdPerDay`. The rule `{ "kind": "review", "askModel": false }` reviews every new run |
 | `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`, and `expectedTag` to refuse an outdated save) or delete one |
 | `POST /standing-checks/preview` | Try a check on the last 100 runs |
 | `GET /standing-checks/:id/trend?days=7&timeZone=Europe/Berlin` | Results by day, 1 to 30 days |

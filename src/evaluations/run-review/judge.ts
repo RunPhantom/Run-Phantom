@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { CallCounter } from "../judge-consent";
 import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type JudgeUsage, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
@@ -19,7 +20,7 @@ export interface ReviewJudge {
   unavailable(): string | null;
   plan(rule: RubricRule, view: JudgeView): { gap: string } | { gap: null; ceilingUsd: number | null; seesInstructions: boolean; /** The request in words, exactly as the model gets it. */ text: string };
   /** One counter for the calls and one for the cost cover everything that shares an operation. */
-  open(operationId: string, consent: JudgeConsent): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
+  open(operationId: string, consent: JudgeConsent, calls?: CallCounter): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
   spent(operationId: string): { costUsd: number; unknownCostCalls: number; calls: number };
 }
 

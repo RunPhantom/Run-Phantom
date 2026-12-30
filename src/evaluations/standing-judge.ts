@@ -1,14 +1,20 @@
 import type { Database } from "bun:sqlite";
-import { callCounter, consentedJudge, CALL_LIMIT_REACHED, COST_LIMIT_REACHED, type CallCounter, type Judge } from "./judge-consent";
+import { callCounter, consentedJudge, toMicrousd, CALL_LIMIT_REACHED, COST_LIMIT_REACHED, type CallCounter, type Judge } from "./judge-consent";
 import { judgeKeyFor } from "./judge-reuse";
-import type { RuleResult, StandingCheck } from "./protocol";
+import type { LiveJudging, RuleResult, StandingCheck } from "./protocol";
+import { askAboutRun } from "./run-review/jobs";
+import { CALLS_PER_RUN, type ReviewJudge } from "./run-review/judge";
+import { connectJudge } from "./run-review/judge-link";
 import type { SpendLedger } from "./spend";
+import { reviewByModel } from "./standing-review";
 import { decided, evaluateStanding, readRunEvidence } from "./standing-evaluate";
 import { STANDING_LIMITS as S, type StandingJudging } from "./standing-protocol";
 import { localDay, type StandingStore } from "./standing-store";
 
-interface Waiting { checkId: string; revision: number; runId: string; writes: number }
+interface Waiting { checkId: string; revision: number; runId: string; writes: number; /** A check that reviews runs. */ review: boolean }
 const PARALLEL = 2;
+/** Leaves a run as missed: a limit was reached, or the run or the check changed. */
+class LeftOut extends Error {}
 /** Forgets the oldest entry when there are more than `most`. */
 function keep<T>(map: Map<string, T>, key: string, value: T, most: number): void {
   map.set(key, value);
@@ -34,12 +40,13 @@ export class StandingJudge {
    * most of that back when it ends. So their next run goes alone, and only a run that went alone can say that the money is spent.
    */
   #alone = new Set<string>();
-  constructor(private readonly db: Database, private readonly store: StandingStore, private readonly spend: SpendLedger, private readonly now: () => number, private readonly ask?: Judge) {}
+  readonly #reviews: ReviewJudge;
+  constructor(private readonly db: Database, private readonly store: StandingStore, private readonly spend: SpendLedger, private readonly now: () => number, private readonly ask?: Judge) { this.#reviews = connectJudge({ database: db, spend }, ask); }
 
-  add(check: Pick<StandingCheck, "id" | "revision">, run: { id: string; writes: number }): void {
+  add(check: Pick<StandingCheck, "id" | "revision" | "rules">, run: { id: string; writes: number }): void {
     const key = `${check.id} ${run.id}`;
     if (!this.#waiting.has(key) && this.#waiting.size >= S.MAX_QUEUE) return;
-    this.#waiting.set(key, { checkId: check.id, revision: check.revision, runId: run.id, writes: run.writes });
+    this.#waiting.set(key, { checkId: check.id, revision: check.revision, runId: run.id, writes: run.writes, review: check.rules.some(rule => rule.kind === "review") });
     this.#next();
   }
   /** The runs that one check is still going to ask about. */
@@ -73,7 +80,8 @@ export class StandingJudge {
       if (this.#running.size >= PARALLEL) return;
       // The same run got more steps while it was being judged. It starts again when that is over.
       if (this.#running.has(key)) continue;
-      const alone = this.#alone.has(item.checkId);
+      // A review may need a second answer, so nothing else may use up the money for it in between.
+      const alone = item.review || this.#alone.has(item.checkId);
       if (alone && [...this.#running.keys()].some(other => other.startsWith(`${item.checkId} `))) continue;
       this.#waiting.delete(key);
       const work = this.#judge(item, alone, this.#abort.signal).catch((error: unknown) => { console.error("[runphantom] A live check could not ask its judge.", error); })
@@ -86,6 +94,27 @@ export class StandingJudge {
     const key = `${item.checkId} ${item.runId}`;
     if (!this.#waiting.has(key)) this.#waiting = new Map([[key, item], ...this.#waiting]);
   }
+  #stopAt(operationId: string, limits: LiveJudging, by: "calls" | "cost"): void {
+    this.#reached.delete(operationId);
+    keep(this.#reached, operationId, { limits: JSON.stringify(limits), by }, 2 * S.MAX_CHECKS);
+  }
+  /** Asks as Review run does, inside the limits of the day. A run whose second answer is stopped by a limit is left out, because one answer fails nothing. */
+  #review(checkId: string, runId: string, limits: () => LiveJudging | undefined, signal: AbortSignal): ReturnType<typeof askAboutRun> {
+    const operationId = this.#operation(checkId), calls = this.#counter(checkId);
+    const now = () => { const judging = limits(); if (!judging) throw new LeftOut(); return judging; };
+    const reached = (judging: LiveJudging, by: "calls" | "cost"): never => { this.#stopAt(operationId, judging, by); throw new LeftOut(); };
+    return askAboutRun(runId, { db: this.db, judge: this.#reviews, now: this.now, signal, again: false, open: ceilingUsd => {
+      const judging = now(), { chargedMicrousd, heldMicrousd } = this.spend.operation(operationId);
+      if (calls.get(operationId) + CALLS_PER_RUN > judging.maxCallsPerDay) reached(judging, "calls");
+      if (chargedMicrousd + heldMicrousd + toMicrousd(ceilingUsd ?? 0) > toMicrousd(judging.maxCostUsdPerDay)) reached(judging, "cost");
+      return async (rule, view, signal) => {
+        const judging = now(), result = await this.#reviews.open(operationId, { maxCalls: judging.maxCallsPerDay, maxCostUsd: judging.maxCostUsdPerDay }, calls)(rule, view, signal);
+        if (result.reason === CALL_LIMIT_REACHED) reached(judging, "calls");
+        if (result.reason === COST_LIMIT_REACHED) reached(judging, "cost");
+        return result;
+      };
+    } });
+  }
   async #judge(item: Waiting, alone: boolean, signal: AbortSignal): Promise<void> {
     const { checkId, revision, runId, writes } = item;
     // Lets the request that delivered the steps finish first.
@@ -96,18 +125,23 @@ export class StandingJudge {
     const evidence = readRunEvidence(this.db, run);
     if (!evidence) return;
     const outcome = evaluateStanding(check.rules, evidence);
-    if ("snapshot" in evidence && outcome.asks) {
+    if (outcome.asks && item.review) {
+      // Steps that arrived meanwhile start this run over, so a second answer about the old ones would be paid for nothing.
+      const limits = () => this.store.runs.select("r.id=?", [runId])[0]?.writes === writes ? current()?.judging : undefined;
+      try { outcome.checks = [reviewByModel(outcome.checks[0], await this.#review(checkId, runId, limits, signal))]; }
+      catch (error) { if (error instanceof LeftOut) return; throw error; }
+      if (signal.aborted) return;
+    } else if ("snapshot" in evidence && outcome.asks) {
       const operationId = this.#operation(checkId);
       let { judging } = check;
       const calls = this.#counter(checkId), input = evidence.snapshot.input;
-      const stop = (by: "calls" | "cost") => { this.#reached.delete(operationId); keep(this.#reached, operationId, { limits: JSON.stringify(judging), by }, 2 * S.MAX_CHECKS); };
       const open = check.rules.flatMap((rule, index) => {
         if (rule.kind !== "rubric") return [];
         const id = `${checkId} ${revision} ${index} ${runId}`, before = this.#answers.get(id);
         if (before && before.judgeKey === judgeKeyFor(rule, { snapshot: evidence.snapshot, case: { input } })) { outcome.checks[index] = before; return []; }
         return [{ rule, index, id }];
       });
-      if (open.length && calls.get(operationId) + open.length > judging.maxCallsPerDay) { stop("calls"); return; }
+      if (open.length && calls.get(operationId) + open.length > judging.maxCallsPerDay) { this.#stopAt(operationId, judging, "calls"); return; }
       for (const { rule, index, id } of open) {
         // Somebody may have switched the check off or changed its limits while the last answer was on its way.
         const now = current()?.judging;
@@ -117,7 +151,7 @@ export class StandingJudge {
         const result = await judge(rule, evidence.snapshot, input, { signal });
         if (signal.aborted) return;
         if (result.reason === COST_LIMIT_REACHED && !alone) { this.#alone.add(checkId); this.#again(item); return; }
-        if (result.reason === COST_LIMIT_REACHED || result.reason === CALL_LIMIT_REACHED) { stop(result.reason === COST_LIMIT_REACHED ? "cost" : "calls"); return; }
+        if (result.reason === COST_LIMIT_REACHED || result.reason === CALL_LIMIT_REACHED) { this.#stopAt(operationId, judging, result.reason === COST_LIMIT_REACHED ? "cost" : "calls"); return; }
         outcome.checks[index] = result;
         this.#answers.delete(id);
         if (result.judgeKey && result.status !== "inconclusive") keep(this.#answers, id, result, S.MAX_QUEUE);

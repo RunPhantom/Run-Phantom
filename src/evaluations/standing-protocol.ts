@@ -1,6 +1,6 @@
-import type { FailureGroup, FailureReport, Rule, StandingCheck, StandingCheckDraft, StandingPreview, StandingTrend } from "./protocol";
+import type { FailureGroup, FailureReport, StandingCheck, StandingCheckDraft, StandingPreview, StandingRule, StandingTrend } from "./protocol";
 
-export type { FailureGroup, FailureReport, StandingCheck, StandingCheckDraft, StandingPreview, StandingTrend };
+export type { FailureGroup, FailureReport, StandingCheck, StandingCheckDraft, StandingPreview, StandingRule, StandingTrend };
 export const STANDING_LIMITS = {
   MAX_CHECKS: 10, MAX_RESULTS: 5000, MAX_QUEUE: 1000, MAX_RECOVERED: 100, MAX_PREVIEW: 100, MAX_DAYS: 30, MAX_AGENT: 256,
   /** After its last step arrives, a run gets this long before it is checked. */
@@ -39,7 +39,7 @@ export interface StandingTrendDetail extends StandingTrend {
 export type UngroupedRun = { runId: string; reason: string };
 export interface FailurePattern extends FailureGroup {
   /** Set when the source is a live check. `step` is then its name, and the page writes the rule as a sentence. */
-  check?: { id: string; rule: Rule };
+  check?: { id: string; rule: StandingRule; /** What a review found, in words. Each problem is a pattern of its own. */ problem?: string };
 }
 export interface FailurePatterns extends FailureReport {
   groups: FailurePattern[];

@@ -5,7 +5,7 @@ import { JUDGE_MODEL } from "./checks";
 import { loadReviewEvidence } from "./evidence";
 import { confirmed, planRun, prepareRun, readAnswers, reportsProblem, type ReviewJudge } from "./judge";
 import { readAiReview, saveAiReview } from "./store";
-import { RUN_REVIEW_LIMITS as L, type AiReviewJob, type AiReviewPlan, type AiReviewRequest } from "./types";
+import { RUN_REVIEW_LIMITS as L, type AiReview, type AiReviewJob, type AiReviewPlan, type AiReviewRequest } from "./types";
 
 function parseRunIds(value: unknown): string[] {
   return different(array(value, "runIds", L.runs, 1).map(parseId));
@@ -51,7 +51,67 @@ export function readInTurn<T>(read: () => T): Promise<T> {
   return turn;
 }
 
-interface Job { view: AiReviewJob; request: string; fingerprints: ReadonlyMap<string, string>; abort: AbortController; work: Promise<void> }
+const STOPPED = "Stopped before this run was reviewed.";
+const readers = new WeakMap<Database, Map<string, Promise<void>>>();
+const aborted = (signal: AbortSignal) => new Promise<void>(resolve => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+/** Waits until nobody else asks about this run, and returns what lets the next one in. Null after a stop. */
+async function turnFor(db: Database, runId: string, signal: AbortSignal): Promise<(() => void) | null> {
+  const turns = readers.get(db) ?? new Map<string, Promise<void>>();
+  readers.set(db, turns);
+  for (let other = turns.get(runId); other && !signal.aborted; other = turns.get(runId)) await Promise.race([other, aborted(signal)]);
+  if (signal.aborted) return null;
+  let done = () => {};
+  turns.set(runId, new Promise(resolve => { done = () => { turns.delete(runId); resolve(); }; }));
+  return done;
+}
+
+interface AskOptions {
+  db: Database; judge: ReviewJudge; now: () => number; signal: AbortSignal;
+  /** Called once, when something is about to be sent, with the most that this run can cost. */
+  open: (ceilingUsd: number | null) => ReturnType<ReviewJudge["open"]>;
+  /** The run that a person looked at. Another one is not sent. */
+  agreed?: string;
+  /** Asks although a current answer is stored. */
+  again: boolean;
+}
+/**
+ * The only way to ask a model about a run, for Review run and for live checks. One of them at a time asks about a run, and the next
+ * finds the answer stored, so nobody pays for it twice.
+ */
+export async function askAboutRun(runId: string, options: AskOptions): Promise<{ review: AiReview } | { reason: string }> {
+  const done = await turnFor(options.db, runId, options.signal);
+  if (!done) return { reason: STOPPED };
+  try { return await ask(runId, options); } finally { done(); }
+}
+async function ask(runId: string, { db, judge, now, signal, open, agreed, again }: AskOptions): Promise<{ review: AiReview } | { reason: string }> {
+  const { evidence, run, plan } = await readInTurn(() => { const evidence = loadReviewEvidence(runId, now()), run = prepareRun(evidence); return { evidence, run, plan: planRun(judge, run) }; });
+  if (signal.aborted) return { reason: STOPPED };
+  if (agreed !== undefined && run.fingerprint !== agreed) return { reason: "This run changed after you looked at what would be sent. Nothing was sent for it." };
+  const stored = again ? null : readAiReview(db, runId);
+  if (stored?.fingerprint === run.fingerprint) return { review: stored };
+  if (plan.reason !== null) return { reason: plan.reason };
+  const missing = judge.unavailable();
+  if (missing !== null) return { reason: missing };
+  const send = open(plan.ceilingUsd), first = await send(plan.rule, run.view, signal);
+  if (signal.aborted) return { reason: STOPPED };
+  const { result, unconfirmed } = reportsProblem(first) ? confirmed(first, await send(plan.rule, run.view, signal)) : { result: first, unconfirmed: false };
+  // After a stop or a clear, nothing may be written.
+  if (signal.aborted) return { reason: STOPPED };
+  const review = readAnswers(result, run, plan, { runId, runUpdatedAt: evidence.updatedAt, fingerprint: run.fingerprint, reviewedAt: now() });
+  if ("reason" in review) return review;
+  if (unconfirmed && review.findings.length) review.unconfirmed = true;
+  return readInTurn(() => {
+    if (signal.aborted) return { reason: STOPPED };
+    // Nothing else runs between this look and the write, so the answer always belongs to the run that is stored.
+    let current: string | null;
+    try { current = prepareRun(loadReviewEvidence(runId, now())).fingerprint; } catch (error) { if (!(error instanceof EvaluationError)) throw error; current = null; }
+    if (current === null) return { reason: "This run was deleted." };
+    if (current !== run.fingerprint) return { reason: "This run changed while the model was reading it, so the answer was not kept." };
+    return saveAiReview(db, review) ? { review } : { reason: "The answer was too long to keep." };
+  });
+}
+
+interface Job { view: AiReviewJob; request: string; chosen: ReadonlyMap<string, AiReviewRequest["runs"][number]>; abort: AbortController; work: Promise<void> }
 
 /** Reviews that call a model. Nothing starts without a call limit and a cost limit, and the same request never starts twice. */
 export class ReviewJobs {
@@ -106,7 +166,7 @@ export class ReviewJobs {
     if (runs.some(run => this.activeFor(run.runId))) throw new EvaluationError(runs.length === 1 ? "A model is already reading this run." : "A model is already reading one of these runs. Wait until it has finished.", 409);
     // Another window may have asked and been answered in the meantime.
     if (runs.some(run => !run.again && readAiReview(this.db, run.runId)?.fingerprint === run.fingerprint)) throw new EvaluationError(runs.length === 1 ? "This run has an answer already. Nothing was sent." : "One of these runs has an answer by now. Nothing was sent. Look again at what would be sent.", 409);
-    const job: Job = { request, fingerprints: new Map(runs.map(run => [run.runId, run.fingerprint])), abort: new AbortController(), work: Promise.resolve(),
+    const job: Job = { request, chosen: new Map(runs.map(run => [run.runId, run])), abort: new AbortController(), work: Promise.resolve(),
       view: { id: operationKey, status: "running", createdAt: this.now(), runs: runs.map(({ runId }) => ({ runId, status: "waiting", reason: null })), costUsd: 0, unknownCostCalls: 0 } };
     for (const [id, old] of this.jobs) if (this.jobs.size >= L.keptJobs && old.view.status !== "running") this.jobs.delete(id);
     this.jobs.set(operationKey, job);
@@ -147,7 +207,7 @@ export class ReviewJobs {
   }
 
   private async run(job: Job, consent: JudgeConsent): Promise<void> {
-    const ask = this.judge.open(job.view.id, consent), waiting = [...job.view.runs];
+    const send = this.judge.open(job.view.id, consent), waiting = [...job.view.runs];
     const worker = async () => {
       for (let run = waiting.shift(); run; run = waiting.shift()) {
         // The caller gets its answer before the first run is read.
@@ -155,7 +215,11 @@ export class ReviewJobs {
         if (job.abort.signal.aborted) return;
         run.status = "running";
         let reason: string | null;
-        try { reason = await this.review(run.runId, job.fingerprints.get(run.runId)!, ask, job.abort.signal); }
+        try {
+          const { fingerprint, again } = job.chosen.get(run.runId)!;
+          const answer = await askAboutRun(run.runId, { db: this.db, judge: this.judge, now: this.now, signal: job.abort.signal, open: () => send, agreed: fingerprint, again });
+          reason = "reason" in answer ? answer.reason : null;
+        }
         catch (error) {
           reason = error instanceof EvaluationError ? error.message : "The review of this run stopped because of an internal error.";
           if (!(error instanceof EvaluationError)) console.error("[runphantom] A run review failed.", error);
@@ -166,28 +230,5 @@ export class ReviewJobs {
     };
     await Promise.all(Array.from({ length: L.concurrency }, worker));
     if (job.view.status === "running") job.view.status = "completed";
-  }
-  private async review(runId: string, agreed: string, ask: ReturnType<ReviewJudge["open"]>, signal: AbortSignal): Promise<string | null> {
-    const { evidence, run, plan } = await readInTurn(() => { const evidence = loadReviewEvidence(runId, this.now()), run = prepareRun(evidence); return { evidence, run, plan: planRun(this.judge, run) }; });
-    if (signal.aborted) return "Stopped before this run was reviewed.";
-    if (run.fingerprint !== agreed) return "This run changed after you looked at what would be sent. Nothing was sent for it.";
-    if (plan.reason !== null) return plan.reason;
-    const first = await ask(plan.rule, run.view, signal);
-    if (signal.aborted) return "Stopped before this run was reviewed.";
-    const { result, unconfirmed } = reportsProblem(first) ? confirmed(first, await ask(plan.rule, run.view, signal)) : { result: first, unconfirmed: false };
-    // After a stop or a clear, nothing may be written.
-    if (signal.aborted) return "Stopped before this run was reviewed.";
-    const answer = readAnswers(result, run, plan, { runId, runUpdatedAt: evidence.updatedAt, fingerprint: run.fingerprint, reviewedAt: this.now() });
-    if ("reason" in answer) return answer.reason;
-    if (unconfirmed && answer.findings.length) answer.unconfirmed = true;
-    return readInTurn(() => {
-      if (signal.aborted) return "Stopped before this run was reviewed.";
-      // Nothing else runs between this look and the write, so the answer always belongs to the run that is stored.
-      let now: string | null;
-      try { now = prepareRun(loadReviewEvidence(runId, this.now())).fingerprint; } catch (error) { if (!(error instanceof EvaluationError)) throw error; now = null; }
-      if (now === null) return "This run was deleted.";
-      if (now !== run.fingerprint) return "This run changed while the model was reading it, so the answer was not kept.";
-      return saveAiReview(this.db, answer) ? null : "The answer was too long to keep.";
-    });
   }
 }

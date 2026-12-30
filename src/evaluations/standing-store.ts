@@ -2,8 +2,10 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { bucketEdges, bucketIndex, zoneOffsetMs } from "../stats/time-buckets";
 import { sanitizeSnapshotText } from "./snapshot";
-import { EVALUATION_LIMITS as L, type LiveJudging, type Rule, type RuleResult, type StandingCheck, type StandingCheckDraft, type Status } from "./protocol";
+import { EVALUATION_LIMITS as L, type LiveJudging, type RuleResult, type StandingCheck, type StandingCheckDraft, type StandingRule, type Status } from "./protocol";
 import { STANDING_LIMITS as S, type StandingCheckView, type StandingDay, type StandingRun, type StandingTrendDetail } from "./standing-protocol";
+import { CALLS_PER_RUN } from "./run-review/judge";
+import { reviewRule } from "./run-review/questions";
 import type { StandingOutcome } from "./standing-evaluate";
 import { OwnRuns, type RunHead } from "./standing-runs";
 import { assertPriced } from "./judge-consent";
@@ -15,17 +17,27 @@ interface StoredResult { writes: number; notFinished?: true; checks: RuleResult[
 /** Why a run has no result: the check never got to it, or it never ended and never said which agent it belongs to. */
 type Unchecked = "missed" | "unknownAgent";
 
+function parseRules(value: unknown): StandingRule[] {
+  const rules = array(value, "rules", L.MAX_RULES, 1).map(raw => object(raw, "rule"));
+  if (!rules.some(rule => rule.kind === "review")) return rules.map(parseRule);
+  if (rules.length > 1) throw new EvaluationError("A live check that reviews every new run has no other checks. Make a second live check for them.");
+  const [{ askModel }] = rules;
+  fields(rules[0], ["kind", "askModel"], "review");
+  if (typeof askModel !== "boolean") throw new EvaluationError("askModel must be true or false");
+  return [{ kind: "review", askModel }];
+}
 function parseDraft(value: Record<string, unknown>): StandingCheckDraft {
   const name = sanitizeSnapshotText(boundedText(value.name, "name").trim());
   if (name.value === null || name.redacted) throw new EvaluationError("The name looks like it holds a secret or masked text. Choose another name.");
   if (typeof value.enabled !== "boolean") throw new EvaluationError("enabled must be true or false");
-  const rules = array(value.rules, "rules", L.MAX_RULES, 1).map(parseRule);
-  const rubrics = rules.filter(rule => rule.kind === "rubric");
+  const rules = parseRules(value.rules), review = rules.some(rule => rule.kind === "review" && rule.askModel);
+  const rubrics = review ? [reviewRule("results")] : rules.filter(rule => rule.kind === "rubric");
   if (rubrics.length && value.judging === undefined) throw new EvaluationError("A live check that asks a model needs a share of the runs and a limit for each day.");
   if (!rubrics.length && value.judging !== undefined) throw new EvaluationError("Only a live check that asks a model has a limit for each day.");
   if (rubrics.some(rule => rule.evidence?.expectedAnswer)) throw new EvaluationError("New runs have no expected answer, so a live check cannot show one to the judge.");
   assertPriced(rubrics);
   const judging = rubrics.length ? parseJudging(value.judging) : undefined;
+  if (review && judging!.maxCallsPerDay < CALLS_PER_RUN) throw new EvaluationError(`One run needs up to ${CALLS_PER_RUN} calls, because the model is asked again when it reports a problem. Allow at least that many for each day.`);
   if (judging && judging.maxCallsPerDay < rubrics.length) throw new EvaluationError(`One run needs ${rubrics.length} calls, one for each model check. Allow at least that many for each day.`);
   return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled, ...(judging ? { judging } : {}) };
 }
@@ -44,7 +56,7 @@ export function parseStandingDraft(body: unknown): StandingCheckDraft {
 }
 
 const storedJudging = ({ judging }: StandingCheckDraft) => judging ? JSON.stringify(judging) : null;
-const toCheck = (row: CheckRow): StandingCheckView => ({ tag: createHash("sha256").update(JSON.stringify([row.name, row.agent, row.rules, row.enabled, row.revision, ...(row.judging === null ? [] : [row.judging])])).digest("hex").slice(0, 16), id: row.id, name: row.name, agent: row.agent, rules: JSON.parse(row.rules) as Rule[], enabled: !!row.enabled, ...(row.judging === null ? {} : { judging: JSON.parse(row.judging) as LiveJudging }),
+const toCheck = (row: CheckRow): StandingCheckView => ({ tag: createHash("sha256").update(JSON.stringify([row.name, row.agent, row.rules, row.enabled, row.revision, ...(row.judging === null ? [] : [row.judging])])).digest("hex").slice(0, 16), id: row.id, name: row.name, agent: row.agent, rules: JSON.parse(row.rules) as StandingRule[], enabled: !!row.enabled, ...(row.judging === null ? {} : { judging: JSON.parse(row.judging) as LiveJudging }),
   revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at });
 /** After the limit is passed, results are dropped down to this many, so that not every later result has to drop one. */
 const KEEP_RESULTS = S.MAX_RESULTS - 100;

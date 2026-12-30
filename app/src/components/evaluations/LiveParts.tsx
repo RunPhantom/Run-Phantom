@@ -3,9 +3,8 @@ import { Link, NavLink } from "react-router-dom";
 import { Check, CircleHelp, X } from "lucide-react";
 import type { StandingRun, StandingTrendDetail } from "../../api/evaluations-f";
 import { LIVE_PATH, NEW_CASE_PATH, withQuery } from "../../pages/evaluations/legacy-path";
-import { runPath } from "../../utils/navigation";
 import { ChartFrame, StackedBars } from "../charts";
-import { count, fullTime, PATTERNS_PATH, runStatusWords, shortTime, trendParts, trendTotals } from "./live-model";
+import { count, fullTime, liveRunPath, PATTERNS_PATH, runStatusWords, shortTime, trendParts, trendTotals } from "./live-model";
 
 export function LiveNavigation() {
   return <nav aria-label="Live checks" className="evaluation-subnavigation">
@@ -25,12 +24,12 @@ export function RunActions({ runId, runName }: { runId: string; runName: string 
 }
 
 const ICONS = { pass: Check, fail: X, inconclusive: CircleHelp } as const;
-export function RunRow({ run, reasons, question, onlyFailures = false }: { question?: string | null; run: Pick<StandingRun, "runId" | "runName" | "status" | "notFinished" | "startedAt">; reasons: ReactNode; onlyFailures?: boolean }) {
+export function RunRow({ run, reasons, question, onlyFailures = false, review = false }: { review?: boolean; question?: string | null; run: Pick<StandingRun, "runId" | "runName" | "status" | "notFinished" | "startedAt">; reasons: ReactNode; onlyFailures?: boolean }) {
   const Icon = ICONS[run.status];
   return <li className="live-run" data-plain={onlyFailures || undefined}>
     {!onlyFailures && <span className="live-run-status" data-status={run.status}><Icon aria-hidden="true" />{runStatusWords(run)}</span>}
     <div className="live-run-body">
-      <p><Link to={runPath(run.runId)} className="live-run-name">{run.runName}</Link>{question && <span className="live-run-question">{question}</span>}<When at={run.startedAt} className="evaluation-meta" /></p>
+      <p><Link to={liveRunPath(run.runId, review)} className="live-run-name">{run.runName}</Link>{question && <span className="live-run-question">{question}</span>}<When at={run.startedAt} className="evaluation-meta" /></p>
       {reasons}
     </div>
     {run.status === "fail" && <RunActions runId={run.runId} runName={run.runName} />}

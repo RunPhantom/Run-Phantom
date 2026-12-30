@@ -503,7 +503,10 @@ export interface ConversationRun {
 
 /** Set when a check asks a model. It asks about this share of the runs, inside these limits for each day. */
 export interface LiveJudging { samplePercent: number; maxCallsPerDay: number; maxCostUsdPerDay: number }
-export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean; judging?: LiveJudging }
+/** Everything that Review run looks at. `askModel` also asks its model. Only live checks have this kind, alone, so nothing else has to know it. */
+export interface ReviewRule { kind: "review"; askModel: boolean }
+export type StandingRule = Rule | ReviewRule;
+export interface StandingCheckDraft { name: string; agent: string | null; rules: StandingRule[]; enabled: boolean; judging?: LiveJudging }
 export interface StandingCheck extends StandingCheckDraft { id: string; revision: number; createdAt: number; updatedAt: number }
 export interface StandingTrend {
   checkId: string; revision: number; from: number; to: number; retained: number; oldestRetainedAt: number | null; waiting: number; missed: number;

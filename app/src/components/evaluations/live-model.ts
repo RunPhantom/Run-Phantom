@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { LiveJudging } from "../../../../src/evaluations/protocol";
+import type { LiveJudging, StandingRule } from "../../../../src/evaluations/protocol";
 import type { FailurePattern, StandingRun, StandingTrendDetail } from "../../api/evaluations-f";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { LIVE_PATH, withQuery } from "../../pages/evaluations/legacy-path";
 import { plural } from "../../utils/helpers";
+import { runPath } from "../../utils/navigation";
+import { checkSentence } from "./check-text";
 import { usd } from "./judge-text";
 
 export const PATTERNS_PATH = `${LIVE_PATH}/patterns`;
@@ -37,6 +39,11 @@ export function trendParts({ pass, fail, unchecked, notFinished, missed }: Trend
     { tone: "unknown" as const, count: missed, text: `${count(missed)} missed` },
   ].filter((part, index) => index < 2 || part.count > 0);
 }
+export const REVIEW_NAME = "Review every new run";
+export const liveSentence = (rule: StandingRule): string => rule.kind === "review" ? `The review finds no problem${rule.askModel ? ", and neither does the model" : ""}` : checkSentence(rule);
+export const reviews = (rules: readonly StandingRule[]) => rules.some(rule => rule.kind === "review");
+/** Leads to the run, with its review open when a review found the problem. */
+export const liveRunPath = (runId: string, review: boolean) => withQuery(runPath(runId), review ? { review: "open" } : {});
 export const count = (value: number) => value.toLocaleString("en-US");
 export const runs = (value: number) => value >= 1000 ? `${count(value)} runs` : plural(value, "run");
 
@@ -46,7 +53,7 @@ export function trendNotes(trend: StandingTrendDetail, enabled: boolean, updated
   if (limits && judging) {
     const cost = limits.maxCostUsdPerDay ? `${usd(judging.costUsd)} of ${usd(limits.maxCostUsdPerDay)} and ` : "";
     notes.push(`Model judge today: ${cost}${judging.calls} of ${plural(limits.maxCallsPerDay, "call")}.`);
-    if (judging.reached === "cost" && !judging.calls) notes.push("One answer can cost more than the limit for the day, so no run was judged. Raise the limit.");
+    if (judging.reached === "cost" && !judging.calls) notes.push("One run can cost more than the limit for the day, so no run was judged. Raise the limit.");
     else if (judging.reached) notes.push(`The ${judging.reached === "cost" ? "cost" : "call"} limit for today is reached. Judging goes on tomorrow, or when you raise it.`);
   }
   if (!enabled) notes.push(`Turned off ${shortTime(updatedAt)}. Runs since then are not checked.`);
@@ -80,7 +87,7 @@ export const readable = (text: string) => text.replaceAll(HIDDEN, "…").replace
 export const readableName = (value: string) => value === HIDDEN ? "Hidden name" : value;
 export const PATTERN_STATES = { open: "Open", returned: "Came back", resolved: "Fixed" } as const;
 export function patternTitle(pattern: FailurePattern): string {
-  if (pattern.check) return `Live check failed: ${pattern.step}`;
+  if (pattern.check) return pattern.check.problem ?? `Live check failed: ${pattern.step}`;
   if (pattern.pattern && pattern.pattern !== HIDDEN) return readable(pattern.pattern);
   const code = [pattern.errorCode, pattern.errorClass].find(value => value && value !== HIDDEN);
   return code ? readable(code) : pattern.httpStatus ? `HTTP ${pattern.httpStatus}` : "Error with a hidden message";
@@ -88,7 +95,7 @@ export function patternTitle(pattern: FailurePattern): string {
 export function patternFacts(pattern: FailurePattern): Array<{ label: string; value: string }> {
   const title = patternTitle(pattern);
   return [
-    ...(pattern.check ? [] : [{ label: "Step", value: readableName(pattern.step) }]), { label: "Agent", value: readableName(pattern.agent) },
+    ...(pattern.check?.problem ? [{ label: "Live check", value: pattern.step }] : pattern.check ? [] : [{ label: "Step", value: readableName(pattern.step) }]), { label: "Agent", value: readableName(pattern.agent) },
     ...(pattern.errorClass && readable(pattern.errorClass) !== title ? [{ label: "Error type", value: pattern.errorClass === HIDDEN ? "Hidden name" : readable(pattern.errorClass) }] : []),
     ...(pattern.errorCode && readable(pattern.errorCode) !== title ? [{ label: "Code", value: pattern.errorCode === HIDDEN ? "Hidden name" : readable(pattern.errorCode) }] : []),
     ...(pattern.timeVaries ? [{ label: "Time", value: "differs between runs" }] : []),
