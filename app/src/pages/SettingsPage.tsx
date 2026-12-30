@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
 import { LocalAgentSetupCTA } from "../components/LocalAgentSetupCTA";
 import { SecretInput } from "../components/SecretInput";
@@ -51,10 +51,11 @@ const TABS: { id: Tab; label: string; eyebrow: string; description: string }[] =
   { id: "debug", label: "Data and debug", eyebrow: "Local data", description: "See where your runs are stored, take a copy, or start again." },
 ];
 
+const TAB_HASH: Record<Tab, string> = { keys: "", agents: "#agents", debug: "#debug" };
 function hashTab(hash: string): Tab | null {
   if (hash === "#pricing" || hash === "#providers") return "keys";
-  if (hash === "#data") return "debug";
-  if (hash === "#local-agent") return "agents";
+  if (hash === "#data" || hash === TAB_HASH.debug) return "debug";
+  if (hash === "#local-agent" || hash === TAB_HASH.agents) return "agents";
   return null;
 }
 
@@ -97,7 +98,9 @@ function SectionBlock({
 
 export function SettingsPage() {
   const location = useLocation();
-  const [tab, setTab] = useState<Tab>(() => hashTab(location.hash) ?? "keys");
+  const navigate = useNavigate();
+  const tab = hashTab(location.hash) ?? "keys";
+  const setTab = useCallback((id: Tab) => { void navigate({ hash: TAB_HASH[id] }, { replace: true }); }, [navigate]);
   const tablistLabelId = useId();
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({
     agents: null,
@@ -106,9 +109,7 @@ export function SettingsPage() {
   });
 
   useEffect(() => {
-    const target = hashTab(location.hash);
-    if (!target) return;
-    setTab(target);
+    if (!hashTab(location.hash)) return;
     const frame = requestAnimationFrame(() => document.getElementById(`settings-${location.hash.slice(1)}`)?.scrollIntoView({ block: "start" }));
     return () => cancelAnimationFrame(frame);
   }, [location.hash]);
@@ -127,7 +128,7 @@ export function SettingsPage() {
     const nextTab = TABS[(nextIndex + TABS.length) % TABS.length];
     setTab(nextTab.id);
     tabRefs.current[nextTab.id]?.focus();
-  }, []);
+  }, [setTab]);
 
   const onTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     switch (event.key) {
@@ -578,22 +579,6 @@ function KeysSection() {
 
   return (
     <>
-      <div
-        role="note"
-        className="rounded-lg border border-rp-line-muted bg-rp-canvas-blue px-4 py-3 text-[13px] leading-6 text-rp-ink-soft"
-      >
-        <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
-        <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
-          <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
-          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
-          <li>When a coding agent asks Run Phantom about a run, content of that run goes to the provider of the model that the run used. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
-          <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
-          <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
-          <li>A model that plays the user gets the goal, the description of the person and the conversation. The demo chat sends what you type to OpenAI.</li>
-          <li>With an Anthropic key, opening a run asks Anthropic for its list of models. The connection test asks the same of the provider you test. Public pricing, if you turn it on, downloads OpenRouter's price list.</li>
-        </ul>
-      </div>
-
       <section id="settings-providers" aria-labelledby="settings-providers-heading" className="scroll-mt-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 id="settings-providers-heading" className="rp-subsection-title">Providers</h3>
@@ -642,6 +627,22 @@ function KeysSection() {
           </div>
         )}
       </section>
+
+      <div
+        role="note"
+        className="rounded-lg border border-rp-line-muted bg-rp-canvas-blue px-4 py-3 text-[13px] leading-6 text-rp-ink-soft"
+      >
+        <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
+        <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
+          <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
+          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
+          <li>When a coding agent asks Run Phantom about a run, content of that run goes to the provider of the model that the run used. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
+          <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
+          <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
+          <li>A model that plays the user gets the goal, the description of the person and the conversation. The demo chat sends what you type to OpenAI.</li>
+          <li>With an Anthropic key, opening a run asks Anthropic for its list of models. The connection test asks the same of the provider you test. Public pricing, if you turn it on, downloads OpenRouter's price list.</li>
+        </ul>
+      </div>
 
       <section id="settings-pricing" aria-labelledby="settings-pricing-heading" className="scroll-mt-6">
         <h3 id="settings-pricing-heading" className="rp-subsection-title">Cost estimates</h3>

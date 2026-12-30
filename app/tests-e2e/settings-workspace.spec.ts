@@ -370,3 +370,22 @@ test("the privacy note and the key descriptions name the features that send cont
     await screenshot(page, `settings-providers-${width}`);
   }
 });
+
+test("each settings section keeps its address after a reload, and the keys come before the privacy note", async ({ page, local }) => {
+  await page.goto(`${local.url}/settings`);
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await tab("Data and debug").click();
+  await expect(page).toHaveURL(`${local.url}/settings#debug`);
+  await page.reload();
+  await expect(page.getByRole("tabpanel", { name: "Data and debug" })).toBeVisible();
+  await tab("Data and debug").press("ArrowUp");
+  await expect(tab("Agent endpoints")).toBeFocused();
+  await expect(page).toHaveURL(`${local.url}/settings#agents`);
+  await page.reload();
+  await expect(tab("Agent endpoints")).toHaveAttribute("aria-selected", "true");
+  await tab("Provider API keys").click();
+  await expect(page).toHaveURL(`${local.url}/settings`);
+  const note = page.getByRole("tabpanel", { name: "Provider API keys" }).getByRole("note");
+  const [key, privacy] = [await page.getByPlaceholder("sk-...", { exact: true }).boundingBox(), await note.boundingBox()];
+  expect(key!.y).toBeLessThan(privacy!.y);
+});
