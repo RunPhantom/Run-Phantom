@@ -8,7 +8,7 @@ import { STANDING_LIMITS as S, type StandingJudging } from "./standing-protocol"
 import { localDay, type StandingStore } from "./standing-store";
 
 interface Waiting { checkId: string; revision: number; runId: string; writes: number }
-const PARALLEL = 2, OPEN_CALL_CHECK_MS = 50;
+const PARALLEL = 2;
 /** Forgets the oldest entry when there are more than `most`. */
 function keep<T>(map: Map<string, T>, key: string, value: T, most: number): void {
   map.set(key, value);
@@ -29,6 +29,11 @@ export class StandingJudge {
   #answers = new Map<string, RuleResult>();
   /** By operation, so it is over with the day. A new limit starts over. */
   #reached = new Map<string, { limits: string; by: "calls" | "cost" }>();
+  /**
+   * Checks that had no money for a run while another of their runs was going on. An open call holds the most it can cost, and gives
+   * most of that back when it ends. So their next run goes alone, and only a run that went alone can say that the money is spent.
+   */
+  #alone = new Set<string>();
   constructor(private readonly db: Database, private readonly store: StandingStore, private readonly spend: SpendLedger, private readonly now: () => number, private readonly ask?: Judge) {}
 
   add(check: Pick<StandingCheck, "id" | "revision">, run: { id: string; writes: number }): void {
@@ -49,6 +54,7 @@ export class StandingJudge {
   }
   async stop(): Promise<void> {
     this.#waiting.clear();
+    this.#alone.clear();
     this.#abort.abort();
     await Promise.all(this.#running.values());
     this.#abort = new AbortController();
@@ -67,13 +73,21 @@ export class StandingJudge {
       if (this.#running.size >= PARALLEL) return;
       // The same run got more steps while it was being judged. It starts again when that is over.
       if (this.#running.has(key)) continue;
+      const alone = this.#alone.has(item.checkId);
+      if (alone && [...this.#running.keys()].some(other => other.startsWith(`${item.checkId} `))) continue;
       this.#waiting.delete(key);
-      const work = this.#judge(item, this.#abort.signal).catch((error: unknown) => { console.error("[runphantom] A live check could not ask its judge.", error); })
+      const work = this.#judge(item, alone, this.#abort.signal).catch((error: unknown) => { console.error("[runphantom] A live check could not ask its judge.", error); })
         .finally(() => { this.#running.delete(key); this.#next(); });
       this.#running.set(key, work);
     }
   }
-  async #judge({ checkId, revision, runId, writes }: Waiting, signal: AbortSignal): Promise<void> {
+  /** Puts a run in front of the others, unless newer steps of it wait already. */
+  #again(item: Waiting): void {
+    const key = `${item.checkId} ${item.runId}`;
+    if (!this.#waiting.has(key)) this.#waiting = new Map([[key, item], ...this.#waiting]);
+  }
+  async #judge(item: Waiting, alone: boolean, signal: AbortSignal): Promise<void> {
+    const { checkId, revision, runId, writes } = item;
     // Lets the request that delivered the steps finish first.
     await new Promise<void>(resolve => { setImmediate(resolve); });
     const check = this.store.enabled().find(item => item.id === checkId && item.revision === revision), [run] = this.store.runs.select("r.id=?", [runId]);
@@ -94,18 +108,15 @@ export class StandingJudge {
       });
       if (open.length && calls.get(operationId) + open.length > maxCalls) { stop("calls"); return; }
       for (const { rule, index, id } of open) {
-        let result = await judge(rule, evidence.snapshot, input, { signal });
-        // An open call holds the most it can cost, and gives most of that back when it ends.
-        while (result.reason === COST_LIMIT_REACHED && !signal.aborted && this.spend.operation(operationId).heldMicrousd > 0) {
-          await Bun.sleep(OPEN_CALL_CHECK_MS);
-          result = await judge(rule, evidence.snapshot, input, { signal });
-        }
+        const result = await judge(rule, evidence.snapshot, input, { signal });
         if (signal.aborted) return;
+        if (result.reason === COST_LIMIT_REACHED && !alone) { this.#alone.add(checkId); this.#again(item); return; }
         if (result.reason === COST_LIMIT_REACHED || result.reason === CALL_LIMIT_REACHED) { stop(result.reason === COST_LIMIT_REACHED ? "cost" : "calls"); return; }
         outcome.checks[index] = result;
         this.#answers.delete(id);
         if (result.judgeKey && result.status !== "inconclusive") keep(this.#answers, id, result, S.MAX_QUEUE);
       }
+      this.#alone.delete(checkId);
     }
     this.store.saveJudged(run, check, { ...outcome, status: decided(outcome.checks) });
   }

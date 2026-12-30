@@ -17,7 +17,7 @@ beforeEach(async () => {
   live = new LiveDaemon();
   live.judge = (rule, snapshot, input, options) => evaluateRubric(rule, snapshot, input, { ...options, fetch: (async (_url: unknown, init: RequestInit) => {
     requests.push(String(init.body));
-    await hold;
+    if (!String(init.body).includes("Is short")) await hold;
     init.signal?.throwIfAborted();
     if (refuse) return new Response(null, { status: refuse });
     return Response.json({ model: rule.model, service_tier: "default", usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } },
@@ -205,19 +205,46 @@ test("a call limit that is too small for one run is refused", async () => {
   expect(await live.call<{ error: string }>("POST", api, draft)).toMatchObject({ status: 400, body: { error: "One run needs 2 calls, one for each model check. Allow at least that many for each day." } });
 });
 
-test("runs that arrive together are all judged while the money of the day lasts", async () => {
-  // One call can cost at most 0.0055 and really costs 0.000325, so two never fit at once.
-  const { id } = await create([polite], { ...everyRun, maxCostUsdPerDay: 0.01 });
-  const names = ["a", "b", "c", "d", "e", "f"];
+/** One call can cost at most 0.0055 and really costs 0.000325, so with 0.01 two never fit at once. */
+const tight: LiveJudging = { ...everyRun, maxCostUsdPerDay: 0.01 };
+/** Lets the first run wait for its answer until the returned function is called, while the others find the money held. */
+const together = async (names: string[]) => {
   let release = () => {};
   hold = new Promise(resolve => { release = resolve; });
   for (const name of names) await live.ingest(name, [root()]);
   live.pass(60_000);
-  await settle(() => requests.length === 1);
-  // Long enough for the second run to find the money held.
+  await settle(() => requests.length > 0);
   await Bun.sleep(30);
+  return () => { hold = null; release(); };
+};
+
+test("runs that arrive together are all judged while the money of the day lasts", async () => {
+  const { id } = await create([polite], tight), names = ["a", "b", "c", "d", "e", "f"];
+  const release = await together(names);
+  expect(requests.length).toBe(1);
   release();
   await judged(id);
   expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: names.length });
   expect((await live.trend(id)).judging).not.toHaveProperty("reached");
+});
+
+test.each([["switched off", { enabled: false }], ["given a lower limit", { judging: { ...tight, maxCallsPerDay: 1, maxCostUsdPerDay: 0.0001 } }]])("a run that waits for money is not sent once its check is %s", async (_name, change) => {
+  const { id, revision } = await create([polite], tight);
+  const release = await together(["a", "b"]);
+  const { status } = await live.call("PUT", `${api}/${id}`, { name: "Polite", agent: null, enabled: true, rules: [polite], judging: tight, ...change, expectedRevision: revision });
+  expect(status).toBe(200);
+  release();
+  await judged(id);
+  await Bun.sleep(30);
+  expect(requests.length).toBe(1);
+});
+
+test("a run that waits for money does not hold up another check", async () => {
+  const { id } = await create([polite], tight), other = await create([{ ...polite, rubric: "Is short" }], everyRun);
+  const release = await together(["a", "b", "c"]);
+  await settle(async () => totals(await live.trend(other.id)).pass === 3);
+  expect(totals(await live.trend(other.id)).pass).toBe(3);
+  release();
+  await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 3 });
 });
