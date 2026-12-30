@@ -3209,7 +3209,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
     const framedQuestion = buildAgentAskQuestion({ question, run, spans });
     const contextMessages = [
-      ...providerMessages,
+      // The providers refuse a message without content.
+      ...providerMessages.filter(message => message?.content?.length),
       cleanProviderMessage({ role: "user", content: framedQuestion }),
     ];
 
@@ -3497,12 +3498,22 @@ function buildAgentAskTraceContext(run: any, spans: any[]): string {
   return lines.join("\n").slice(0, 12_000);
 }
 
+const asText = (part: any): any => typeof part === "string" ? { type: "text", text: part }
+  : part?.type === "text" ? { ...part, text: contentToText(part.text ?? part.content ?? "") } : part;
+
 /** OpenTelemetry messages hold `parts`, with the text of a part in `content`. The providers know neither. */
 function withPartsAsContent(message: any): any {
-  if (!message || message.content !== undefined || !Array.isArray(message.parts)) return message;
-  const { parts, ...rest } = message;
-  const content = parts.map((part: any) => part?.type === "text" ? { type: "text", text: contentToText(part.content ?? part.text ?? "") } : part);
+  if (!message || (message.content ?? "").length !== 0 || !Array.isArray(message.parts)) return message;
+  const { parts, ...rest } = message, content = parts.map(asText);
   return { ...rest, content: content.every((part: any) => part?.type === "text") ? content.map((part: any) => part.text).join("\n") : content };
+}
+
+function statedInstructions(span: any): string {
+  const raw = parseJsonObject(typeof span.attributes === "string" ? span.attributes : JSON.stringify(span.attributes ?? {}))?.["gen_ai.system_instructions"];
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return raw; }
+  return value && typeof value === "object" ? systemToText(Array.isArray(value) ? value.map(part => asText(part)?.text ?? part) : value) : raw;
 }
 
 function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null {
@@ -3516,30 +3527,24 @@ function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null 
 
   if (!selected?.input_payload) return null;
 
-  let systemPrompt = "You are a helpful assistant.";
+  const instructions: string[] = [];
   let messages: any[] = [];
   try {
     const parsed = JSON.parse(selected.input_payload);
-    if (Array.isArray(parsed)) {
-      const systemMessages: string[] = [];
-      for (const message of parsed.map(withPartsAsContent)) {
-        if (message?.role === "system") {
-          systemMessages.push(contentToText(message.content));
-        } else {
-          messages.push(message);
-        }
+    if (parsed?.system) instructions.push(systemToText(parsed.system));
+    const listed = Array.isArray(parsed) ? parsed : parsed?.messages;
+    if (Array.isArray(listed)) {
+      for (const message of listed.map(withPartsAsContent)) {
+        if (["system", "developer"].includes(message?.role)) instructions.push(systemToText(message.content ?? ""));
+        else messages.push(message);
       }
-      if (systemMessages.length > 0) systemPrompt = systemMessages.join("\n\n");
-    } else if (parsed && typeof parsed === "object") {
-      if (parsed.system) systemPrompt = systemToText(parsed.system);
-      if (Array.isArray(parsed.messages)) messages = parsed.messages.map(withPartsAsContent);
-      if (parsed.prompt && !Array.isArray(parsed.messages)) {
-        messages = [{ role: "user", content: contentToText(parsed.prompt) }];
-      }
-    }
+    } else if (parsed?.prompt) messages = [{ role: "user", content: contentToText(parsed.prompt) }];
   } catch {
     return null;
   }
+  const stated = statedInstructions(selected);
+  if (!instructions.some(text => text.includes(stated))) instructions.unshift(stated);
+  const systemPrompt = instructions.filter(text => text.trim()).join("\n\n") || "You are a helpful assistant.";
 
   const finalOutput = llmSpans[llmSpans.length - 1]?.output_payload;
   const lastMessage = messages[messages.length - 1];
@@ -3569,7 +3574,7 @@ function contentToText(value: unknown): string {
 function systemToText(system: any): string {
   if (typeof system === "string") return system;
   if (Array.isArray(system)) {
-    return system.map((part) => typeof part === "string" ? part : part?.content ?? JSON.stringify(part)).join("\n\n");
+    return system.map((part) => typeof part === "string" ? part : part?.text ?? part?.content ?? JSON.stringify(part)).join("\n\n");
   }
   return system?.content ? contentToText(system.content) : JSON.stringify(system);
 }
@@ -3590,15 +3595,15 @@ function cleanProviderMessage(message: any): Record<string, any> {
   if (clean.role === "tool") clean.role = "user";
   if (Array.isArray(clean.content)) {
     clean.content = clean.content.map((contentPart: any) => {
-      if (typeof contentPart === "string") return contentPart;
-      const allowed = ALLOWED_PROVIDER_CONTENT_KEYS[contentPart?.type];
+      if (typeof contentPart === "string") return { type: "text", text: contentPart };
+      const allowed = Object.hasOwn(ALLOWED_PROVIDER_CONTENT_KEYS, contentPart?.type) ? ALLOWED_PROVIDER_CONTENT_KEYS[contentPart.type] : null;
       if (!allowed) return { type: "text", text: JSON.stringify(contentPart) };
       const filteredPart: Record<string, any> = {};
       for (const key of Object.keys(contentPart)) {
         if (allowed.has(key)) filteredPart[key] = contentPart[key];
       }
       return filteredPart;
-    });
+    }).filter((part: any) => part.type !== "text" || part.text);
   }
   return clean;
 }
