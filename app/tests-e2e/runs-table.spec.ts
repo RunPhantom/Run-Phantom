@@ -716,6 +716,28 @@ test("a slow press on another row's menu button opens that row's menu although r
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
+for (const path of ["runs", "search"]) for (const slowdown of [1, 20]) test(`a press on a row further down opens that run in ${path}, with the CPU slowed ${slowdown} times`, async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `f${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/${path}`);
+  await rows(page).nth(3).hover();
+  await page.mouse.wheel(0, 300);
+  const list = page.getByRole("grid").locator(".."), top = () => list.evaluate(element => element.scrollTop);
+  await expect.poll(top).toBe(300);
+  const box = (await list.boundingBox())!, x = box.x + box.width * .6, y = box.y + box.height / 2;
+  const under = () => page.evaluate(([left, down]) => document.elementFromPoint(left, down)?.closest("[data-run-id]")?.getAttribute("data-run-id"), [x, y]);
+  await page.mouse.move(x, y);
+  const id = await under();
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: slowdown });
+  await page.mouse.down();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await top()).toBe(300);
+  expect(await under()).toBe(id);
+  await page.mouse.up();
+  await expect(page).toHaveURL(new RegExp(`/${path}/${id}$`));
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+});
+
 test("row text stays in the middle of its row on a touch tablet", async ({ browser, runPhantom }) => {
   await seedThree(runPhantom.url);
   const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });

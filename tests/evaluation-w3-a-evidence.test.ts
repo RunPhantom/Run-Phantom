@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
+import { snapshotTag } from "../src/evaluations/candidates";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
 import { judgeEvidence, judgePrompt, requirementsRequest, scoreRequest } from "../src/evaluations/judge-request";
@@ -15,7 +16,7 @@ import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
-import { addSnapshotExtras, fitSnapshotExtras, sizeWithoutResults } from "../src/evaluations/snapshot-extras";
+import { addSnapshotExtras, fitSnapshotExtras, shortOf, sizeWithoutResults } from "../src/evaluations/snapshot-extras";
 import { pendingCase } from "../src/evaluations/service";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
@@ -596,7 +597,61 @@ describe("an experiment at its limit", () => {
   test("a saved experiment that is graded again loses long results before short ones", () => {
     const saved = structuredClone(many(6, [readsLookup], agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))));
     fitSnapshotExtras(saved, total(saved) - 100_000);
-    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("shed"); expect(states(saved, "page")).toContain("available");
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("truncated"); expect(states(saved, "page")).toContain("available");
+  });
+  test.each([
+    ["earlier texts", [agent({ attributes: { ...agent().attributes, "runphantom.input": "word ".repeat(3000), "runphantom.output": "word ".repeat(3000) } }), ...Array.from({ length: 4 }, (_, index) => said(`w${index}`, "word ".repeat(750) + index)), ...Array.from({ length: 170 }, (_, index) => call(`p${index}`, "write", "ok", 200 + index)), lookup]],
+    ["many results just below the old limit", [agent(), lookup, ...Array.from({ length: 15 }, (_, index) => call(`p${index}`, "page", long(780), 10 + index))]],
+  ] as const)("a saved experiment that is graded again keeps what it kept before in place of %s", (_name, steps) => {
+    const saved = structuredClone(many(6, [readsLookup], ...steps)); fitSnapshotExtras(saved, total(saved) - 20_000);
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available"));
+  });
+  // Once saved, their length no longer says whether they were too long before: spaces are gone, and 1e+20 is written out.
+  test.each([
+    ["pages with many spaces", 5, "page", JSON.stringify({ status: "ok", rows: Array.from({ length: 90 }, (_, index) => ({ id: index, name: "a row of the page" })) }, null, 4)],
+    ["numbers with exponents", 1, "lookup", `{"status":"ok","rows":[${Array.from({ length: 9 }, () => `[${Array(45).fill("1e+20").join(",")}]`).join(",")}]}`],
+  ])("a saved experiment that is graded again gives up only what was too long before: %s", (_name, count, name, result) => {
+    const saved = structuredClone(many(4, [readsLookup], agent(), ...Array.from({ length: count }, (_, index) => call(`r${index}`, name, result, 10 + index)), ...(name === "lookup" ? [] : [call("z", "lookup", JSON.stringify({ status: "ok", page: text(3000) }), 100)]), call("long", "page", long(3000), 200)));
+    fitSnapshotExtras(saved, total(saved) - 45_000);
+    expect(states(saved, "lookup")).toEqual(Array(4).fill("available")); expect(states(saved, "page")).toContain("truncated");
+  });
+  test("verdicts on inputs never take the room of a result when a saved experiment is graded again", () => {
+    const definitions = { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
+    const steps = [heavy, model("ask", definitions), ...Array.from({ length: 63 }, (_, index) => call(`w${index}`, "write", "ok", 100 + index, '{"text":"y"}')), ...Array.from({ length: 3 }, (_, index) => call(`p${index}`, "page", long(3000), 300 + index)), ...Array.from({ length: 4 }, (_, index) => call(`l${index}`, "lookup", JSON.stringify({ status: "ok", page: text(3800) }), 400 + index))];
+    const saved = structuredClone(many(3, [readsLookup, { kind: "toolInput" }], ...steps));
+    expect(saved[0].snapshot.tools.some(tool => tool.declared)).toBe(true);
+    fitSnapshotExtras(saved, before(saved));
+    expect(states(saved, "lookup")).toEqual(Array(12).fill("available"));
+  });
+  test("a saved run that is graded again keeps the result that a new run keeps, however many later calls have marks", () => {
+    const kept: string[] = [];
+    for (const [length, reply] of [[25, 12_000], [35, 10_500], [45, 9_000], [50, 12_000]]) {
+      const root = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(reply) } });
+      const failing = Array.from({ length: 180 }, (_, index) => { const step = call(`w${index}`, "write", "ok", 100 + index, JSON.stringify({ text: "y".repeat(length) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+      const saved = structuredClone(many(3, [readsLookup], root, call("a", "lookup", JSON.stringify({ status: "ok", page: text(1500) }), 2), ...[0, 1].map(index => call(`p${index}`, "page", long(1800), 10 + index)), ...failing));
+      const fresh = shortOf(loadSnapshot("run")).tools.find(tool => tool.name === "lookup")!.result?.status;
+      fitSnapshotExtras(saved, total(saved) - 30_000);
+      expect([length, states(saved, "lookup")[0]]).toEqual([length, fresh]); kept.push(String(fresh));
+    }
+    expect(kept.slice(0, 3)).toEqual(["available", "available", "available"]);
+  });
+  test("context that no check reads yet stays while long results can still go", () => {
+    const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
+    const cases = many(4, [readsLookup], ...steps), shedUnread = mock(() => {});
+    fitSnapshotExtras(cases, total(cases) - 100_000, shedUnread); expect(shedUnread).not.toHaveBeenCalled();
+    fitSnapshotExtras(cases, 100, shedUnread); expect(shedUnread).toHaveBeenCalledTimes(1);
+  });
+  test("a freshly loaded run is known again when its experiment saved the short version", () => {
+    const definitions = { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
+    const cases = many(1, [{ kind: "toolInput" }], agent(), model("ask", definitions), call("w", "write", "ok", 10, '{"text":"y"}'), call("p", "page", long(3000), 20));
+    fitSnapshotExtras(cases, total(cases) - 1000);
+    expect(states(cases, "page")).toEqual(["truncated"]); expect(snapshotTag(shortOf(loadSnapshot("run")))).toBe(snapshotTag(structuredClone(cases[0].snapshot)));
+  });
+  test("a saved run at the old limit stays complete when it is graded again", () => {
+    const steps = Array.from({ length: 180 }, (_, index) => { const step = call(`p${index}`, "write", "ok", 10 + index, JSON.stringify({ index, text: "y".repeat(110) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+    const saved = structuredClone(many(4, [readsLookup], agent({ attributes: { ...agent().attributes, "runphantom.output": "word ".repeat(3000) } }), ...steps, ...Array.from({ length: 6 }, (_, index) => call(`l${index}`, "page", long(3000), 300 + index)))), before = saved.map(item => item.snapshot.output.complete);
+    expect(before).toEqual(Array(4).fill(true)); fitSnapshotExtras(saved, total(saved) - 150_000);
+    expect(saved.map(item => item.snapshot.output.complete)).toEqual(before);
   });
   test("what was set on a run after it was loaded stays when it goes back to its short version", () => {
     clearAll(); capture("run", [agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))]);
