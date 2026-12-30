@@ -249,11 +249,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
-- **Checks and judges read longer tool steps.** A tool result can have 16 KB
+- **Checks and judges read longer tool results.** A tool result can have 16 KB
   instead of 4 KB, and one run 64 KB of them. A text of more than 4,096
-  characters or a list of more than 100 rows no longer makes a tool step
-  unreadable. In a very
-  large experiment the longest of them are left out first.
+  characters or a list of more than 100 rows no longer makes a result unreadable.
+  In a very large experiment the longest of them are left out first.
 - **Judges answer four at a time.** An experiment asks a hosted model about up
   to four cases at once, so its results are there in about a third of the
   time. The call and cost limits hold as before. A local model still gets one

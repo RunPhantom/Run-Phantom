@@ -207,9 +207,12 @@ describe("tool results", () => {
     }
     for (const over of [page(17_000), { page: page(17_000) }]) expect(asked(over).gap).toContain("result");
   });
-  test("a long text in a tool input is compared to its end", () => {
-    const body = `${"word ".repeat(1_400)}Kind regards`, sent = (text: string) => grade({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "issue_refund", args: { match: "exact", value: { body } } }] }, agent(), model("ask"), refund("mail", { body: text }, {})).status;
-    expect([sent(body), sent(`${body}.`)]).toEqual(["pass", "fail"]);
+  test("long tool inputs are left out as before, so they take no room from a short one", () => {
+    const refunded: Rule = { kind: "toolArgument", name: "issue_refund", path: "order", equals: 4471, match: "any" };
+    const write = (id: string, length: number) => refund(id, { body: "x".repeat(length) }, "ok");
+    const run = snapshot(agent(), model("ask"), write("a", 7900), write("b", 7900), write("c", 500), refund("d", { order: 4471 }, {}));
+    expect(run.tools.map(tool => tool.arguments?.status)).toEqual(["truncated", "truncated", "available", "available"]);
+    expect(evaluateRule(refunded, run).status).toBe("pass");
   });
   test("a secret deep inside a long result still hides the result", () => {
     for (const secret of [{ password: "hunter2" }, { note: `sk-proj-${"x".repeat(50)}` }]) {
@@ -546,6 +549,13 @@ describe("an experiment at its limit", () => {
     const context = (length: number) => ({ systemPrompt: { status: "available", values: ["x".repeat(length)] }, messages: { status: "available", earlier: [], later: [] } }) as unknown as Snapshot["context"];
     cases.forEach(({ snapshot: run }, index) => { run.context = context(index < 2 ? 70_000 : 30_000); });
     fitSnapshotExtras(cases, total(cases) - 100_000);
+    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
+  });
+  test("a long context goes before a short result that a check reads", () => {
+    const cases = many(4, [readsLookup, { kind: "rubric", evidence: { toolPath: true } }], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
+    for (const { snapshot: run } of cases) run.context = { systemPrompt: { status: "available", values: ["x".repeat(70_000)] }, messages: { status: "available", earlier: [], later: [] } } as unknown as Snapshot["context"];
+    fitSnapshotExtras(cases, total(cases) - 100_000);
+    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
     expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
   });
   test("tool inputs and the other evidence of a run keep their old limit", () => {

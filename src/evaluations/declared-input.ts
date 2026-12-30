@@ -5,7 +5,6 @@ import { structurallyEqual } from "../verification/predicates";
 import { compareWithSchema, SchemaBudget, type SchemaVerdict } from "./json-schema";
 import type { Snapshot } from "./protocol";
 import { declaredInputs } from "./run-review/conversation";
-import { STEP_VALUE_LIMITS } from "./step-value-limits";
 
 type Tool = Snapshot["tools"][number];
 /** A call that a model asked for. `args` is what it wrote, before a library checked or changed it. */
@@ -47,7 +46,7 @@ export function compareWithDeclared(calls: ReadonlyArray<{ tool: Tool; id: strin
   const judge = (request: AskedInput): SchemaVerdict => {
     const known = judged.get(request);
     if (known) return known;
-    const { value, redacted, truncation } = sanitizeWithReport(request.args, { limits: STEP_VALUE_LIMITS });
+    const { value, redacted, truncation } = sanitizeWithReport(request.args);
     const loss = evidenceLoss({ status: redacted ? "redacted" : truncation ? "truncated" : "available", source: "inputPayload", value }), verdict = loss === null ? compare(request.name, value) : unknown(`Its arguments ${loss}.`);
     judged.set(request, verdict);
     return verdict;

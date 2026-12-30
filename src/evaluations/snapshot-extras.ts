@@ -266,7 +266,8 @@ export const sizeWithoutResults = (snapshot: Snapshot) => size({ ...snapshot, to
 /** What every run may keep in an experiment that is full. Room beyond it is only lent, or a long page of one run could cost another run its short result. */
 const KEPT = { one: 4 * 1024, together: 16 * 1024 };
 function lentResults(snapshot: Snapshot): Array<{ tool: Snapshot["tools"][number]; bytes: number }> {
-  let room = Math.min(KEPT.together, L.MAX_SNAPSHOT - sizeWithoutResults(snapshot));
+  // Results come before the context and the definitions, as they do when a run is stored.
+  let room = Math.min(KEPT.together, L.MAX_SNAPSHOT - sizeWithoutResults({ ...snapshot, context: undefined, agentDefinitions: undefined }));
   return snapshot.tools.flatMap(tool => {
     if (tool.result?.status !== "available") return [];
     const bytes = size(tool.result.value);

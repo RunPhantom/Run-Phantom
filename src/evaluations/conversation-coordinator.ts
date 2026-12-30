@@ -42,7 +42,7 @@ function inspect(db: Database, runId: string, turn: ConversationTurn, conversati
   }
   const hidden: Finding = { problem: "Part of the trace was hidden, so this turn cannot be checked." };
   if (snapshot.redacted) return hidden;
-  if (snapshot.truncated) return { problem: "Part of the trace is missing or too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together and 8 KB for one call." };
+  if (snapshot.truncated) return { problem: "Part of the trace is missing or too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together, 8 KB for one call and 4,096 characters for one text." };
   if (snapshot.output.masked) return hidden;
   if (snapshot.input === null) return { problem: "The user message was not captured in the trace.", mayStillArrive: true };
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(turn.user)) return { problem: "The trace shows a different user message than the one that was sent." };

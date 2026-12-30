@@ -1,5 +1,4 @@
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type Snapshot } from "../../../../src/evaluations/protocol";
-import { STEP_VALUE_LIMITS } from "../../../../src/evaluations/step-value-limits";
 import { sanitizeWithReport } from "../../../../src/verification/serialization";
 
 type Tool = Snapshot["tools"][number];
@@ -34,7 +33,7 @@ function capturedArguments(tool: Tool): string | undefined {
   const args = tool.arguments;
   if (args?.status !== "available" || !args.source || !["inputPayload", "adapterInput", "runphantomInput"].includes(args.source) ||
     args.value === undefined) return undefined;
-  const safe = sanitizeWithReport(args.value, { limits: STEP_VALUE_LIMITS });
+  const safe = sanitizeWithReport(args.value);
   if (safe.truncation || safe.redacted) return undefined;
   // Normalize object key order only. Array order and JSON types are significant.
   const serialized = JSON.stringify(safe.value, (_key, value: unknown) => {

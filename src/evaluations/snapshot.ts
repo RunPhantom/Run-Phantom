@@ -28,7 +28,6 @@ import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras, sizeWithoutResults } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
-import { STEP_VALUE_LIMITS } from "./step-value-limits";
 import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 import { isPromptRun, markPromptRun } from "./prompt-run-evidence";
@@ -74,7 +73,7 @@ function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => 
     const framed = framedInput(view.attrs, safe.value, parsed, asked);
     if (framed === "unreadable") return unavailable("invalid");
     if (!framed && !parsed) throw fault;
-    const bounded = sanitizeWithReport((framed ?? parsed)!.value, { limits: STEP_VALUE_LIMITS });
+    const bounded = sanitizeWithReport((framed ?? parsed)!.value);
     if (bounded.redacted) return unavailable("redacted");
     if (bounded.truncation) return unavailable("truncated");
     return { status: "available", source: view.inputSource, value: bounded.value };
