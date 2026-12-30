@@ -16,7 +16,7 @@ import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
-import { addSnapshotExtras, fitSnapshotExtras, shortOf, sizeWithoutResults } from "../src/evaluations/snapshot-extras";
+import { addSnapshotExtras, fitSnapshotExtras, withoutLongResults } from "../src/evaluations/snapshot-extras";
 import { pendingCase } from "../src/evaluations/service";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
@@ -193,9 +193,9 @@ describe("tool results", () => {
     expect(status(field({ is: "equals", value: 129 }), { status: "129" })).toBe("fail");
     expect(status(field({ is: "equals", value: 129 }), { status: 129 })).toBe("pass");
   });
-  test("over the total keep the first ones and mark the rest as dropped", () => {
+  test("over the total keep the first ones and mark the rest", () => {
     const captured = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => refund(`r${index}`, {}, { text: "y".repeat(14_000) }, { start: 10 + index, end: 11 + index })));
-    expect(captured.tools.map(tool => tool.result?.status)).toEqual(["available", "available", "available", "available", "shed", "shed"]);
+    expect(captured.tools.map(tool => tool.result?.status)).toEqual(["available", "available", "available", "available", "truncated", "truncated"]);
     expect(captured).toMatchObject({ truncated: false, redacted: false });
   });
   test("a judge reads a long result to its end, and nothing of one that is too long", () => {
@@ -566,7 +566,7 @@ describe("an experiment at its limit", () => {
     const steps = [agent(), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", long(3000), 2 + index)), ...Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(376) }), 50 + index))];
     const cases = many(4, [readsLookup], ...steps);
     expect(states(cases.slice(0, 1), "lookup")).toEqual(Array(40).fill("available"));
-    expect(states(cases.slice(0, 1), "page")).toEqual(["available", "available", "available", "shed", "shed"]);
+    expect(states(cases.slice(0, 1), "page")).toEqual(["available", "available", "available", "truncated", "truncated"]);
     fitSnapshotExtras(cases, total(cases) - 170_000);
     expect(new Set(states(cases, "lookup"))).toEqual(new Set(["available"]));
   });
@@ -600,7 +600,6 @@ describe("an experiment at its limit", () => {
     expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("truncated"); expect(states(saved, "page")).toContain("available");
   });
   test.each([
-    ["earlier texts", [agent({ attributes: { ...agent().attributes, "runphantom.input": "word ".repeat(3000), "runphantom.output": "word ".repeat(3000) } }), ...Array.from({ length: 4 }, (_, index) => said(`w${index}`, "word ".repeat(750) + index)), ...Array.from({ length: 170 }, (_, index) => call(`p${index}`, "write", "ok", 200 + index)), lookup]],
     ["many results just below the old limit", [agent(), lookup, ...Array.from({ length: 15 }, (_, index) => call(`p${index}`, "page", long(780), 10 + index))]],
   ] as const)("a saved experiment that is graded again keeps what it kept before in place of %s", (_name, steps) => {
     const saved = structuredClone(many(6, [readsLookup], ...steps)); fitSnapshotExtras(saved, total(saved) - 20_000);
@@ -615,47 +614,46 @@ describe("an experiment at its limit", () => {
     fitSnapshotExtras(saved, total(saved) - 45_000);
     expect(states(saved, "lookup")).toEqual(Array(4).fill("available")); expect(states(saved, "page")).toContain("truncated");
   });
-  test("verdicts on inputs never take the room of a result when a saved experiment is graded again", () => {
-    const definitions = { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
-    const steps = [heavy, model("ask", definitions), ...Array.from({ length: 63 }, (_, index) => call(`w${index}`, "write", "ok", 100 + index, '{"text":"y"}')), ...Array.from({ length: 3 }, (_, index) => call(`p${index}`, "page", long(3000), 300 + index)), ...Array.from({ length: 4 }, (_, index) => call(`l${index}`, "lookup", JSON.stringify({ status: "ok", page: text(3800) }), 400 + index))];
-    const saved = structuredClone(many(3, [readsLookup, { kind: "toolInput" }], ...steps));
-    expect(saved[0].snapshot.tools.some(tool => tool.declared)).toBe(true);
-    fitSnapshotExtras(saved, before(saved));
-    expect(states(saved, "lookup")).toEqual(Array(12).fill("available"));
-  });
   test("a saved run that is graded again keeps the result that a new run keeps, however many later calls have marks", () => {
     const kept: string[] = [];
     for (const [length, reply] of [[25, 12_000], [35, 10_500], [45, 9_000], [50, 12_000]]) {
       const root = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(reply) } });
       const failing = Array.from({ length: 180 }, (_, index) => { const step = call(`w${index}`, "write", "ok", 100 + index, JSON.stringify({ text: "y".repeat(length) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
       const saved = structuredClone(many(3, [readsLookup], root, call("a", "lookup", JSON.stringify({ status: "ok", page: text(1500) }), 2), ...[0, 1].map(index => call(`p${index}`, "page", long(1800), 10 + index)), ...failing));
-      const fresh = shortOf(loadSnapshot("run")).tools.find(tool => tool.name === "lookup")!.result?.status;
+      const fresh = withoutLongResults(loadSnapshot("run")).tools.find(tool => tool.name === "lookup")!.result?.status;
       fitSnapshotExtras(saved, total(saved) - 30_000);
       expect([length, states(saved, "lookup")[0]]).toEqual([length, fresh]); kept.push(String(fresh));
     }
     expect(kept.slice(0, 3)).toEqual(["available", "available", "available"]);
   });
-  test("a saved run goes back to exactly what a new run would keep, whatever else fills it", () => {
-    const words = (index: number) => model(`says${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text(3700, `T${index}`) }] }]) }, { start: 2 + index, end: 3 + index });
+  test("long results change nothing else in a run, also once it was saved, whatever else fills it", () => {
+    const words = (index: number, more: Record<string, Value> = {}) => model(`says${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text(3700, `T${index}`) }] }]), ...more }, { start: 2 + index, end: 3 + index });
     const twin = (step: Step, id: string, more: Record<string, Value> = {}): Step => ({ ...step, id, attributes: { ...step.attributes, "gen_ai.tool.call.id": `id-${step.id}`, ...more } });
     const reports = Array.from({ length: 25 }, (_, index) => report({ name: `check${index}`, result: "pass", reason: text(200, "r") }));
-    const scenes: Array<[string, number, Event[], (index: number) => Step[]]> = [
-      ["reports", 114, reports, index => [call(`w${index}`, "write", "ok", 100 + index)]],
-      ["one call recorded twice", 75, [], index => { const step = call(`w${index}`, "write", "ok", 100 + index); return [twin(step, step.id), twin(step, `x${index}`)]; }],
-      ["both, with problems", 60, reports.slice(0, 12), index => { const step = call(`w${index}`, "write", text(60), 100 + index); return index % 3 ? [step] : [twin(step, step.id, { "error.type": "Timeout" }), twin(step, `x${index}`)]; }],
+    const rules = { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: text(16_000) }]), "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", description: text(600), parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
+    const scenes: Array<[string, number, Event[], Record<string, Value>, (index: number) => Step[]]> = [
+      ["reports", 114, reports, {}, index => [call(`w${index}`, "write", "ok", 100 + index)]],
+      ["one call recorded twice", 75, [], {}, index => { const step = call(`w${index}`, "write", "ok", 100 + index); return [twin(step, step.id), twin(step, `x${index}`)]; }],
+      ["both, with problems", 60, reports.slice(0, 12), {}, index => { const step = call(`w${index}`, "write", text(60), 100 + index); return index % 3 ? [step] : [twin(step, step.id, { "error.type": "Timeout" }), twin(step, `x${index}`)]; }],
+      ["instructions and tool definitions", 40, [], rules, index => [call(`w${index}`, "write", "ok", 100 + index, '{"text":"y"}')]],
     ];
-    let cut = 0;
-    for (const [name, count, events, step] of scenes) for (let reply = 9_000; reply <= 15_800; reply += 850) {
-      const root = agent({ events, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_000), "runphantom.output": `${text(reply)}${reply % 1700 ? "" : "***"}` } });
-      const steps = [root, words(0), words(1), words(2), lookup, ...[0, 1, 2].map(index => call(`p${index}`, "page", long(2400), 10 + index)), ...Array.from({ length: count }, (_, index) => step(index)).flat()];
-      const [saved] = structuredClone(many(1, [readsLookup], ...steps)), { agentDefinitions: _a, capturedAt: _b, ...fresh } = structuredClone(shortOf(loadSnapshot("run")));
-      expect(saved.snapshot.tools.some(tool => tool.result?.long)).toBe(true);
-      fitSnapshotExtras([saved], total([saved]) - 1);
-      const { agentDefinitions: _c, capturedAt: _d, ...short } = saved.snapshot;
-      expect([name, reply, short]).toEqual([name, reply, fresh]);
-      if (short.earlierText!.items.length < 3 || short.toolInventory === "shed" || !short.reportedChecks?.complete) cut++;
+    const checks = [readsLookup, { kind: "toolInput" }], seen = { long: 0, cut: 0, compared: 0, lostContext: 0 };
+    for (const [name, count, events, more, step] of scenes) for (let reply = 2_000; reply <= 15_800; reply += 460) {
+      const root = agent({ events, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_000), "runphantom.output": `${text(reply)}${reply % 920 ? "" : "***"}` } });
+      const run = (page: number) => {
+        const [{ snapshot: { capturedAt: _, ...kept } }] = many(1, checks, root, words(0, more), words(1), words(2), lookup, ...[0, 1, 2].map(index => call(`p${index}`, "page", long(page), 10 + index)), ...Array.from({ length: count }, (_, index) => step(index)).flat());
+        return kept as Snapshot;
+      };
+      // Pages of 20 KB are too long in any case.
+      const never = run(4000), item = { snapshot: structuredClone(run(2400)) } as Cases[number];
+      if (item.snapshot.tools.some(tool => tool.result?.long === "truncated")) seen.long++;
+      expect(never.tools.some(tool => tool.result?.long === "truncated")).toBe(false);
+      expect([name, reply, withoutLongResults(item.snapshot)]).toEqual([name, reply, withoutLongResults(never)]);
+      if (never.earlierText!.items.length < 3) seen.cut++;
+      if (never.tools.some(tool => tool.declared)) seen.compared++;
+      if (never.context?.messages.status === "shed") seen.lostContext++;
     }
-    expect(cut).toBeGreaterThan(9);
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(4);
   });
   test("context that no check reads yet stays while long results can still go", () => {
     const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
@@ -667,7 +665,7 @@ describe("an experiment at its limit", () => {
     const definitions = { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
     const cases = many(1, [{ kind: "toolInput" }], agent(), model("ask", definitions), call("w", "write", "ok", 10, '{"text":"y"}'), call("p", "page", long(3000), 20));
     fitSnapshotExtras(cases, total(cases) - 1000);
-    expect(states(cases, "page")).toEqual(["truncated"]); expect(snapshotTag(shortOf(loadSnapshot("run")))).toBe(snapshotTag(structuredClone(cases[0].snapshot)));
+    expect(states(cases, "page")).toEqual(["truncated"]); expect(snapshotTag(withoutLongResults(loadSnapshot("run")))).toBe(snapshotTag(structuredClone(cases[0].snapshot)));
   });
   test("a saved run at the old limit stays complete when it is graded again", () => {
     const steps = Array.from({ length: 180 }, (_, index) => { const step = call(`p${index}`, "write", "ok", 10 + index, JSON.stringify({ index, text: "y".repeat(110) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
@@ -690,6 +688,6 @@ describe("an experiment at its limit", () => {
   });
   test("tool inputs and the other evidence of a run keep their old limit", () => {
     const run = snapshot(agent(), ...Array.from({ length: 30 }, (_, index) => call(`t${index}`, "write", "done", 2 + index, JSON.stringify({ text: "y".repeat(3500) }))));
-    expect(sizeWithoutResults(run)).toBeLessThanOrEqual(L.MAX_SNAPSHOT); expect(run.truncated).toBe(true);
+    expect(bytes(withoutLongResults(run))).toBeLessThanOrEqual(L.MAX_SNAPSHOT); expect(run.truncated).toBe(true);
   });
 });
