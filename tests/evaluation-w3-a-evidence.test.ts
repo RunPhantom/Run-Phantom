@@ -635,6 +635,28 @@ describe("an experiment at its limit", () => {
     }
     expect(kept.slice(0, 3)).toEqual(["available", "available", "available"]);
   });
+  test("a saved run goes back to exactly what a new run would keep, whatever else fills it", () => {
+    const words = (index: number) => model(`says${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text(3700, `T${index}`) }] }]) }, { start: 2 + index, end: 3 + index });
+    const twin = (step: Step, id: string, more: Record<string, Value> = {}): Step => ({ ...step, id, attributes: { ...step.attributes, "gen_ai.tool.call.id": `id-${step.id}`, ...more } });
+    const reports = Array.from({ length: 25 }, (_, index) => report({ name: `check${index}`, result: "pass", reason: text(200, "r") }));
+    const scenes: Array<[string, number, Event[], (index: number) => Step[]]> = [
+      ["reports", 114, reports, index => [call(`w${index}`, "write", "ok", 100 + index)]],
+      ["one call recorded twice", 75, [], index => { const step = call(`w${index}`, "write", "ok", 100 + index); return [twin(step, step.id), twin(step, `x${index}`)]; }],
+      ["both, with problems", 60, reports.slice(0, 12), index => { const step = call(`w${index}`, "write", text(60), 100 + index); return index % 3 ? [step] : [twin(step, step.id, { "error.type": "Timeout" }), twin(step, `x${index}`)]; }],
+    ];
+    let cut = 0;
+    for (const [name, count, events, step] of scenes) for (let reply = 9_000; reply <= 15_800; reply += 850) {
+      const root = agent({ events, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_000), "runphantom.output": `${text(reply)}${reply % 1700 ? "" : "***"}` } });
+      const steps = [root, words(0), words(1), words(2), lookup, ...[0, 1, 2].map(index => call(`p${index}`, "page", long(2400), 10 + index)), ...Array.from({ length: count }, (_, index) => step(index)).flat()];
+      const [saved] = structuredClone(many(1, [readsLookup], ...steps)), { agentDefinitions: _a, capturedAt: _b, ...fresh } = structuredClone(shortOf(loadSnapshot("run")));
+      expect(saved.snapshot.tools.some(tool => tool.result?.long)).toBe(true);
+      fitSnapshotExtras([saved], total([saved]) - 1);
+      const { agentDefinitions: _c, capturedAt: _d, ...short } = saved.snapshot;
+      expect([name, reply, short]).toEqual([name, reply, fresh]);
+      if (short.earlierText!.items.length < 3 || short.toolInventory === "shed" || !short.reportedChecks?.complete) cut++;
+    }
+    expect(cut).toBeGreaterThan(9);
+  });
   test("context that no check reads yet stays while long results can still go", () => {
     const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
     const cases = many(4, [readsLookup], ...steps), shedUnread = mock(() => {});

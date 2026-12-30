@@ -37,12 +37,26 @@ const LONG: ResultLimits = { one: L.MAX_TOOL_RESULT_BYTES, together: L.MAX_TOOL_
 const SHORT: ResultLimits = { one: 4 * 1024, together: 16 * 1024, run: L.MAX_SNAPSHOT };
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
+/** What a run is filled in with: read from its trace, or from the saved run when the trace is gone. A saved run may lack any of it. */
+interface Filling {
+  inventory?: Snapshot["toolInventory"]; earlier?: Snapshot["earlierText"]; markRepeats: (snapshot: Snapshot) => void;
+  modelCalls?: { calls: number | null; repeats: number }; reported?: Snapshot["reportedChecks"];
+  step: (tool: Snapshot["tools"][number]) => { problem: boolean; result: ToolResultEvidence | null } | null;
+}
 /**
  * Adds the evidence that newer checks read. It runs after the snapshot has been fitted to its limit and only uses the
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
 export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snapshot["earlierText"]>, spans: readonly CapturedSpan[], clean: CleanText, limit: number = LONG.run, results: ResultLimits = LONG): Snapshot {
+  const byId = new Map(spans.map(span => [span.row.id, span])), counted = snapshot.complete ? countModelCalls(spans) : null;
+  fillIn(snapshot, { inventory: "reconciled", earlier, markRepeats: target => markRepeats(target, spans), modelCalls: { calls: counted?.calls ?? null, repeats: counted?.repeats ?? 0 }, reported: readReportedChecks(spans, clean),
+    step: tool => { const span = byId.get(tool.spanId); return span ? { problem: !tool.error && recordsProblem(span), result: readResult(span, clean, results) } : null; } }, limit, results);
+  uncompared.set(snapshot.tools, (target, limit) => compareDeclared(target, spans, clean, limit));
+  return snapshot;
+}
+/** The only place that decides what a run keeps. A second one would sooner or later give up something else. */
+function fillIn(snapshot: Snapshot, from: Filling, limit: number, results: ResultLimits): void {
   let room = limit - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
@@ -50,22 +64,23 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
     snapshot[key] = value; room -= cost;
     return true;
   };
-  add("toolInventory", "reconciled");
+  if (from.inventory) add("toolInventory", from.inventory);
   if (holdsMask(snapshot.output.value)) {
     snapshot.output.masked = true;
     // Without room for the mark, the response must not decide anything.
     if (size(snapshot) > limit) { delete snapshot.output.masked; snapshot.output.complete = false; }
   }
-  keepEarlierText(snapshot, earlier, limit);
-  markRepeats(snapshot, spans, limit);
+  if (from.earlier) keepEarlierText(snapshot, from.earlier, limit);
+  from.markRepeats(snapshot);
+  // Without room for the marks, nobody may count these calls.
+  if (size(snapshot) > limit) { for (const tool of snapshot.tools) delete tool.sameCallAs; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; }
   room = limit - size(snapshot);
-  const counted = snapshot.complete ? countModelCalls(spans) : null;
+  const { modelCalls } = from;
   // Without room for the doubt, the number must not stand alone.
-  add("modelCalls", counted?.repeats && !add("repeatedModelCalls", counted.repeats) ? null : counted?.calls ?? null);
-  const reported = readReportedChecks(spans, clean);
-  while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
+  if (modelCalls) add("modelCalls", modelCalls.repeats && !add("repeatedModelCalls", modelCalls.repeats) ? null : modelCalls.calls);
+  const reported = from.reported && { ...from.reported, items: [...from.reported.items] };
+  while (reported && !add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
 
-  const byId = new Map(spans.map(span => [span.row.id, span]));
   let total = 0;
   const keep = (tool: Snapshot["tools"][number], read: ToolResultEvidence) => {
     const bytes = read.status === "available" ? size(read.value) : 0, fits = total + bytes <= results.together && cost(read) <= room, result = fits ? read : shed(read);
@@ -74,21 +89,19 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
   };
   const found: Array<{ tool: Snapshot["tools"][number]; result: ToolResultEvidence }> = [];
   for (const tool of snapshot.tools) {
-    const span = byId.get(tool.spanId);
-    if (!span) continue;
-    if (!tool.error && recordsProblem(span)) {
+    const step = from.step(tool);
+    if (!step) continue;
+    if (step.problem) {
       const mark = size({ problem: true });
       // Without room for the mark, the result is left out as well, so that this call cannot count as one that worked.
       if (mark > room) continue;
       tool.problem = true; room -= mark;
     }
-    const result = readResult(span, clean, results);
-    if (results === SHORT) keep(tool, result); else found.push({ tool, result });
+    if (!step.result) continue;
+    if (results === SHORT) keep(tool, step.result); else found.push({ tool, result: step.result });
   }
   const short = areShort(found.map(({ result }) => result), room - (results.run - SHORT.run));
   for (const isShort of [true, false]) found.forEach(({ tool, result }, index) => { if (short[index] === isShort) keep(tool, result); });
-  uncompared.set(snapshot.tools, (target, limit) => compareDeclared(target, spans, clean, limit));
-  return snapshot;
 }
 
 /** Comparing takes too long to do for every run that somebody opens, so it waits here until a check asks. */
@@ -154,7 +167,7 @@ function keepEarlierText(snapshot: Snapshot, { complete, items }: NonNullable<Sn
 
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
 const stepCallId = (attributes: CapturedSpan["attributes"]) => callId(...CALL_IDS.map(key => attributes?.[key]));
-function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: number): void {
+function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[]): void {
   const first = new Map<string, Snapshot["tools"]>(), ids = new Map(spans.map(({ row, attributes }) => [row.id, stepCallId(attributes)]));
   for (const tool of snapshot.tools) {
     const id = ids.get(tool.spanId), { startedAt, endedAt } = tool;
@@ -187,8 +200,6 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
     tool.sameCallAs = same.spanId;
     claimed.set(same.spanId, (claimed.get(same.spanId) ?? new Set()).add(scope));
   }
-  // Without room for the marks, nobody may count these calls.
-  if (size(snapshot) > limit) { for (const tool of snapshot.tools) delete tool.sameCallAs; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; }
 }
 /** The same text for the same value, whatever the order of its keys. */
 const stable = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
@@ -320,35 +331,23 @@ function areShort(results: readonly ToolResultEvidence[], room: number): boolean
 }
 const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
-/**
- * A saved run that is graded again has let go of its trace, so its `SHORT` version is worked out from what was saved, in the
- * order in which a run is filled in: earlier texts, results, definitions, context, verdicts on inputs.
- */
+/** A saved run that is graded again has let go of its trace, so its `SHORT` version is filled in from what was saved. */
 function savedShort(saved: Snapshot): Snapshot {
-  const { context, agentDefinitions, otherRequests, ...rest } = structuredClone(saved), run: Snapshot = rest, limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0);
-  const filled = run.tools.map(({ result, declared, problem }) => ({ result, declared, problem }));
-  for (const tool of run.tools) { delete tool.result; delete tool.declared; delete tool.problem; }
-  // The run was complete when it was saved, so only texts may go here, never the mark or the response.
-  const texts = run.earlierText;
-  while (texts?.items.length && size(run) > limit) { texts.items.pop(); texts.complete = false; }
-  let room = limit - size(run), total = 0;
-  run.tools.forEach((tool, index) => {
-    const { result: saved, problem } = filled[index], mark = problem ? size({ problem }) : 0;
-    // As in a new run, a call without room for its mark loses its result as well.
-    if (mark > room) return;
-    if (problem) { tool.problem = problem; room -= mark; }
-    if (!saved) return;
-    const read: ToolResultEvidence = saved.long ? { status: "truncated", source: saved.source, format: null, value: null } : saved, bytes = read.status === "available" ? size(read.value) : 0;
-    const result = total + bytes <= SHORT.together && cost(read) <= room ? read : shed(read);
-    if (result === read) total += bytes;
-    if (cost(result) <= room) { tool.result = result; room -= cost(result); }
-  });
-  if (agentDefinitions && size({ ...run, agentDefinitions }) <= limit) run.agentDefinitions = agentDefinitions;
-  addAgentContext(run, context, SHORT.run);
-  if (otherRequests) run.otherRequests = otherRequests;
-  run.tools.forEach((tool, index) => { const { declared } = filled[index]; if (declared) tool.declared = declared; });
-  if (size(run) > SHORT.run) dropDeclared(run);
-  return run;
+  const { context, agentDefinitions, otherRequests, toolInventory, earlierText, modelCalls, repeatedModelCalls, reportedChecks, ...run } = structuredClone(saved);
+  const limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0), filled = new Map(run.tools.map(({ spanId, sameCallAs, problem, result, declared }) => [spanId, { sameCallAs, problem, result, declared }]));
+  delete run.output.masked;
+  for (const tool of run.tools) { delete tool.sameCallAs; delete tool.problem; delete tool.result; delete tool.declared; }
+  const short: Snapshot = run;
+  fillIn(short, { inventory: toolInventory, earlier: earlierText, reported: reportedChecks, ...(modelCalls === undefined ? {} : { modelCalls: { calls: modelCalls, repeats: repeatedModelCalls ?? 0 } }),
+    markRepeats: ({ tools }) => { for (const tool of tools) { const same = filled.get(tool.spanId)?.sameCallAs; if (same !== undefined) tool.sameCallAs = same; } },
+    step: ({ spanId }) => { const { problem, result } = filled.get(spanId)!; return { problem: !!problem, result: !result ? null : result.long ? { status: "truncated", source: result.source, format: null, value: null } : result }; } }, limit, SHORT);
+  addAgentContext(short, context, SHORT.run);
+  // Longer definitions than a short run had room for may be saved. No check reads them, so they never cost it the context.
+  if (agentDefinitions && size({ ...short, agentDefinitions }) + 32 <= (context ? SHORT.run : limit)) short.agentDefinitions = agentDefinitions;
+  if (otherRequests) short.otherRequests = otherRequests;
+  for (const tool of short.tools) { const declared = filled.get(tool.spanId)?.declared; if (declared) tool.declared = declared; }
+  if (size(short) > SHORT.run) dropDeclared(short);
+  return short;
 }
 function goBack<T extends FrozenCase>(item: T): Array<{ item: T; before: Snapshot; saves: number }> {
   const kept = shorter.get(item.snapshot.tools) ?? savedShort(item.snapshot);
