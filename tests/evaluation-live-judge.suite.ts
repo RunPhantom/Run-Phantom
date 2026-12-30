@@ -249,12 +249,14 @@ test("a run that waits for money does not hold up another check", async () => {
   expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 3 });
 });
 
-test("the second model check of a run is not sent once the live check is switched off", async () => {
+const never = { maxCallsPerDay: 2, maxCostUsdPerDay: 0.0001 };
+test.each([["switched off", { enabled: false }], ["given a lower limit", { judging: { ...everyRun, ...never } }]])("the second model check of a run is not sent once the live check is %s", async (_name, change) => {
   const rules = [polite, { ...polite, rubric: "Is kind" }], { id, revision } = await create(rules, everyRun);
   const release = await together(["a"]);
-  expect((await live.call("PUT", `${api}/${id}`, { name: "Polite", agent: null, enabled: false, rules, judging: everyRun, expectedRevision: revision })).status).toBe(200);
+  expect((await live.call("PUT", `${api}/${id}`, { name: "Polite", agent: null, enabled: true, rules, judging: everyRun, ...change, expectedRevision: revision })).status).toBe(200);
   release();
   await judged(id);
   await Bun.sleep(30);
   expect(requests.length).toBe(1);
+  expect(totals(await live.trend(id))).toMatchObject({ pass: 0, fail: 0, missed: 1 });
 });

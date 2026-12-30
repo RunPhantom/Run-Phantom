@@ -97,20 +97,23 @@ export class StandingJudge {
     if (!evidence) return;
     const outcome = evaluateStanding(check.rules, evidence);
     if ("snapshot" in evidence && outcome.asks) {
-      const operationId = this.#operation(checkId), { maxCallsPerDay: maxCalls, maxCostUsdPerDay: maxCostUsd } = check.judging;
+      const operationId = this.#operation(checkId);
+      let { judging } = check;
       const calls = this.#counter(checkId), input = evidence.snapshot.input;
-      const judge = consentedJudge({ spend: this.spend, consent: { maxCalls, maxCostUsd }, operationId, purpose: "judge", calls, ...(this.ask ? { judge: this.ask } : {}) });
-      const stop = (by: "calls" | "cost") => { this.#reached.delete(operationId); keep(this.#reached, operationId, { limits: JSON.stringify(check.judging), by }, 2 * S.MAX_CHECKS); };
+      const stop = (by: "calls" | "cost") => { this.#reached.delete(operationId); keep(this.#reached, operationId, { limits: JSON.stringify(judging), by }, 2 * S.MAX_CHECKS); };
       const open = check.rules.flatMap((rule, index) => {
         if (rule.kind !== "rubric") return [];
         const id = `${checkId} ${revision} ${index} ${runId}`, before = this.#answers.get(id);
         if (before && before.judgeKey === judgeKeyFor(rule, { snapshot: evidence.snapshot, case: { input } })) { outcome.checks[index] = before; return []; }
         return [{ rule, index, id }];
       });
-      if (open.length && calls.get(operationId) + open.length > maxCalls) { stop("calls"); return; }
+      if (open.length && calls.get(operationId) + open.length > judging.maxCallsPerDay) { stop("calls"); return; }
       for (const { rule, index, id } of open) {
         // Somebody may have switched the check off or changed its limits while the last answer was on its way.
-        if (!current()) return;
+        const now = current()?.judging;
+        if (!now) return;
+        judging = now;
+        const judge = consentedJudge({ spend: this.spend, consent: { maxCalls: judging.maxCallsPerDay, maxCostUsd: judging.maxCostUsdPerDay }, operationId, purpose: "judge", calls, ...(this.ask ? { judge: this.ask } : {}) });
         const result = await judge(rule, evidence.snapshot, input, { signal });
         if (signal.aborted) return;
         if (result.reason === COST_LIMIT_REACHED && !alone) { this.#alone.add(checkId); this.#again(item); return; }
