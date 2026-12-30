@@ -248,3 +248,13 @@ test("a run that waits for money does not hold up another check", async () => {
   await judged(id);
   expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 3 });
 });
+
+test("the second model check of a run is not sent once the live check is switched off", async () => {
+  const rules = [polite, { ...polite, rubric: "Is kind" }], { id, revision } = await create(rules, everyRun);
+  const release = await together(["a"]);
+  expect((await live.call("PUT", `${api}/${id}`, { name: "Polite", agent: null, enabled: false, rules, judging: everyRun, expectedRevision: revision })).status).toBe(200);
+  release();
+  await judged(id);
+  await Bun.sleep(30);
+  expect(requests.length).toBe(1);
+});

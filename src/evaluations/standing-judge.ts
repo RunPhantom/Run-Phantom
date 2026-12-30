@@ -90,7 +90,8 @@ export class StandingJudge {
     const { checkId, revision, runId, writes } = item;
     // Lets the request that delivered the steps finish first.
     await new Promise<void>(resolve => { setImmediate(resolve); });
-    const check = this.store.enabled().find(item => item.id === checkId && item.revision === revision), [run] = this.store.runs.select("r.id=?", [runId]);
+    const current = () => this.store.enabled().find(item => item.id === checkId && item.revision === revision);
+    const check = current(), [run] = this.store.runs.select("r.id=?", [runId]);
     if (signal.aborted || !check?.judging || run?.writes !== writes) return;
     const evidence = readRunEvidence(this.db, run);
     if (!evidence) return;
@@ -108,6 +109,8 @@ export class StandingJudge {
       });
       if (open.length && calls.get(operationId) + open.length > maxCalls) { stop("calls"); return; }
       for (const { rule, index, id } of open) {
+        // Somebody may have switched the check off or changed its limits while the last answer was on its way.
+        if (!current()) return;
         const result = await judge(rule, evidence.snapshot, input, { signal });
         if (signal.aborted) return;
         if (result.reason === COST_LIMIT_REACHED && !alone) { this.#alone.add(checkId); this.#again(item); return; }
