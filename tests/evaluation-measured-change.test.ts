@@ -55,6 +55,16 @@ describe("measured change between two experiments", () => {
     const cost = [0.1, 0.2, 0.3].map((costUsd, index): Experiment => ({ ...graded(`a${index}`, [{ costUsd }]), batch: { id: "a", pass: index + 1, passes: 3, minPassing: 3 } }));
     expect(compare(cost, [graded("b", [{ costUsd: 0.2 }])], "costUsd")).toMatchObject({ before: expect.closeTo(0.2, 9), measured: 1, same: 1, higher: 0, lower: 0, verdict: "noChange" });
   });
+  test("a cost that one side reports and the other takes from list prices is counted", () => {
+    const listed: Change = item => ({ ...item, snapshot: { ...item.snapshot, metrics: { ...item.snapshot.metrics, costEstimated: true } } });
+    const rows = [{ costUsd: 0.1, durationMs: 5 }, { costUsd: 0.2, durationMs: 5 }, { costUsd: null, durationMs: 5 }];
+    const twice = (id: string, change?: Change) => [1, 2].map(pass => ({ ...graded(`${id}${pass}`, rows, change), batch: { id, pass, passes: 2, minPassing: 2 } }));
+    const reported = twice("a"), first = twice("b", (item, index) => index === 1 ? item : listed(item, index)), all = twice("c", listed);
+    expect(compare(reported, first, "costUsd")).toMatchObject({ measured: 2, twoWays: 1 }); expect(compare(first, reported, "costUsd").twoWays).toBe(1);
+    expect(compare(first, all, "costUsd").twoWays).toBe(1); expect(compare(reported, [graded("d", rows, listed)], "costUsd").twoWays).toBe(2);
+    for (const [one, other] of [[reported, twice("d")], [all, twice("e", listed)], [[reported[0]], [all[0]]]]) expect(compare(one, other, "costUsd")).not.toHaveProperty("twoWays");
+    expect(compare(reported, first)).not.toHaveProperty("twoWays");
+  });
   test("each case counts once with the average of its runs, on whichever side they are", () => {
     expect(compare(passes("a", [100, 10], [300, 10]), passes("b", [300, 10], [500, 10]))).toMatchObject({ measured: 2, before: 105, after: 205, higher: 1, same: 1, largest: { caseId: "c1", increase: 200 } });
     expect(whole(passes("a", [100], [300], [200]), [graded("b", time(200))]).runs).toBe(3);

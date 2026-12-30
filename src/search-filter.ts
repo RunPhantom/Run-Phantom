@@ -90,13 +90,10 @@ export function compileSearchFilter(filter: SearchFilter, scope: "local" | "team
   // an exact captured value or tag absence; bound validation before JSON work.
   const checkedAttrs = capturedAttributesSql(scope);
   const duration = scope === "local" ? stepDurationSql("s") : "json_extract(s.data,'$.durationMs')";
-  // First present reported-cost alias retains acquisition authority, including
-  // an explicit invalid/null value. No nominal rate or unknown-to-zero fallback.
-  const costCases = REPORTED_COST_KEYS.map(key => {
-    const jsonPath = `'$."${key}"'`;
-    return `WHEN json_type(${checkedAttrs},${jsonPath}) IS NOT NULL THEN json_extract(${checkedAttrs},${jsonPath})`;
-  });
-  const cost = `(CASE ${costCases.join(" ")} END)`;
+  // The same rule as reportedCost: every reported amount has to be a number, all have to agree, and another currency proves nothing.
+  const numbers = "reported.type IN ('integer','real')", currency = "'runphantom.cost.currency'";
+  const amount = `CASE WHEN reported.key<>${currency} THEN reported.value END`;
+  const cost = `(SELECT CASE WHEN MIN(CASE WHEN reported.key=${currency} THEN reported.type='text' AND reported.value='USD' ELSE ${numbers} END)=1 AND MIN(${amount})=MAX(${amount}) THEN MIN(${amount}) END FROM json_each(${checkedAttrs}) reported WHERE reported.key IN (${[...REPORTED_COST_KEYS.map(key => `'${key}'`), currency].join(",")}))`;
   for (const clause of checked.all) {
     const op = operators[clause.op];
     // Team runs store their own coarse running/completed/failed status.

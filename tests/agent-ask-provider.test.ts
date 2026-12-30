@@ -99,6 +99,11 @@ describe("ask-agent model override provider routing", () => {
     expect((await ask()).body.status).toBe("answered");
     expect(calls[0].body.messages.slice(0, -2)).toEqual([{ role: "user", content: "Plain\ntext" }, { role: "assistant", content: [{ type: "text", text: '{"type":"constructor","id":1}' }] }, { role: "user", content: [{ type: "text", text: "Listed" }] }]);
   });
+  test.each([["openai", "gpt-4.1-mini"], ["anthropic", "claude-haiku-4-5"]])("a message of only spaces is left out for %s", async (provider, model) => {
+    seed(provider, model, [], [{ role: "user", content: " Hi \n" }, { role: "assistant", content: "\n" }, { role: "assistant", content: [{ type: "text", text: "  " }] }, { role: "user", content: [{ type: "text", text: "\n" }, { type: "text", text: "Listed" }] }]);
+    expect((await ask()).body.status).toBe("answered");
+    expect(calls[0].body.messages.filter((item: { role: string }) => item.role !== "system").slice(0, -2)).toEqual([{ role: "user", content: " Hi \n" }, { role: "user", content: [{ type: "text", text: "Listed" }] }]);
+  });
   test("no override preserves captured provider provenance and existing same-provider block cleaning", async () => {
     const blocks = [{ type: "tool_use", id: "call-1", name: "read_file", input: { path: "README.md" }, cache_control: { type: "ephemeral" } }];
     seed("anthropic", "opaque-captured-model", [{ role: "assistant", content: blocks }, { role: "user", content: [{ type: "tool_result", tool_use_id: "call-1", content: "Captured README" }] }]);
