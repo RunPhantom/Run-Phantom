@@ -56,7 +56,8 @@ async function fixture(cwd: string, options: { verifyRaw?: boolean } = {}) {
   const service = createVerificationService({ broadcast() {}, checkTimeoutMs: 500, commandTimeoutMs: 500 });
   const workspace = { cwd, revision: "selected-1" };
   const authority = { id: "local-owner", role: "owner" as "owner" | "reader", generation: 1 };
-  const changes = new ChangeContextReader({ workspace: () => workspace, authority: () => authority, report: id => listReports().find(item => item.id === id) });
+  // Five Git calls in one second are too much for a busy machine. These tests check what is read, and verification-change-context.test.ts checks that limit.
+  const changes = new ChangeContextReader({ deadlineMs: 15_000, workspace: () => workspace, authority: () => authority, report: id => listReports().find(item => item.id === id) });
   const app = express(); app.use(express.json(options.verifyRaw === false ? {} : { verify: verifyVerificationChangeRequest }));
   app.use("/api/verification", createVerificationRouter(service, { changeContext: changes }));
   app.use((error: { status?: number; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -106,7 +107,7 @@ describe("explicit change context preserves measured report authority", () => {
       expect(offered.body.workspaceId).toBeString(); expect(JSON.stringify(offered.body)).not.toContain(repo.cwd);
       const captured = await f.api(`/reports/${f.report.id}/change-context`, { workspaceId: offered.body.workspaceId });
       emitWindowsChangeRootDiagnostic(repo.cwd, captured.body);
-      expect(captured.status).toBe(200); expect(captured.body.head).toBe(repo.head);
+      expect(captured.status).toBe(200); expect(captured.body.head, captured.body.reasons.join()).toBe(repo.head);
       if (!captured.body.changes.some((row: { path: string }) => row.path === "src/pixel.bin")) console.log("Bounded same-size binary diagnostic", JSON.stringify(captured.body));
       expect(captured.body.testedRevision).toBeNull(); expect(captured.body.fingerprintCoverage).toBe("metadata-only");
       expect(captured.body.changes.some((row: { path: string; previousPath?: string }) => row.path === "src/Checkout.tsx" && row.previousPath === "src/Cart.tsx")).toBe(true);
@@ -161,7 +162,7 @@ describe("change-context original HTTP bytes cover every accepted route form", (
         const offered = await f.api("/change-workspace"); expect(offered.status).toBe(200);
         const captured = await f.raw(route.path(f.report.id), ` { "workspaceId" : "${offered.body.workspaceId}" } `);
         emitWindowsChangeRootDiagnostic(repo.cwd, captured.body);
-        expect(captured.status).toBe(200); expect(captured.body.head).toBe(repo.head);
+        expect(captured.status).toBe(200); expect(captured.body.head, captured.body.reasons.join()).toBe(repo.head);
         expect(captured.body.handoff.reportId).toBe(f.report.id); expect(captured.body.handoff.status).toBe("fail");
         expect(JSON.stringify(listReports().find(item => item.id === f.report.id))).toBe(f.stored);
       } finally { await f.close(); }
