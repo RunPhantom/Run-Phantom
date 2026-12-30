@@ -164,8 +164,8 @@ function isOwnOutput(folder: string, name: string): boolean {
   const above = path.dirname(folder), file = path.join(folder, name);
   if (above !== folder && isOwnOutput(above, name)) return true;
   try {
-    const { dev, ino } = statSync(file);
-    return [1, 2].some(descriptor => { const own = fstatSync(descriptor); return own.isFile() && own.dev === dev && own.ino === ino; });
+    const { dev, ino } = statSync(file, { bigint: true });
+    return [1, 2].some(descriptor => { const own = fstatSync(descriptor, { bigint: true }); return own.isFile() && own.dev === dev && own.ino === ino; });
   } catch { return false; }
 }
 

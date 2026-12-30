@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { CodingHookStore } from "./store";
@@ -9,16 +9,16 @@ const OCCUPIED_MESSAGE = "occupied: another Run Phantom process is already using
 export class CodingHookOwnerRefusal extends Error { constructor(readonly reason: "invalid_owner_path" | "occupied" | "deadline" | "aborted" | "unavailable") { super(reason === "occupied" ? OCCUPIED_MESSAGE : reason); } }
 export interface CodingHookOwnerLease { readonly databasePath: string; readonly lockPath: string; readonly birth: string; isActive(options?: { checkDatabase: true }): boolean; release(): Promise<void>; }
 
-function ownerPath(value: string): { file: string; stat: Stats; parent: Stats } {
+function ownerPath(value: string): { file: string; stat: BigIntStats; parent: BigIntStats } {
   try {
     if (typeof value !== "string" || !path.isAbsolute(value) || path.normalize(value) !== value || value.includes("\0") || Buffer.byteLength(value) > 4096) throw new Error();
-    const file = realpathSync(value), stat = lstatSync(file), parent = lstatSync(path.dirname(file));
-    if (file !== value || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || !parent.isDirectory() || parent.isSymbolicLink()) throw new Error();
+    const file = realpathSync(value), stat = lstatSync(file, { bigint: true }), parent = lstatSync(path.dirname(file), { bigint: true });
+    if (file !== value || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !parent.isDirectory() || parent.isSymbolicLink()) throw new Error();
     return { file, stat, parent };
   } catch { throw new CodingHookOwnerRefusal("invalid_owner_path"); }
 }
-const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs;
-const lockFile = (stat: Stats) => stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1;
+const same = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
+const lockFile = (stat: BigIntStats) => stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n;
 /**
  * The lease is an exclusive SQLite lock held for the owner's lifetime on a sidecar of the database, so the
  * kernel releases it when the process dies. A hashed loopback port was used before; every profile on the host
@@ -48,11 +48,11 @@ async function takeLock(lock: Database, signal?: AbortSignal): Promise<void> {
 export async function acquireCodingHookOwner(databasePath: string, signal?: AbortSignal, namespace: OwnerLeaseNamespace = "coding-hooks"): Promise<CodingHookOwnerLease> {
   const before = ownerPath(databasePath), lockPath = codingHookOwnerLockPath(before.file, namespace);
   if (signal?.aborted) throw new CodingHookOwnerRefusal("aborted");
-  const existing = (() => { try { return lstatSync(lockPath); } catch { return null; } })();
+  const existing = (() => { try { return lstatSync(lockPath, { bigint: true }); } catch { return null; } })();
   if (existing && !lockFile(existing)) throw new CodingHookOwnerRefusal("invalid_owner_path");
   let lock: Database;
   try { lock = new Database(lockPath, { create: true, readwrite: true }); } catch { throw new CodingHookOwnerRefusal("unavailable"); }
-  let active = false, releasing: Promise<void> | undefined, held: Stats | undefined;
+  let active = false, releasing: Promise<void> | undefined, held: BigIntStats | undefined;
   const release = (): Promise<void> => {
     active = false;
     if (releasing) return releasing;
@@ -61,7 +61,7 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
   };
   try {
     await takeLock(lock, signal);
-    try { held = lstatSync(lockPath); } catch { throw new CodingHookOwnerRefusal("occupied"); }
+    try { held = lstatSync(lockPath, { bigint: true }); } catch { throw new CodingHookOwnerRefusal("occupied"); }
     // An uninstall can delete the file while it is opened here. Then the name leads to another file, whose lock is still free.
     let second: Database | undefined;
     try { second = new Database(lockPath, { create: false, readwrite: true }); second.exec("PRAGMA busy_timeout=0"); second.exec("BEGIN EXCLUSIVE"); throw new CodingHookOwnerRefusal("occupied"); }
@@ -77,7 +77,7 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
       if (!active) return false;
       try {
         // A replaced lock file would let a second owner lock the new inode, so authority ends with the held one.
-        if (!same(heldLock, lstatSync(lockPath))) return false;
+        if (!same(heldLock, lstatSync(lockPath, { bigint: true }))) return false;
         if (namespace === "coding-hooks" && !options?.checkDatabase) return true;
         const current = ownerPath(databasePath); return same(before.stat, current.stat) && same(before.parent, current.parent);
       } catch { return false; }

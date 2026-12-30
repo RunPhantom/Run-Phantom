@@ -4,25 +4,27 @@ import path from "node:path";
 import { TAURI_LIMITS as L, TauriError } from "./contract";
 
 export interface TauriCapture { id: string; sha256: string; bytes: number; width: number; height: number; generation: number; mode: "private-raw"; source: "owned-tauri-window" }
-interface OwnedCapture { meta: TauriCapture; dev: number; ino: number }
+/** Windows numbers files with 64 bits. A plain number rounds them, and then two files can look like the same one. */
+interface Identity { dev: bigint; ino: bigint }
+interface OwnedCapture extends Identity { meta: TauriCapture }
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 /** A new private directory, never an imported manifest or a caller-selected file. */
 export class TauriArtifactStore {
   readonly #owned = new Map<string, OwnedCapture>();
-  readonly #identity: { dev: number; ino: number };
+  readonly #identity: Identity;
   #closed = false;
   constructor(readonly root: string) {
     try {
       if (!path.isAbsolute(root) || path.resolve(root) !== root || realpathSync(path.dirname(root)) !== path.dirname(root)) throw new TauriError("denied");
       mkdirSync(root, { mode: 0o700 });
     } catch { throw new TauriError("denied"); }
-    const stat = lstatSync(root); this.#identity = { dev: stat.dev, ino: stat.ino };
-    if (stat.mode & 0o077 || !stat.isDirectory()) throw new TauriError("denied");
+    const stat = lstatSync(root, { bigint: true }); this.#identity = { dev: stat.dev, ino: stat.ino };
+    if (stat.mode & 0o077n || !stat.isDirectory()) throw new TauriError("denied");
   }
   #directory(): void {
     try {
-      const stat = lstatSync(this.root);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== this.#identity.dev || stat.ino !== this.#identity.ino || stat.mode & 0o077) throw new TauriError("cleanup-unconfirmed");
+      const stat = lstatSync(this.root, { bigint: true });
+      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== this.#identity.dev || stat.ino !== this.#identity.ino || stat.mode & 0o077n) throw new TauriError("cleanup-unconfirmed");
     } catch { throw new TauriError("cleanup-unconfirmed"); }
   }
   #file(id: string): string { return path.join(this.root, `${id}.png`); }
@@ -41,7 +43,7 @@ export class TauriArtifactStore {
     let fd: number | undefined;
     try {
       fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      const stat = fstatSync(fd);
+      const stat = fstatSync(fd, { bigint: true });
       // Record ownership before writing so a partial I/O failure remains eligible for owned cleanup.
       this.#owned.set(id, { meta, dev: stat.dev, ino: stat.ino }); writeFileSync(fd, bytes); return { ...meta };
     } catch { throw new TauriError("unavailable"); } finally { if (fd !== undefined) closeSync(fd); }
@@ -53,8 +55,8 @@ export class TauriArtifactStore {
     let fd: number | undefined;
     try {
       fd = openSync(this.#file(id), constants.O_RDONLY | constants.O_NOFOLLOW);
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.dev !== owned.dev || stat.ino !== owned.ino || stat.nlink !== 1 || stat.mode & 0o077 || stat.size !== owned.meta.bytes) throw new TauriError("unavailable");
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || stat.dev !== owned.dev || stat.ino !== owned.ino || stat.nlink !== 1n || stat.mode & 0o077n || stat.size !== BigInt(owned.meta.bytes)) throw new TauriError("unavailable");
       const buffer = Buffer.alloc(owned.meta.bytes + 1); let size = 0, chunk = 0;
       while (size < buffer.length && (chunk = readSync(fd, buffer, size, buffer.length - size, null)) > 0) size += chunk;
       const bytes = buffer.subarray(0, size);
@@ -68,8 +70,8 @@ export class TauriArtifactStore {
       this.#directory();
       for (const [id, owned] of this.#owned) {
         const file = this.#file(id); let stat;
-        try { stat = lstatSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") { this.#owned.delete(id); continue; } throw error; }
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.dev !== owned.dev || stat.ino !== owned.ino) continue;
+        try { stat = lstatSync(file, { bigint: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") { this.#owned.delete(id); continue; } throw error; }
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.dev !== owned.dev || stat.ino !== owned.ino) continue;
         unlinkSync(file); this.#owned.delete(id);
       }
       if (this.#owned.size || readdirSync(this.root).length) return false;
