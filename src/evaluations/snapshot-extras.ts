@@ -1,7 +1,7 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport, type SerializationLimits } from "../verification/serialization";
-import { addAgentContext, CONTEXT_MARK_BYTES, dropContext } from "./agent-context";
+import { addAgentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
@@ -97,10 +97,16 @@ const uncompared = new WeakMap<Snapshot["tools"], (snapshot: Snapshot, limit: nu
 const unbuilt = new WeakMap<Snapshot["tools"], { build: () => Snapshot; context: Snapshot["context"] }>(), shorter = new WeakMap<Snapshot["tools"], Snapshot>();
 /** All that depends on the limits. Whatever else a caller has changed since, such as a run that turned out to be unfinished, stays. */
 const FILLED = ["output", "tools", "toolInventory", "earlierText", "modelCalls", "repeatedModelCalls", "reportedChecks", "agentDefinitions", "context", "otherRequests"] as const;
-function shortVersion(run: Snapshot, short: Snapshot): Snapshot {
-  const version = { ...run };
-  for (const key of FILLED) if (short[key] === undefined) Reflect.deleteProperty(version, key); else Object.assign(version, { [key]: short[key] });
-  return version;
+/** Keeps the order of the keys, because the tag of a snapshot depends on it. */
+function takeShort(run: Snapshot, short: Snapshot): Snapshot {
+  for (const key of FILLED) if (short[key] === undefined) Reflect.deleteProperty(run, key); else Object.assign(run, { [key]: short[key] });
+  return run;
+}
+const shortVersion = (run: Snapshot, short: Snapshot) => takeShort({ ...run }, short);
+/** What an experiment may have saved in place of a freshly loaded run. */
+export function shortOf(run: Snapshot): Snapshot {
+  const short = unbuilt.get(run.tools)?.build();
+  return short ? shortVersion(run, short) : run;
 }
 /** Fills a run in with the limits for long results. `fill` has to give the same for the same run and limits. */
 export function withLongResults(run: Snapshot, fill: (run: Snapshot, results: ResultLimits) => void): Snapshot {
@@ -123,7 +129,7 @@ export function addDeclared(snapshot: Snapshot, isNeeded: boolean): void {
   // A prompt run puts its own instructions here.
   if (snapshot.context !== source.context) before.context = snapshot.context;
   if (isNeeded) compare?.(before, SHORT.run);
-  if (isCompared(before) && !isCompared(snapshot)) { const short = shortVersion(snapshot, before); for (const key of FILLED) Reflect.deleteProperty(snapshot, key); Object.assign(snapshot, short); } else shorter.set(snapshot.tools, before);
+  if (isCompared(before) && !isCompared(snapshot)) takeShort(snapshot, before); else shorter.set(snapshot.tools, before);
 }
 const isCompared = ({ tools, otherRequests }: Snapshot) => !!otherRequests || tools.some(tool => tool.declared);
 function compareDeclared(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number): void {
@@ -236,6 +242,7 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
   const safe = clean(output);
   if (safe.redacted) return unavailable("redacted");
   if (safe.value === null || safe.truncated || size(safe.value) > results.one) return unavailable("truncated");
+  const isLong = size(safe.value) > SHORT.one, mark = (long: boolean) => long ? { long: true as const } : {};
   const read = (text: string, inside = false): ToolResultEvidence => {
     try {
       const parsed = parseUniqueJsonEvidence(text), framed = !inside && attributes ? framedResult(attributes, parsed) : null;
@@ -243,11 +250,12 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
         const inner = clean(framed.content);
         return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
       }
-      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed, { limits: results.inside });
-      return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
+      const content = framed ? framed.content : parsed, { value, redacted, truncation } = sanitizeWithReport(content, { limits: results.inside });
+      return redacted ? unavailable("redacted") : truncation ? unavailable("truncated")
+        : { status: "available", source, format: "json", value, ...mark(isLong || !!results.inside && !!sanitizeWithReport(content).truncation) };
     } catch (error) {
       if (error instanceof LossyJsonNumberError) return unavailable("truncated");
-      return error instanceof DuplicateJsonKeyError || isCutJson(text) ? unavailable("invalid") : { status: "available", source, format: "text", value: text };
+      return error instanceof DuplicateJsonKeyError || isCutJson(text) ? unavailable("invalid") : { status: "available", source, format: "text", value: text, ...mark(isLong) };
     }
   };
   return read(safe.value);
@@ -304,7 +312,7 @@ function areShort(results: readonly ToolResultEvidence[], room: number): boolean
   let total = 0;
   return results.map(result => {
     const bytes = result.status === "available" ? size(result.value) : 0;
-    const fits = bytes <= SHORT.one && total + bytes <= SHORT.together && cost(result) <= room && (!bytes || !sanitizeWithReport(result.value).truncation);
+    const fits = !result.long && total + bytes <= SHORT.together && cost(result) <= room;
     if (fits) total += bytes;
     room -= Math.min(room, cost(fits ? result : shed(result)));
     return fits;
@@ -314,47 +322,52 @@ const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * A saved run that is graded again has let go of its trace, so its `SHORT` version is worked out from what was saved, in the
- * order in which a run is filled in: earlier texts, results, context.
+ * order in which a run is filled in: earlier texts, results, definitions, context, verdicts on inputs.
  */
 function savedShort(saved: Snapshot): Snapshot {
-  const { context, ...rest } = structuredClone(saved), run: Snapshot = rest, limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0);
-  const results = run.tools.map(({ result }) => result);
-  for (const tool of run.tools) delete tool.result;
+  const { context, agentDefinitions, otherRequests, ...rest } = structuredClone(saved), run: Snapshot = rest, limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0);
+  const filled = run.tools.map(({ result, declared }) => ({ result, declared }));
+  for (const tool of run.tools) { delete tool.result; delete tool.declared; }
   // The run was complete when it was saved, so only texts may go here, never the mark or the response.
   const texts = run.earlierText;
   while (texts?.items.length && size(run) > limit) { texts.items.pop(); texts.complete = false; }
   let room = limit - size(run), total = 0;
   run.tools.forEach((tool, index) => {
-    const saved = results[index];
+    const saved = filled[index].result;
     if (!saved) return;
-    const bytes = saved.status === "available" ? size(saved.value) : 0;
-    const read: ToolResultEvidence = bytes && (bytes > SHORT.one || sanitizeWithReport(saved.value).truncation) ? { status: "truncated", source: saved.source, format: null, value: null } : saved, used = read === saved ? bytes : 0;
-    const result = total + used <= SHORT.together && cost(read) <= room ? read : shed(read);
-    if (result === read) total += used;
+    const read: ToolResultEvidence = saved.long ? { status: "truncated", source: saved.source, format: null, value: null } : saved, bytes = read.status === "available" ? size(read.value) : 0;
+    const result = total + bytes <= SHORT.together && cost(read) <= room ? read : shed(read);
+    if (result === read) total += bytes;
     if (cost(result) <= room) { tool.result = result; room -= cost(result); }
   });
+  if (agentDefinitions && size({ ...run, agentDefinitions }) <= limit) run.agentDefinitions = agentDefinitions;
   addAgentContext(run, context, SHORT.run);
+  if (otherRequests) run.otherRequests = otherRequests;
+  run.tools.forEach((tool, index) => { const { declared } = filled[index]; if (declared) tool.declared = declared; });
+  if (size(run) > SHORT.run) dropDeclared(run);
   return run;
 }
 function goBack<T extends FrozenCase>(item: T): Array<{ item: T; before: Snapshot; saves: number }> {
   const kept = shorter.get(item.snapshot.tools) ?? savedShort(item.snapshot);
   const before = structuredClone(shortVersion(item.snapshot, kept));
-  if (item.snapshot.context?.messages.status === "shed") dropContext(before);
   const saves = size(item.snapshot) - size(before);
   return saves > 0 ? [{ item, before, saves }] : [];
 }
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. First runs go back to the `SHORT`
- * limits, those with the most to give first. Then cases whose checks do not read tool results lose them before the others.
+ * limits, those with the most to give first. `shedUnread` comes next, so a check that is added later can still find what no
+ * check reads yet. Then cases whose checks do not read tool results lose them before the others.
  * A dataset that fitted before these fields existed always fits.
  */
-export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number): void {
-  let total = size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number, shedUnread?: () => void): void {
+  const measure = () => size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+  let total = measure();
   const reads = (item: T) => item.case.rules.some(readsResults), unread = cases.filter(item => !reads(item)), read = cases.filter(reads);
   for (const { item, before, saves } of total > limit ? [unread, read].flatMap(list => list.flatMap(goBack).sort((a, b) => b.saves - a.saves)) : []) {
     if (total <= limit) break;
     item.snapshot = before; total -= saves;
   }
+  if (total > limit && shedUnread) { shedUnread(); total = measure(); }
   const give = (list: readonly T[], change: (snapshot: Snapshot) => void) => {
     for (const { snapshot } of list) {
       if (total <= limit) return;

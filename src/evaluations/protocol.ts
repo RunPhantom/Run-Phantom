@@ -164,6 +164,8 @@ export interface ToolResultEvidence {
   source: "outputPayload" | "adapterOutput" | "runphantomOutput" | null;
   format: "json" | "text" | null;
   value: unknown;
+  /** Longer than a result could be before the limit was raised. A full experiment gives these up first. */
+  long?: true;
 }
 export interface ReportedCheck {
   name: string; result: "pass" | "fail" | "inconclusive"; score: number | null;

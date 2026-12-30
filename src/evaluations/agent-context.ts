@@ -200,7 +200,6 @@ export function addAgentContext(snapshot: Snapshot, context: AgentContext | unde
   snapshot.context = context;
   if (size(JSON.stringify(snapshot)) > limit) snapshot.context = DROPPED;
 }
-export function dropContext(snapshot: Snapshot): void { if (snapshot.context) snapshot.context = DROPPED; }
 /** At the experiment limit, only a judge check that reads the context may keep it. */
 export function shedUnreadContext(results: readonly CaseResult[], reads: (result: CaseResult) => boolean): void {
   for (const result of results) if (result.snapshot.context && !reads(result)) result.snapshot = { ...result.snapshot, context: DROPPED };
