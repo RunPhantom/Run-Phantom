@@ -51,6 +51,8 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const said = evidence.modelCalls.flatMap(({ exchange }) => (exchange.input ?? []).flatMap(part => part.type === "text" && part.role === "user" ? [part.text] : []));
   const failures = reviewFailures(distinct, evidence.calls, [...new Set([...said, snapshot.input ?? ""])].join("\n"), reply, replySpan, request, foreign, status.status === "failed");
   drafts.push(...failures.drafts, ...reviewPending(evidence, reply));
+  if (evidence.unasked.length) drafts.push({ area: "tools", level: "problem", title: "A model call is missing from this run", detail: `${[...new Set(evidence.unasked.map(call => shown(call.name)))].slice(0, 3).join(", ")} ran, and no recorded model call asked for ${evidence.unasked.length === 1 ? "it" : "them"}. Part of the run was not recorded, so this review may miss a fault.`,
+    spanIds: evidence.unasked.map(call => call.spanId), check: { check: null, noCheck: "This is about the recording and not about what the agent did. Check how the app sends its traces." } });
   const unclear = evidence.pending.filter(item => item.state === "unclear").length, unread = evidence.modelCalls.filter(call => call.exchange.input === null && !call.exchange.output.length).length;
   // The checks read traces with rules of their own. What they noticed and this reader did not is no reason to say "clear".
   const overlooked = (snapshot.unrecordedTools ?? []).filter(name => !evidence.calls.some(call => call.name === name) && !evidence.pending.some(item => item.name === name));
@@ -312,6 +314,9 @@ function mismatchDraft(item: Mismatch, replySpan: string | null): Draft {
 }
 
 const NUMBER_WORDS = ["both", "three", "four", "five", "six", "seven", "eight", "nine", "ten"], COUNTED = new RegExp(`\\b(?:all )?(${NUMBER_WORDS.join("|")})\\b`, "i");
+/** "I've sent your request to a supervisor" may tell of an escalation and not of a message. */
+const HANDED_OVER = /\b(?:sent|passed|forwarded|referred|handed)\s+(?:this|that|it|(?:your|the)\s+(?:case|request|question|issue|matter|ticket|enquiry|inquiry|problem|complaint))\b.{0,120}\bto\s+(?:an?|the|our|my)\s+(?:[\w-]+\s+){0,2}(?:supervisor|manager|colleague|specialist|human|person|team|department)\b/i;
+const HANDS_OVER = /^escalate(?:_|$)|^hand_?(?:off|over)(?:_|$)|^(?:forward|transfer|assign)_(?:to_)?(?:human|agent|supervisor|specialist|support|case|ticket|conversation)(?:_|$)/;
 function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidence, current: readonly ReviewCall[], earlier: readonly Draft[], request: string, foreign: boolean): { drafts: Draft[]; clear: string; gap: string | null; /** Part of the evidence is missing, so a model cannot settle it either. */ unread?: boolean } {
   const { value: reply, spanId } = snapshot.output, drafts: Draft[] = [];
   if (!reply?.trim()) return { drafts, clear: "", gap: "There is no readable reply to compare.", unread: true };
@@ -358,8 +363,11 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       // "I processed the refund for your order" names the work of the tool that ran, and the order only says which one.
       const reads = claimsAction(sentence, tool, true) ? [] : worked.filter(word => !objects.includes(word) && onlySaysWhich(sentence, tool, word));
       // Another tool may do the same under a different name: `create_booking` also books.
-      const alike = ran.some(other => other.effect !== "read" && !reads.some(word => other.objects.includes(word)) && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))));
-      if (reads.length || alike) { covered = true; if (!alike) unsure ??= { sentence, name }; continue; }
+      const near = ran.filter(other => other.effect !== "read"), alike = near.some(other => other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4))));
+      // `refund_order` and `cancel_order` only share the order.
+      const shares = near.some(other => other.objects.some(word => objects.includes(word)));
+      const handedOver = HANDED_OVER.test(sentence) && current.some(call => call.failure === null && HANDS_OVER.test(words(call.name).join("_")));
+      if (reads.length || alike || shares || handedOver) { covered = true; if (reads.length || !alike) unsure ??= { sentence, name }; continue; }
       covered = true;
       missing.push(name);
     }

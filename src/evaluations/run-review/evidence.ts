@@ -59,6 +59,8 @@ export interface ReviewEvidence {
   rootError: { spanId: string; message: string | null } | null;
   /** Something needed for a complete picture was too large or unreadable. */
   unreadable: { calls: number; modelCalls: number };
+  /** Tool steps whose request is in no recorded model call, so that model call is missing from the trace. */
+  unasked: ReviewCall[];
 }
 
 /** What a link to a step says. A call that is only known from messages leads to the model call that holds it. */
@@ -163,6 +165,7 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
   };
   const inner = new Set(modelCalls.flatMap(call => [...above(call.spanId)]));
   for (const call of modelCalls) if (inner.has(call.spanId)) call.outer = true;
+  const unasked = unreadable.modelCalls ? [] : findUnasked(modelCalls, calls, ids);
   const { pending, fromMessages } = joinRequests(modelCalls, calls, ids);
   if (fromMessages.length) {
     calls.push(...fromMessages);
@@ -193,7 +196,7 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);
   return {
-    snapshot, updatedAt: run.last_updated_at, calls, pending, modelCalls, author, unreadable, rootError,
+    snapshot, updatedAt: run.last_updated_at, calls, pending, modelCalls, author, unreadable, unasked, rootError,
     hasAgentRoot: rows.some(row => row.span_type === "AGENT_ROOT" && !row.parent_span_id),
     completion: written ? completions.get(written) ?? "unconfirmed" : "unconfirmed",
     status: deriveRunStatus({ last_updated_at: run.last_updated_at, finished: run.finished, metadata: run.metadata, span_count: rows.length, ...spans, ...(captureUnclear ? { capture_completion: "unavailable" as const } : {}) }, now),
@@ -213,6 +216,20 @@ function mergeSteps(steps: readonly ReviewCall[]): void {
     kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
     call.copy = true;
   }
+}
+
+/**
+ * Only where the trace keeps requests and steps under the same IDs. A step before the first model call, or one that this call
+ * already knew, was asked for in an earlier trace. A tool that no recorded model call offers belongs to an agent without a trace.
+ */
+function findUnasked(modelCalls: readonly ModelCall[], calls: readonly ReviewCall[], ids: ReadonlyMap<ReviewCall, string>): ReviewCall[] {
+  const first = modelCalls[0], idOf = (key: string) => key.slice(0, key.lastIndexOf("#"));
+  if (!first || modelCalls.some(call => !call.exchange.output.length)) return [];
+  const asked = new Set(modelCalls.flatMap(call => call.exchange.output.flatMap(part => part.type === "request" ? [idOf(part.key)] : [])));
+  const before = new Set((first.exchange.input ?? []).flatMap(part => part.type === "request" ? [idOf(part.key)] : [])), offered = new Set(modelCalls.flatMap(call => call.exchange.tools.map(tool => tool.name)));
+  const own = calls.filter(call => !call.nested && ids.has(call));
+  if (!own.some(call => asked.has(ids.get(call)!))) return [];
+  return own.filter(call => !asked.has(ids.get(call)!) && !before.has(ids.get(call)!) && offered.has(call.name) && call.startedAt !== null && first.startedAt !== null && call.startedAt > first.startedAt);
 }
 
 /** Pairs what the model asked for with the steps that ran. A tool without a step of its own may still have its answer in the next model call. */

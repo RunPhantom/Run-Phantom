@@ -13,7 +13,7 @@ header. To review several runs, select up to 50 in **Runs** and choose
 | Area | Examples of a finding |
 | --- | --- |
 | How the run ended | The run failed, was cancelled or never finished |
-| Tool calls | A tool failed, was requested and never answered, or its answer reads like an error |
+| Tool calls | A tool failed, was requested and never answered, or its answer reads like an error. Or a tool ran that no recorded model call asked for, so a part of the run was not recorded |
 | Repeated calls | A tool that changes something ran twice with the same input |
 | The reply | There is no complete reply |
 | Reply compared with results | The reply gives an amount, date or ID that differs from a tool result, or says that something worked although the tool failed |

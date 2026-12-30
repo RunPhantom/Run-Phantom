@@ -11,7 +11,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   **Review run** knows in every new run, without a key and without cost. It names
   the problem and leads to the run. It can also ask a model, within limits for
   each day, and shares its answers with **Review run**, so an answer is paid for
-  once.
+  once. When the words of a reply leave open which work it means, the run
+  could not be checked until a model or a person has looked at it.
+- **Missing model calls.** **Review run** says when a tool ran and no recorded
+  model call asked for it, because then a part of the run was not recorded.
 - **Results as a table.** **Reports and CI** in an experiment now downloads a
   CSV file with one row for each case and run: input, response, the checks that
   did not pass and why, time, tokens, cost and your review.

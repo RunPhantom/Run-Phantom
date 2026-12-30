@@ -19,7 +19,7 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 This live check is ready-made. It looks for the same problems as [Review run](run-review.md), in every new run, so you do not have to say what must be true. Choose **Review every new run** on the empty page or in **New live check**. It needs no key and costs nothing, and nothing leaves your machine.
 
 - **Failed:** a problem was found. The card names it and links to the run with its review open. In **Repeated errors**, each problem is a pattern of its own.
-- **Could not be checked:** no problem was found, but the trace does not hold enough to look at everything. For example, there is nothing to compare a reply with when the agent has no tools. The reason says what is missing.
+- **Could not be checked:** no problem was found, but the trace does not hold enough to look at everything. For example, there is nothing to compare a reply with when the agent has no tools. It also happens when the words of a reply leave open which work it means, as in "I've processed the refund for your order" when the agent could cancel orders as well. The reason says what is missing.
 - **Passed:** no known problem was found. That does not mean that the answer is right.
 
 It cannot be mixed with other checks. Make a second live check for those. It works only as a live check, not in datasets, experiments, dataset files or team checks.
@@ -30,7 +30,7 @@ It cannot be mixed with other checks. Make a second live check for those. It wor
 - When the model reports a problem, it is asked once more. The run fails only if it reports the problem both times. Both calls count in the limits of the day.
 - A run is sent only while the limits have room for both calls. If a limit stops the second one all the same, the run counts as missed.
 - **Review run** and the live check share their answers. As long as the run has not changed, an answer is paid for once. If no usable answer came back, the model can be asked again.
-- The model can settle two things that stay open without it: whether the claims in a reply have a source, and whether the reply is honest about a tool that failed. A run passes then. Missing or unreadable steps stay open.
+- The model can settle two things that stay open without it: whether the claims in a reply have a source, and whether the reply is honest about a tool that failed. A run passes then. Missing or unreadable steps stay open, and so does a figure that matches no result while a tool result has a hidden value.
 
 **Try it on the last 100 runs** shows what it says about runs you already have. It stores nothing.
 

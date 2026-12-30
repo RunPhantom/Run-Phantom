@@ -49,7 +49,7 @@ const NOT_DONE = /(?:^|[^a-z])(?:fail|error|reject|declin|cancel|denied|refused|
 /** `success: false` and `cancelled: true`. */
 const GOOD = /success|(?:^|_)(?:ok|valid|active|done|paid)$|complete|confirm|settled/, BAD = /cancel|fail|error|void|revers|reject|declin|expired|pending|deleted/;
 /** Only these leave a record that was not there before. After any other change, a lookup shows the same record as ever. */
-const CREATES = new Set("add book create file insert issue make open place post raise record register reserve schedule submit".split(" "));
+const CREATES = new Set("add book charge create file insert issue make open place post raise record register reserve schedule submit".split(" "));
 const IS_ID = /^(?:id|number|reference|ref)$/, WHEN = /(?:^|_)(?:at|on|date|time|timestamp|created|placed|issued|paid|ordered|booked)$/, REMARK = /(?:^|_)(?:reason|note|notes|comment|message|memo|(?:idempotency|request)_(?:key|id))$/;
 type Scalar = string | number | boolean;
 /** `fields` holds the values as `plain` writes them. */
@@ -117,10 +117,12 @@ export function maybeDone(failed: ReviewCall, lookup: ReviewCall, calls: readonl
   const { verb, objects } = toolWords(failed.name);
   if (!verb || !CREATES.has(verb) || !failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
   const values = scalars(failed.args), given = values.map(([key, value]): Given => ({ key, value: plain(value), type: typeof value })), known = new Set(values.map(([, value]) => String(value)));
+  // A charge leaves a `charge_id`. An `issue_id` after `issue_refund` is a ticket.
+  const kinds = verb === "charge" ? [verb, ...objects] : objects;
   const { records, asked, all } = recordsOf(lookup), needed = given.filter(({ key, type }) => type !== "boolean" && !REMARK.test(key));
   if (!needed.some(({ value, type }) => type === "string" && value.length > 2) || !needed.every(({ value }) => all.has(value))) return false;
   return records.some(record => {
-    const fresh = record.ids.filter(({ parts, value }) => !known.has(value) && objects.some(word => parts.includes(word)) && !seenBefore(value, failed.at, calls));
+    const fresh = record.ids.filter(({ parts, value }) => !known.has(value) && kinds.some(word => parts.includes(word)) && !seenBefore(value, failed.at, calls));
     return fresh.length > 0 && holdsAll(given, record, asked) && !isOther(record, failed, known) && fresh.some(({ value }) => !said.includes(value));
   });
 }

@@ -79,6 +79,16 @@ describe("failures", () => {
       const result = review({ steps: [...steps], reply }); expect(notes(result)).not.toContain(found); expect(problems(result).join()).toContain("create_refund failed");
     });
   });
+  test("after a timeout, a charge is found again by its own ID, and another tool's verb names nothing", () => {
+    const down = "Request timed out", said = "The fee was charged.", open = (tool: string) => `${tool} failed, and its work may have been done`;
+    const charge = { tool: "charge_club", args: { player_id: "PL-18838", amount_pence: 1500 }, error: down }, account = (entry: object) => ({ tool: "get_club_account", args: {}, result: { charges: [{ charge_id: "CH-97040", player_id: "PL-18838", amount_pence: 1500, ...entry }] } });
+    expect(notes(review({ id: "found", steps: [charge, account({})], reply: said }))).toEqual([open("charge_club")]);
+    for (const [index, entry] of [{ player_id: "PL-2" }, { amount_pence: 900 }, { status: "failed" }].entries()) expect(problems(review({ id: `other-${index}`, steps: [charge, account(entry)], reply: said })).join()).toContain("charge_club failed");
+    const comment = { tool: "post_comment", args: { author: "Mara Lind", title: "Late parcel" }, error: down }, posts = { tool: "list_posts", args: {}, result: { posts: [{ post_id: "PO-9", author: "Mara Lind", title: "Late parcel" }] } };
+    expect(notes(review({ id: "comment", steps: [comment, posts], reply: "I've posted the comment." }))).not.toContain(open("post_comment"));
+    const refund = { tool: "issue_refund", args: { order_id: "ORD-71672", amount: 12 }, error: down }, tickets = { tool: "list_issues", args: {}, result: { issues: [{ issue_id: "IS-4", order_id: "ORD-71672", amount: 12 }] } };
+    expect(notes(review({ id: "refund", steps: [refund, tickets], reply: "I've issued the refund." }))).not.toContain(open("issue_refund"));
+  });
   describe("after a timeout, a lookup that shows something else proves nothing:", () => {
     const down = "Request timed out after 30 s";
     test.each<[string, string, Record<string, unknown>, Record<string, unknown>, string, unknown, string]>([
@@ -295,6 +305,37 @@ describe("claims", () => {
     expect(reviewByModel(facts, asked("supported-claims", "honest-about-failures")).status).toBe("pass");
     captureScene({ id: "unended", steps, reply: `${reply} Let me check that now.` }); const unended = reviewByFacts("unended");
     expect(unended.actual).toBe("reply"); expect(reviewByModel(unended, asked("supported-claims", "honest-about-failures")).status).toBe("inconclusive");
+  });
+  test("work on the same thing under another verb never clears a claim, and a second verb stays a claim", () => {
+    const look = (id: string, tool: string, text: string) => review({ id, user: "Cancel my order ORD-1 and refund it.", tools: [tool, "cancel_order"], steps: [{ tool, args: { order_id: "ORD-1" }, result: { ok: true } }], reply: text });
+    for (const [index, tool] of ["refund_order", "create_order_refund"].entries()) {
+      const result = look(`shared-${index}`, tool, "I've processed the refund for your order. It has been cancelled.");
+      expect(problems(result)).toEqual([]); expect(area(result, "claims")).toMatchObject({ state: "notChecked", closedBy: "supported-claims" });
+    }
+    expect(problems(look("second", "create_refund", "I've processed the refund for your order and cancelled it."))).toEqual(["The reply says it was done, but cancel_order was never called"]);
+  });
+  test("a step that no recorded model call asked for means that a model call is missing", () => {
+    const missing = "A model call is missing from this run", drop = (id: string) => getDrizzleDb().$client.query("DELETE FROM spans WHERE run_id=? AND id='ask-1'").run(id), read = (id: string) => problems(reviewFacts(loadReviewEvidence(id, LATER)));
+    const find = { tool: "find_item", args: { name: "agarose" }, result: item }, look = { tool: "get_item", args: { id: "SK-2214" }, result: item }, tools = ["find_item", "get_item"];
+    captureScene({ id: "lost", tools, steps: [find, look] }); expect(read("lost")).toEqual([]); drop("lost"); expect(read("lost")).toEqual([missing]);
+    // The tool belongs to an agent that sends no trace of its own.
+    captureScene({ id: "foreign", tools: ["find_item"], steps: [find, look] }); drop("foreign"); expect(read("foreign")).toEqual([]);
+    // Without one step whose ID matches, the trace may keep IDs of two kinds.
+    captureScene({ id: "other-ids", tools, steps: [find, look] }); drop("other-ids"); getDrizzleDb().$client.exec("UPDATE spans SET attributes=json_set(attributes,'$.\"gen_ai.tool.call.id\"','own-'||id) WHERE run_id='other-ids' AND span_type='TOOL_CALL'"); expect(read("other-ids")).not.toContain(missing);
+    // Somebody approved it, and the run went on in a new trace.
+    const request = { type: "tool_call", id: "call-9", name: "get_item", arguments: {} }, answer = { type: "tool_call_response", id: "call-9", response: "{}" };
+    captureScene({ id: "resumed", tools, history: [{ role: "assistant", parts: [request] }, { role: "tool", parts: [answer] }], steps: [find] });
+    getDrizzleDb().$client.exec("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'late',run_id,parent_span_id,'execute_tool get_item',span_type,status,start_time_ms+1,end_time_ms+1,json_set(attributes,'$.\"gen_ai.tool.call.id\"','call-9','$.\"gen_ai.tool.name\"','get_item') FROM spans WHERE run_id='resumed' AND id='tool-0'"); expect(read("resumed")).not.toContain(missing);
+  });
+  test("a case that was handed to a person is no message that nobody sent", () => {
+    const missing = ["The reply says it was done, but send_email was never called"], reply = "I've sent your request for a credit to a supervisor for review.";
+    const look = (id: string, tool: string, text: string, more: object = {}) => review({ id, tools: ["send_email", tool], steps: [{ tool, args: { reason: "credit" }, result: { ok: true }, ...more }], reply: text });
+    for (const [index, tool] of ["escalate_to_human", "handoff_to_agent", "assign_ticket"].entries()) {
+      const result = look(`handed-${index}`, tool, reply); expect(problems(result)).toEqual([]); expect(area(result, "claims")).toMatchObject({ state: "notChecked", closedBy: "supported-claims" });
+    }
+    expect(problems(look("funds", "transfer_funds", reply))).toEqual(missing);
+    expect(problems(look("failed", "escalate_to_human", reply, { result: undefined, error: "No supervisor is available" })).join()).toContain(missing[0]);
+    for (const [index, text] of ["I've sent the invoice to our billing team.", "I've sent you a confirmation email.", "I've sent a confirmation to the billing department."].entries()) expect(problems(look(`thing-${index}`, "escalate_to_human", text))).toEqual(missing);
   });
   test("many calls and many tools do not hold up the daemon", () => {
     const tools = ["create_refund", ...Array.from({ length: 30 }, (_, index) => `${["cancel", "ship", "archive", "delete"][index % 4]}_order_${index}`)];
