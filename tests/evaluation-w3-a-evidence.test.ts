@@ -16,6 +16,7 @@ import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
 import { addSnapshotExtras, fitSnapshotExtras, sizeWithoutResults } from "../src/evaluations/snapshot-extras";
+import { pendingCase } from "../src/evaluations/service";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
@@ -536,69 +537,79 @@ describe("an experiment at its limit", () => {
   const total = (cases: Cases) => bytes(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
   const call = (id: string, name: string, result: string, at: number, input?: string): Step => ({ id, start: at, end: at + 1, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.result": result, ...(input ? { "gen_ai.tool.call.arguments": input } : {}) } });
   const readsLookup = { kind: "value", from: { in: "toolResult", tool: "lookup", call: 1, path: "status" }, test: { is: "equals", value: "ok" } };
-  const many = (count: number, rules: unknown[], run: Snapshot) => Array.from({ length: count }, () => ({ case: { rules }, snapshot: structuredClone(run) })) as unknown as Cases;
+  /** Built as the service builds the cases of an experiment. */
+  const many = (count: number, rules: unknown[], ...steps: Step[]) => {
+    clearAll(); capture("run", steps);
+    return Array.from({ length: count }, (_, index) => pendingCase({ id: `c${index}`, name: "C", input: null, rules } as unknown as Parameters<typeof pendingCase>[0], "run", loadSnapshot("run"))) as unknown as Cases;
+  };
   const states = (cases: Cases, name: string) => cases.flatMap(item => item.snapshot.tools.filter(tool => tool.name === name).map(tool => tool.result?.status));
+  const long = (words: number) => `${"word ".repeat(words)}end`, lookup = call("a", "lookup", '{"status":"ok"}', 2), text = (length: number, seed = "x") => `${seed} `.repeat(length / 2);
+  /** What every run was limited to before results could be longer. */
+  const before = (cases: Cases) => cases.reduce((sum, item) => sum + L.MAX_SNAPSHOT + bytes(item.case) + 40, 0);
+  const said = (id: string, content: string, more: Record<string, unknown> = {}): Step => ({ id, start: 1, end: 2, attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]), ...more } });
+  const talk = (length: number) => ({ "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: text(length) }] }, { role: "user", parts: [{ type: "text", content: INPUT }] }]) });
 
-  test.each([["long pages", 4, 15_000], ["many results of the old size", 15, 3900]])("%s never cost another case its short result", (_name, pages, length) => {
-    const cases = many(20, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2), ...Array.from({ length: pages }, (_, index) => call(`p${index}`, "page", `${"word ".repeat(length / 5)}end`, 10 + index))));
+  test.each([["long pages", 4, 3000], ["many results of the old size", 15, 780]])("%s never cost another case its short result", (_name, pages, words) => {
+    const cases = many(20, [readsLookup], agent(), lookup, ...Array.from({ length: pages }, (_, index) => call(`p${index}`, "page", long(words), 10 + index)));
     const limit = Math.round(total(cases) * 0.7); fitSnapshotExtras(cases, limit);
     expect(total(cases)).toBeLessThanOrEqual(limit);
     expect(states(cases, "lookup")).toEqual(Array(20).fill("available"));
-    expect(new Set(states(cases, "page"))).toEqual(new Set(["available", "shed"]));
+    expect(states(cases, "page")).toContain("available"); expect(new Set(states(cases, "page")).size).toBeGreaterThan(1);
   });
   test("results that no check of a case reads go before those that a check reads", () => {
-    const run = snapshot(agent(), call("p", "page", `${"word ".repeat(3000)}end`, 2)), unread = many(5, [{ kind: "contains", value: "x" }], run), read = many(5, [{ kind: "rubric", evidence: { toolResults: true } }], run);
+    const steps = [agent(), call("p", "page", long(3000), 2)], unread = many(5, [{ kind: "output", operation: "contains", value: "x" }], ...steps), read = many(5, [{ kind: "rubric", evidence: { toolResults: true } }], ...steps);
     const cases = [...read, ...unread]; fitSnapshotExtras(cases, total(cases) - 60_000);
-    expect(states(read, "page")).toEqual(Array(5).fill("available")); expect(states(unread, "page")).toContain("shed");
-  });
-  test("context that needs the wider limit is marked as dropped, and other context stays", () => {
-    const cases = many(4, [{ kind: "rubric", evidence: { toolPath: true } }], snapshot(agent()));
-    const context = (length: number) => ({ systemPrompt: { status: "available", values: ["x".repeat(length)] }, messages: { status: "available", earlier: [], later: [] } }) as unknown as Snapshot["context"];
-    cases.forEach(({ snapshot: run }, index) => { run.context = context(index < 2 ? 70_000 : 30_000); });
-    fitSnapshotExtras(cases, total(cases) - 100_000);
-    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
+    expect(states(read, "page")).toEqual(Array(5).fill("available")); expect(states(unread, "page")).toContain("truncated");
   });
   test("long results before them never cost a run its short results", () => {
-    const short = Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(376) }), 50 + index));
-    const run = snapshot(agent(), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", `${"word ".repeat(3000)}end`, 2 + index)), ...short);
-    expect(states(many(1, [], run), "lookup")).toEqual(Array(40).fill("available"));
-    expect(states(many(1, [], run), "page")).toEqual(["available", "available", "available", "shed", "shed"]);
-    const cases = many(4, [readsLookup], run); fitSnapshotExtras(cases, total(cases) - 170_000);
+    const steps = [agent(), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", long(3000), 2 + index)), ...Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(376) }), 50 + index))];
+    const cases = many(4, [readsLookup], ...steps);
+    expect(states(cases.slice(0, 1), "lookup")).toEqual(Array(40).fill("available"));
+    expect(states(cases.slice(0, 1), "page")).toEqual(["available", "available", "available", "shed", "shed"]);
+    fitSnapshotExtras(cases, total(cases) - 170_000);
     expect(new Set(states(cases, "lookup"))).toEqual(new Set(["available"]));
   });
-  test("a long context goes before a short result that a check reads", () => {
-    const cases = many(4, [readsLookup, { kind: "rubric", evidence: { toolPath: true } }], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
-    for (const { snapshot: run } of cases) run.context = { systemPrompt: { status: "available", values: ["x".repeat(70_000)] }, messages: { status: "available", earlier: [], later: [] } } as unknown as Snapshot["context"];
-    fitSnapshotExtras(cases, total(cases) - 100_000);
-    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
-    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
-  });
-  test("a run with very many calls does not pay for marks that it had no room for before", () => {
-    const crowded = snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => call(`w${index}`, "write", `${"word ".repeat(1600)}end`, 100 + index, JSON.stringify({ text: "y".repeat(index < 4 ? 3900 : 10) }))));
-    crowded.warnings = ["w".repeat(L.MAX_SNAPSHOT - sizeWithoutResults(crowded) - 1000)];
-    const cases = [...many(3, [readsLookup], crowded), ...many(3, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)))];
-    const least = structuredClone(cases);
-    for (const { snapshot: run } of least) if (run.tools.length > 1) run.tools.forEach((tool, index) => { if (index < 12) tool.result = { ...tool.result!, status: "shed", format: null, value: null }; else delete tool.result; });
-    fitSnapshotExtras(cases, total(least) + 1000);
-    expect(states(cases, "lookup")).toEqual(Array(3).fill("available"));
-    expect(states(cases, "write")).toContain("shed"); expect(states(cases, "write")).toContain(undefined);
-  });
-  test("context that only fitted next to definitions within the wider limit goes before a short result", () => {
-    const cases = many(4, [readsLookup, { kind: "rubric", evidence: { toolPath: true } }], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
-    for (const { snapshot: run } of cases) {
-      run.agentDefinitions = { note: "x".repeat(6000) } as unknown as Snapshot["agentDefinitions"];
-      run.context = { systemPrompt: { status: "available", values: ["x".repeat(60_000)] }, messages: { status: "available", earlier: [], later: [] } } as unknown as Snapshot["context"];
+  const crowd = (more: Record<string, unknown>, at = (index: number) => index) => Array.from({ length: 150 }, (_, index): Step => { const step = call(`c${index}`, "write", "ok", 100 + at(index), JSON.stringify({ text: "y".repeat(60) })); return { ...step, attributes: { ...step.attributes, ...(typeof more.pair === "string" ? { "gen_ai.tool.call.id": `call_${index >> 1}` } : more) } }; });
+  const heavy = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(15_500) } });
+  // Each of them once made an experiment too large that was accepted before, or cost it a result.
+  test.each<[string, Step[]]>([
+    ["marks of steps that recorded a problem", [heavy, lookup, ...crowd({ "error.type": "Timeout" })]],
+    ["marks of calls that two libraries recorded", [heavy, lookup, ...crowd({ pair: "yes" }, index => (index >> 1) * 2)]],
+    ["earlier texts of the agent", [heavy, lookup, ...[1, 2, 3, 4].map(index => said(`w${index}`, text(3800, `s${index}`))), ...crowd({})]],
+    ["a long conversation", [heavy, lookup, said("m", REPLY, talk(28_000)), ...crowd({})]],
+    ["very many calls with long results", [heavy, lookup, ...crowd({}), ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 400 + index))]],
+  ])("%s never take more room than before in a full experiment", (_name, steps) => {
+    for (const rules of [[readsLookup], [{ kind: "rubric", evidence: { toolPath: true } }]]) {
+      const cases = many(6, rules, ...steps), tools = cases.map(item => item.snapshot.tools.length);
+      fitSnapshotExtras(cases, before(cases));
+      expect(total(cases)).toBeLessThanOrEqual(before(cases)); expect(cases.map(item => item.snapshot.tools.length)).toEqual(tools);
+      if (rules[0] === readsLookup) expect(states(cases, "lookup")).toEqual(Array(6).fill("available"));
     }
-    fitSnapshotExtras(cases, total(cases) - 4 * 59_000);
-    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
-    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(Array(4).fill("shed"));
   });
-  test("definitions of the agent, which no check reads, go before a result that a check reads", () => {
-    const cases = many(4, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
-    for (const { snapshot: run } of cases) run.agentDefinitions = { note: "x".repeat(600) } as unknown as Snapshot["agentDefinitions"];
-    fitSnapshotExtras(cases, total(cases) - 1000);
-    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
-    expect(cases.filter(({ snapshot: run }) => run.agentDefinitions)).toHaveLength(2);
+  test("a run whose conversation never fitted goes back to exactly one short version of itself", () => {
+    // 40 results of 390 bytes fill the old 16 KB. Counted twice, they would leave no room for themselves.
+    const cases = many(3, [readsLookup], heavy, said("m", REPLY, { ...talk(23_000), "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: text(30_000) }]) }), ...Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(370) }), 10 + index, JSON.stringify({ text: "y".repeat(20) }))), ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 100 + index)));
+    expect(cases.map(item => item.snapshot.context!.messages.status)).toEqual(["shed", "shed", "shed"]);
+    fitSnapshotExtras(cases, before(cases));
+    expect(total(cases)).toBeLessThanOrEqual(before(cases)); expect(states(cases, "lookup")).toEqual(Array(120).fill("available"));
+  });
+  test("a saved experiment that is graded again loses long results before short ones", () => {
+    const saved = structuredClone(many(6, [readsLookup], agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))));
+    fitSnapshotExtras(saved, total(saved) - 100_000);
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("shed"); expect(states(saved, "page")).toContain("available");
+  });
+  test("what was set on a run after it was loaded stays when it goes back to its short version", () => {
+    clearAll(); capture("run", [agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))]);
+    const context = { systemPrompt: { status: "available", values: ["Never refund twice."] }, messages: { status: "missing", earlier: [], later: [] } } as unknown as Snapshot["context"];
+    const item = pendingCase({ id: "c", name: "C", input: null, rules: [readsLookup] } as unknown as Parameters<typeof pendingCase>[0], "run", { ...loadSnapshot("run"), input: "Another question", context });
+    item.snapshot = { ...item.snapshot, complete: false, warnings: ["Steps arrived late."] };
+    const cases = [item] as unknown as Cases; fitSnapshotExtras(cases, total(cases) - 1000);
+    expect(states(cases, "page")).toEqual(Array(4).fill("truncated")); expect(states(cases, "lookup")).toEqual(["available"]);
+    expect(item.snapshot).toMatchObject({ input: "Another question", context, complete: false, warnings: ["Steps arrived late."] });
+  });
+  test("a run whose conversation fits only without long results keeps the conversation", () => {
+    const [item] = many(1, [readsLookup], heavy, lookup, said("m", REPLY, talk(20_000)), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index)));
+    expect(item.snapshot.context!.messages.status).toBe("available"); expect(states([item], "lookup")).toEqual(["available"]);
   });
   test("tool inputs and the other evidence of a run keep their old limit", () => {
     const run = snapshot(agent(), ...Array.from({ length: 30 }, (_, index) => call(`t${index}`, "write", "done", 2 + index, JSON.stringify({ text: "y".repeat(3500) }))));
