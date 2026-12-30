@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useMounted } from "../../hooks/use-mounted";
 
 export interface EvaluationWorkspace {
   /** False once the daemon has cleared its data, so a late response cannot bring old work back. */
@@ -22,12 +23,8 @@ export function useEvaluationWorkspace(): EvaluationWorkspace {
 /** Like `isCurrent`, and also false after the calling component has left the screen. */
 export function useIsCurrent(): () => boolean {
   const { isCurrent } = useEvaluationWorkspace();
-  const mounted = useRef(true);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  return useCallback(() => mounted.current && isCurrent(), [isCurrent]);
+  const mounted = useMounted();
+  return useCallback(() => mounted() && isCurrent(), [mounted, isCurrent]);
 }
 
 /** A message stays with the page it belongs to. It also waits while a draft guard holds back the page it names. */

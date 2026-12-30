@@ -24,6 +24,7 @@ import { safeDecodeParam } from "../utils/helpers";
 import { tracePath } from "../utils/navigation";
 import { STATUS_FILTER_OPTIONS, safeSearchHistory, saveSearchHistory } from "../utils/search-state";
 import { useIsMobile } from "../hooks/use-mobile";
+import { useMounted } from "../hooks/use-mounted";
 import { useRegisterShortcuts } from "../shell/commands";
 import { RunsTable } from "../runs/RunsTable";
 import type { RunsTableColumn } from "../../../src/saved-views-protocol";
@@ -75,6 +76,7 @@ async function spanHitsWithRuns(options: Parameters<typeof searchSpanHits>[0], s
 
 export function SearchPage() {
   const navigate = useNavigate();
+  const mounted = useMounted();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
   const selectedId = routeRunId ? safeDecodeParam(routeRunId) : null;
   const [params, setParams] = useSearchParams();
@@ -326,7 +328,7 @@ export function SearchPage() {
     try {
       const [firstRunId] = await replayDemoTraces();
       setRefresh(value => value + 1);
-      if (firstRunId) openRun(firstRunId, `${tracePath("/search", firstRunId)}${querySuffix}`, false);
+      if (firstRunId && mounted()) openRun(firstRunId, `${tracePath("/search", firstRunId)}${querySuffix}`, false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load sample runs.");
     } finally {
@@ -343,7 +345,7 @@ export function SearchPage() {
       const body = await response.json() as { runId?: string; error?: string };
       if (!response.ok || !body.runId) throw new Error(body.error ?? `Could not import trace (${response.status})`);
       setRefresh(value => value + 1);
-      openRun(body.runId, `${tracePath("/search", body.runId)}${querySuffix}`, false);
+      if (mounted()) openRun(body.runId, `${tracePath("/search", body.runId)}${querySuffix}`, false);
     } catch (cause) {
       setImportError(cause instanceof SyntaxError ? "This file is not valid JSON." : cause instanceof Error ? cause.message : "Could not import trace.");
     } finally {

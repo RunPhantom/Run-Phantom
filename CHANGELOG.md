@@ -328,6 +328,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A reply that arrives late no longer pulls you back to a page you have left. This
+  could happen after loading sample runs, importing a trace, saving a view, regrading
+  an experiment, starting a judge trial or a prompt run, and on slow machines most.
 - A question to a recorded agent works when one of its messages holds only spaces or
   a line break. Anthropic refused the whole question.
 - The cost filter in search follows the rule of the runs table. A step that reports

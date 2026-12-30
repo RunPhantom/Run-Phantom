@@ -5,6 +5,7 @@ import { Bot, FileJson, Plus, Trash2 } from "lucide-react";
 import { conversationsApi, type ScenarioSummary } from "../../../api/evaluations-e";
 import { ago, plural } from "../../../utils/helpers";
 import { CONVERSATIONS_PATH } from "../../../pages/evaluations/legacy-path";
+import { useMounted } from "../../../hooks/use-mounted";
 import { useEvaluationWorkspace, WorkspaceNotice } from "../../../pages/evaluations/workspace";
 import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
 import { Button } from "../../ui/button";
@@ -23,7 +24,7 @@ function Rows() {
 }
 
 export function ConversationList() {
-  const queryClient = useQueryClient(), navigate = useNavigate(), { notify, isCurrent } = useEvaluationWorkspace(), heading = useRef<HTMLHeadingElement>(null), page = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient(), navigate = useNavigate(), { notify, isCurrent } = useEvaluationWorkspace(), mounted = useMounted(), heading = useRef<HTMLHeadingElement>(null), page = useRef<HTMLDivElement>(null);
   // The saved list goes away with its last conversation.
   function afterDelete() { const title = heading.current ?? page.current?.querySelector("h1"); if (title) title.tabIndex = -1; return title; }
   const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
@@ -84,7 +85,7 @@ export function ConversationList() {
         if (!isCurrent()) return;
         notify(`“${removing.name}” was deleted.`);
         await queryClient.invalidateQueries({ queryKey: ["evaluations", "conversations"] });
-        void navigate(CONVERSATIONS_PATH, { replace: true, state: { keepControlFocus: true } });
+        if (mounted()) void navigate(CONVERSATIONS_PATH, { replace: true, state: { keepControlFocus: true } });
       }} />
   </div>;
 }
