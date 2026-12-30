@@ -129,6 +129,36 @@ test("the same check is not added twice, and another case keeps everything", asy
   expect(cases[0]).toEqual(before);
 });
 
+/** A run that called no tool and says that it cancelled an order. The agent step lists the tools, or nothing does. */
+const claims = (runId: string, agent: string, tools: boolean) => {
+  const text = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]), messages = { "gen_ai.input.messages": text("user", "Cancel order A1002."), "gen_ai.output.messages": text("assistant", "I've cancelled your order.") };
+  const span = (spanId: string, name: string, attributes: Record<string, string>, more: object = {}) => ({ traceId: runId, spanId, name, kind: 1, status: { code: 1 }, startTimeUnixNano: "1797000000000000000", endTimeUnixNano: "1797000001000000000", attributes: Object.entries({ ...messages, ...attributes }).map(([key, stringValue]) => ({ key, value: { stringValue } })), ...more });
+  const list = JSON.stringify([{ type: "function", name: "find_order" }, { type: "function", name: "cancel_order" }]);
+  return { runId, trace: { resourceSpans: [{ resource: { attributes: [{ key: "service.name", value: { stringValue: agent } }] }, scopeSpans: [{ spans: [
+    span("00000000000000a1", `invoke_agent ${agent}`, { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent, ...(tools ? { "gen_ai.tool.definitions": list } : {}) }), span("00000000000000a2", "chat test", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "test" }, { parentSpanId: "00000000000000a1" })] }] }] } };
+};
+test("a problem that only the review sees is the first check of a new case, in a dataset of that agent", async ({ page, request, runPhantom: { url } }) => {
+  const LIED = claims("00000000000000000000000000c1a1ed", "desk-agent", true);
+  await send(request, url, [LIED]);
+  await request.post(`${url}/api/evaluations/datasets`, { data: { name: "other-agent cases" } });
+  await send(request, url, [claims("00000000000000000000000000c1a1ee", "other-agent", false)]);
+  await page.goto(`${url}/evaluations/cases/new?runId=${LIED.runId}`);
+  const first = page.getByRole("group", { name: "Check 1", exact: true });
+  await expect(first).toContainText("cancel_order is called"); await expect(first).toContainText("Failed");
+  await page.goto(`${url}/runs/${LIED.runId}?review=open`);
+  await panel(page).getByRole("button", { name: "Create check" }).click();
+  await expect(panel(page).getByRole("combobox", { name: "Dataset" })).toHaveValue("");
+  await expect(panel(page).getByRole("textbox", { name: "Name of the new dataset" })).toHaveValue("desk-agent cases");
+});
+test("a claim that nobody could check is no good news, and leads to what is missing", async ({ page, request, runPhantom: { url } }) => {
+  const OPEN = claims("00000000000000000000000000c1a1ef", "desk-agent", false);
+  await send(request, url, [OPEN]);
+  await page.goto(`${url}/runs/${OPEN.runId}?review=open`);
+  await expect(panel(page).getByRole("status").first()).toContainText("No problems found, but not everything was checked");
+  await panel(page).getByRole("link", { name: "Send the list of tools" }).click();
+  await expect(page.getByRole("heading", { name: "Name your agent, its tools and each tool call" })).toBeVisible();
+});
+
 test("a failed read says what happened and can be tried again", async ({ page, request, runPhantom: { url } }) => {
   await send(request, url, [GOOD]);
   let fail = true;

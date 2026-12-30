@@ -26,7 +26,7 @@ export function headline(review: RunReview): { title: string; detail: string } {
   // What a model thinks is no recorded fact.
   const onlyModel = problems > 0 && !review.findings.some(finding => finding.level === "problem"), steps = problemsOf(review).some(finding => finding.steps.length);
   if (problems) return { title: onlyModel ? `The model reports ${plural(problems, "problem")}` : `${plural(problems, "problem")} found`, detail: `${steps ? "Open a step to see the evidence." : onlyModel ? "It named no step." : "The trace has no step to open."}${gaps}` };
-  return { title: "No problems found", detail: `${plural(checked, "area")} checked.${gaps}${answeredByModel(review) ? "" : ` Whether the answer is right was not ${open ? "fully " : ""}checked.`}` };
+  return { title: unchecked ? "No problems found, but not everything was checked" : "No problems found", detail: `${plural(checked, "area")} checked.${gaps}${answeredByModel(review) ? "" : ` Whether the answer is right was not ${open ? "fully " : ""}checked.`}` };
 }
 
 /** Rounded up, so the limit on the button is never lower than the one that applies. */
