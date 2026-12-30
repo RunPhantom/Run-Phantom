@@ -335,6 +335,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.
+- A click on a run further down the list in **Runs** and **Search** always opens it. The
+  first click could jump back to the top of the list instead.
 - A reply that arrives late no longer pulls you back to a page you have left. This
   could happen after loading sample runs, importing a trace, saving a view, regrading
   an experiment, starting a judge trial or a prompt run, and on slow machines most.
