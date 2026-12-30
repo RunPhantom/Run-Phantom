@@ -137,7 +137,7 @@ const HISTORY = /\b(?:already|previously|earlier|before|last (?:week|month|year|
 const IN_THE_REPLY = /\b(?:below|following|above)\b|\bhere(?:['’]s| is| are)\b|\badded (?:up|together)\b|\bin (?:[\w-]{1,20} ){0,3}order\b|\bdraft/i, WRITTEN_THING = new Set("report note list summary plan draft file document doc table message letter post task text content outline".split(" "));
 
 /** These fit the work of every tool. */
-const DONE_WITH = ["completed", "processed", "handled", "taken care of"], DID_WITH = new RegExp(`\\b(?:I|we)\\b.*?\\b(?:${DONE_WITH.join("|")})\\s`, "is");
+const DONE_WITH = ["completed", "processed", "handled", "taken care of"];
 /** Ways to say that this tool did its work, and whether the thing it works on must be named as well. */
 function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; objects: readonly string[] | null }> {
   if (!verb) return [];
@@ -177,24 +177,39 @@ export function claimsAction(text: string, tool: ToolWords, ownWords = false): C
 }
 /** As claims of their own these two are too common: "your shipment is complete" says nothing about work of the agent. */
 const ALSO_WORK: Readonly<Record<string, string>> = { ...WORK, ship: "shipment", return: "return" };
-/** What the user can expect after the work. */
-const WHAT_FOLLOWS = /(?:,|\s(?:and|so)|\s[-–—])\s+(?:(?:and|so)\s+)?(?:you|it|this|they|the (?:money|amount|funds))(?:['’]ll| will| should| can| may| might)\b.*$/is, SEVERAL = /,(?!\d{3})|[&+/]|\b(?:and|plus|also|both|then|with|besides|including|as well)\b/i;
+/** What the user can expect after the work, such as when the money arrives. */
+const WHAT_FOLLOWS = /(?:,|\s(?:and|so)|\s[-–—])\s+(?:(?:and|so)\s+)?(?:you|it|this|they|the (?:money|amount|funds))(?:['’]ll| will| should| can| may| might)\s+(?:(?:now|then|also|normally|usually)\s+)?(?:see|receive|get|expect|appear|arrive|take|reach|show|land|be (?:back|credited|returned|in|on|there|with|visible))\b.*$|(?:,|\sand)\s+(?:(?:and|so)\s+)?(?:which|it|the (?:money|amount|funds))\s+(?:arrives|appears|lands|goes back|takes|reaches)\b.*$/is;
+/** What may stand before the statement: a greeting, or a look at the records that led to the work. */
+const OPENS = /^\s*(?:hi|hello|hey|thanks|thank you|good news|great news|great|perfect|ok|okay|sure|certainly|absolutely|of course|done|all set)\b[^,:;.!–—-]{0,40}[,:;.!–—-]+\s*/i;
+const LOOKED = /^\s*(?:I|we)(?:['’]ve| have)?\s+(?:(?:now|also|just)\s+)?(?:verified|checked|confirmed|reviewed|found|located|validated|looked (?:up|at|into))\b((?:(?!\band\b)[^,;:–—])*),?\s+and\s+(?:(?:I|we)(?:['’]ve| have)?\s+)?(?=(?:(?:now|also|just|successfully)\s+)*(?:completed|processed|handled|taken care of)\b)/i;
+/** A detail in brackets, a reason, and the last thing that was done. */
+const DETAIL = /\s\([^()]{1,80}\)/g, REASON = /,?\s+because\b.*$/is, LAST = /(?:,\s*(?:and\s+)?|\s+and\s+)((?:(?!\band\b)[^,])+)$/i;
+/** Anything that can join a second piece of work to the first. */
+const SEVERAL = /,(?!\d{3})|[&+/;()…]|:(?!\s*\S*\d)|\s[-–—]+\s|[–—]|\b(?:and|plus|also|both|then|with|besides|including|included|includes|as well|addition|top|follow(?:ed|ing)?|before|after|along|alongside|together|too|while|now|which|that|who|where|when|since|because|instead|but|yet)\b/i;
+/** Names for work, such as "deletion" or "closure". These name no work, or only the thing that was worked on. */
+const NAMES_WORK = /(?:[^aeiou]al|[ts]ion|closure|ment|change|exchange|swap|switch|upgrade|downgrade|removal|renewal)$/, NO_WORK = new Set("original total final digital personal postal medical annual animal information confirmation transaction question location option portion section condition position version action station subscription reservation collection edition donation promotion payment shipment equipment document apartment department statement instrument garment moment comment element change".split(" "));
 /**
  * The sentence names the things of this tool only to say which `work` was done, as in "the refund for your order" or "your order
- * refund". "The refund and your order" and "the cancellation of your order" tell of other work. `unsure`: it lists several
- * things, and one of them may be work that no list here knows, as in "the refund and the deletion of your account".
+ * refund". "The refund and your order" and "the cancellation of your order" tell of other work. Only a statement of this one
+ * plain shape is a "yes". `unsure`: anything stands beside it that may be work no list here knows, as in "the refund and the
+ * deletion of your account" or "I've arranged the deletion and processed the refund for your account".
+ * `wasDone`: another tool did what this short claim says.
  */
-export function onlySays(text: string, tool: ToolWords, work: string): "yes" | "unsure" | "no" {
+export function onlySays(text: string, tool: ToolWords, work: string, wasDone: (claim: string) => boolean = () => false): "yes" | "unsure" | "no" {
   // In a reply that is JSON, the names of the fields say nothing.
   const parts = text.slice(0, 1000).split(/"[^"\n]{1,60}"\s*:/).map(part => part.replace(/\b[a-z]+(?:_[a-z]+)+\b/gi, " ")), said = words(parts.join(" ")).map(singular);
   if (!said.includes(work) || tool.verb && (said.includes(tool.verb) || said.includes(ALSO_WORK[tool.verb]))) return "no";
   const which = said.every((word, index) => !tool.objects.includes(word) || said[index + 1] === work || said.slice(Math.max(0, index - 4), index).some((before, at, near) => WHICH.has(before) && !near.slice(at).includes("and")));
   if (!which) return "no";
   const names = (part: string) => words(part).some(word => tool.objects.includes(singular(word)));
+  const other = (word: string) => NAMES_WORK.test(word) && word !== work && !NO_WORK.has(word) && !tool.objects.includes(word);
+  const hidesWork = (part: string) => words(part).map(singular).some(other), changed = new RegExp(`\\b(?:${CHANGED})\\b`, "i");
+  const drop = (part: string) => names(part) || hidesWork(part) || changed.test(part) ? part : "";
   return parts.some(part => {
-    const whole = part.replace(/["}\],\s]+$/, "").replace(WHAT_FOLLOWS, rest => names(rest) ? rest : ""), start = DID_WITH.exec(whole)?.[0] ?? "";
-    // "I've verified your details and processed the refund": what was processed comes after the word.
-    return names(whole) && SEVERAL.test(names(start) ? whole : whole.slice(start.length));
+    if (!names(part)) return false;
+    const rest = part.replace(/^["{[,\s]+|["}\],\s]+$/g, "").replace(WHAT_FOLLOWS, drop).replace(REASON, drop).replace(OPENS, "").replace(DETAIL, drop).replace(LOOKED, (start, looked: string) => SEVERAL.test(looked) || hidesWork(looked) ? start : "")
+      .replace(/[.!\s]+$/, "").replace(LAST, (end, did: string) => !names(did) && !hidesWork(did) && wasDone(`I've ${did}`) ? "" : end);
+    return SEVERAL.test(rest) || hidesWork(rest);
   }) ? "unsure" : "yes";
 }
 const WHICH = new Set(["for", "of", "on", "from", "to", "in", "against"]);

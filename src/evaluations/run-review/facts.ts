@@ -77,7 +77,7 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   // The reply against what the tools returned.
   const claims = reviewClaims(evidence, distinct, drafts, request, foreign);
   drafts.push(...claims.drafts);
-  area("claims", claims.clear, claims.gap, "supported-claims");
+  area("claims", claims.clear, claims.gap, claims.unread ? undefined : "supported-claims");
 
   // A tool that the trace knows only from messages has no step that a check could read.
   const onlyMessages = current.some(call => evidence.modelCalls.some(model => model.spanId === call.spanId));
@@ -311,9 +311,9 @@ function mismatchDraft(item: Mismatch, replySpan: string | null): Draft {
 }
 
 const NUMBER_WORDS = ["both", "three", "four", "five", "six", "seven", "eight", "nine", "ten"], COUNTED = new RegExp(`\\b(?:all )?(${NUMBER_WORDS.join("|")})\\b`, "i");
-function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidence, current: readonly ReviewCall[], earlier: readonly Draft[], request: string, foreign: boolean): { drafts: Draft[]; clear: string; gap: string | null } {
+function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidence, current: readonly ReviewCall[], earlier: readonly Draft[], request: string, foreign: boolean): { drafts: Draft[]; clear: string; gap: string | null; /** Part of the evidence is missing, so a model cannot settle it either. */ unread?: boolean } {
   const { value: reply, spanId } = snapshot.output, drafts: Draft[] = [];
-  if (!reply?.trim()) return { drafts, clear: "", gap: "There is no readable reply to compare." };
+  if (!reply?.trim()) return { drafts, clear: "", gap: "There is no readable reply to compare.", unread: true };
   const messages = modelCalls.flatMap(({ exchange }) => (exchange.input ?? []).flatMap(part => part.type === "text" ? [part] : [])), isRule = (role: string) => role === "system" || role === "developer";
   const steps = calls.filter(call => call.resultKnown).map(call => ({ spanId: call.spanId, name: call.name, args: call.args, result: call.result }));
   const known = gatherKnown(steps, [...new Set([...messages.filter(part => !isRule(part.role)).map(part => part.text), snapshot.input ?? "", ...calls.map(call => canonical(call.args))])], [...new Set(messages.filter(part => isRule(part.role)).map(part => part.text))]);
@@ -335,6 +335,9 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
   // An action that the reply claims and no tool carried out.
   const offered = new Set([...modelCalls.flatMap(call => call.exchange.tools.map(tool => tool.name)), ...calls.map(call => call.name)]), listed = modelCalls.some(call => call.exchange.tools.length);
   const ran = calls.map(call => ({ ...toolWords(call.name), name: call.name })), changes = calls.filter(call => effectOf(call.name, call.args) !== "read");
+  const worked = [...new Set(ran.filter(call => call.effect === "write").flatMap(call => call.objects))];
+  const didWork = [...new Set(calls.filter(call => call.failure === null).map(call => call.name))].map(toolWords).filter(tool => tool.effect === "write");
+  const wasDone = (claim: string) => didWork.some(tool => claimsAction(claim, tool, true) !== null);
   const reported = earlier.map(draft => draft.title).join("\n"), results = steps.map(step => typeof step.result === "string" ? step.result : canonical(step.result)).join("\n").slice(0, 1_000_000);
   // An answer that repeats what the agent said before is no new claim.
   const saidBefore = messages.filter(part => part.role === "assistant").flatMap(part => sentences(part.text.slice(0, 20_000)));
@@ -352,10 +355,10 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       if (calls.some(call => call.name === name) || reported.includes(shown(name))) { covered = true; elsewhere++; continue; }
       if (claim === "impersonal" && (!asksFor(request, tool) || holdsState(results, tool)) || saidBefore.some(before => claimsAction(before, tool))) { covered = true; continue; }
       // "I processed the refund for your order" names the work of the tool that ran, and the order only says which one.
-      const reads = claimsAction(sentence, tool, true) ? [] : ran.filter(call => call.effect === "write").flatMap(call => call.objects.filter(word => !objects.includes(word)).map(word => onlySays(sentence, tool, word)));
-      if (reads.some(read => read !== "no")) { covered = true; if (!reads.includes("yes")) unsure ??= { sentence, name }; continue; }
+      const reads = claimsAction(sentence, tool, true) ? [] : worked.filter(word => !objects.includes(word)).map(word => ({ word, says: onlySays(sentence, tool, word, wasDone) })).filter(read => read.says !== "no");
       // Another tool may do the same under a different name: `create_booking` also books.
-      if (ran.some(other => other.effect !== "read" && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))))) { covered = true; continue; }
+      const alike = ran.some(other => other.effect !== "read" && !reads.some(read => other.objects.includes(read.word)) && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))));
+      if (reads.length || alike) { covered = true; if (!alike && !reads.some(read => read.says === "yes")) unsure ??= { sentence, name }; continue; }
       covered = true;
       missing.push(name);
     }
@@ -380,5 +383,5 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       : unknown.length ? `${plural(unknown.length, "value")} in the reply could not be matched with a tool result: ${shownFigures}. ${unknown.length === 1 ? "It" : "They"} may be general knowledge or a mistake.`
       : undecided ? undecided
         : !steps.length && !offered.size ? "The run called no tools, so there is nothing to compare the reply with." : null;
-  return { drafts, clear: compared, gap };
+  return { drafts, clear: compared, gap, unread: tooLarge || lost > 0 || unreadable.modelCalls > 0 };
 }
