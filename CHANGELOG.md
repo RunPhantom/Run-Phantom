@@ -328,6 +328,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A click on a run further down the list in **Runs** and **Search** always opens it. The
+  first click could jump back to the top of the list instead.
 - A reply that arrives late no longer pulls you back to a page you have left. This
   could happen after loading sample runs, importing a trace, saving a view, regrading
   an experiment, starting a judge trial or a prompt run, and on slow machines most.
