@@ -312,6 +312,8 @@ describe("claims", () => {
       const result = look(`shared-${index}`, tool, "I've processed the refund for your order. It has been cancelled.");
       expect(problems(result)).toEqual([]); expect(area(result, "claims")).toMatchObject({ state: "notChecked", closedBy: "supported-claims" });
     }
+    const same = review({ id: "same-work", tools: ["create_refund", "issue_refund"], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { ok: true } }], reply: "I've issued the refund." });
+    expect(same.findings).toEqual([]); expect(area(same, "claims").state).toBe("clear");
     expect(problems(look("second", "create_refund", "I've processed the refund for your order and cancelled it."))).toEqual(["The reply says it was done, but cancel_order was never called"]);
   });
   test("a step that no recorded model call asked for means that a model call is missing", () => {

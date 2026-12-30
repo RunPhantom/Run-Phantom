@@ -10,7 +10,7 @@ import { stopsInside } from "../unfinished-text";
 import { holdsMask } from "../checks/masks";
 import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, onlySaysWhich, sentences, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
-import { doneByAnother, isOneStep, maybeDone, sameFreeText } from "./work";
+import { CREATES, doneByAnother, isOneStep, maybeDone, sameFreeText } from "./work";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
 /** Captured text for the screen. Anything that looks like a credential is withheld whole. */
@@ -363,11 +363,11 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       // "I processed the refund for your order" names the work of the tool that ran, and the order only says which one.
       const reads = claimsAction(sentence, tool, true) ? [] : worked.filter(word => !objects.includes(word) && onlySaysWhich(sentence, tool, word));
       // Another tool may do the same under a different name: `create_booking` also books.
-      const near = ran.filter(other => other.effect !== "read"), alike = near.some(other => other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4))));
-      // `refund_order` and `cancel_order` only share the order.
-      const shares = near.some(other => other.objects.some(word => objects.includes(word)));
+      const near = ran.filter(other => other.effect !== "read"), shares = near.filter(other => other.objects.some(word => objects.includes(word)));
+      // `create_refund` and `issue_refund` do the same. `refund_order` and `cancel_order` only share the order.
+      const alike = near.some(other => other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)))) || CREATES.has(verb) && shares.some(other => CREATES.has(other.verb ?? ""));
       const handedOver = HANDED_OVER.test(sentence) && current.some(call => call.failure === null && HANDS_OVER.test(words(call.name).join("_")));
-      if (reads.length || alike || shares || handedOver) { covered = true; if (reads.length || !alike) unsure ??= { sentence, name }; continue; }
+      if (reads.length || alike || shares.length || handedOver) { covered = true; if (reads.length || !alike) unsure ??= { sentence, name }; continue; }
       covered = true;
       missing.push(name);
     }
