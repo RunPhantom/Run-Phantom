@@ -48,6 +48,10 @@ What is sent holds the messages, the instructions of the agent and the tool
 calls with their results, also when they contain names or addresses. Only keys
 and passwords that Run Phantom recognises are hidden.
 
+If the model reports a problem, it is asked once more. Only a problem that it
+reports both times is shown as one. A question on which the two answers differ
+says **could not tell**. The highest price covers both calls.
+
 A model can be wrong, so open the step before you act on an answer. If the run
 gets more steps later, the page says that the answer is about an earlier state.
 

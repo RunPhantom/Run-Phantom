@@ -3,7 +3,7 @@ import { EVALUATION_LIMITS, type JudgeConsent } from "../protocol";
 import { array, boundedText, EvaluationError, fields, number, object, parseId } from "../validation-primitives";
 import { JUDGE_MODEL } from "./checks";
 import { loadReviewEvidence } from "./evidence";
-import { planRun, prepareRun, readAnswers, type ReviewJudge } from "./judge";
+import { confirmed, planRun, prepareRun, readAnswers, reportsProblem, type ReviewJudge } from "./judge";
 import { readAiReview, saveAiReview } from "./store";
 import { RUN_REVIEW_LIMITS as L, type AiReviewJob, type AiReviewPlan, type AiReviewRequest } from "./types";
 
@@ -172,11 +172,14 @@ export class ReviewJobs {
     if (signal.aborted) return "Stopped before this run was reviewed.";
     if (run.fingerprint !== agreed) return "This run changed after you looked at what would be sent. Nothing was sent for it.";
     if (plan.reason !== null) return plan.reason;
-    const result = await ask(plan.rule, run.view, signal);
+    const first = await ask(plan.rule, run.view, signal);
+    if (signal.aborted) return "Stopped before this run was reviewed.";
+    const { result, unconfirmed } = reportsProblem(first) ? confirmed(first, await ask(plan.rule, run.view, signal)) : { result: first, unconfirmed: false };
     // After a stop or a clear, nothing may be written.
     if (signal.aborted) return "Stopped before this run was reviewed.";
     const answer = readAnswers(result, run, plan, { runId, runUpdatedAt: evidence.updatedAt, fingerprint: run.fingerprint, reviewedAt: this.now() });
     if ("reason" in answer) return answer.reason;
+    if (unconfirmed && answer.findings.length) answer.unconfirmed = true;
     return readInTurn(() => {
       if (signal.aborted) return "Stopped before this run was reviewed.";
       // Nothing else runs between this look and the write, so the answer always belongs to the run that is stored.

@@ -332,6 +332,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **Review run** reports fewer problems that are none. A refund that timed out and was
+  then found in a lookup is no failure, and "I've processed your refund for order 12"
+  no longer counts as a claim that the order was cancelled. When **Ask a model** reports
+  a problem, the model is asked once more, and only what it says both times is shown as
+  a problem. The highest price covers both calls.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.

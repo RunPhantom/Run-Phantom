@@ -59,6 +59,8 @@ export interface AiReview {
   findings: ReviewFinding[];
   met: string[];
   unknown: Array<{ question: string; note: string | null }>;
+  /** The model is asked again when it reports a problem. Set when that second answer never came, so the findings rest on one. */
+  unconfirmed?: true;
   usage: JudgeUsage | null;
 }
 export interface RunReview extends FactReview {

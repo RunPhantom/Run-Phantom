@@ -23,6 +23,8 @@ export interface AskedRuns {
   blocked: string | null;
   names?: ReadonlyMap<string, string>;
 }
+/** The model is asked a second time when it reports a problem. */
+const CALLS_PER_RUN = 2;
 /** Asks a model about one run or several. Nothing leaves this machine until the button that names the price is pressed. */
 export function AiReviewSection({ runIds, reviewed, active, blocked, names }: AskedRuns) {
   const client = useQueryClient(), { job, lost, offline, set } = useReviewJob(runIds, active);
@@ -33,7 +35,7 @@ export function AiReviewSection({ runIds, reviewed, active, blocked, names }: As
     mutationFn: ({ runs, usd }: { runs: AiReviewRequest["runs"]; usd: number }) => {
       const choice = JSON.stringify(runs), operationKey = keys.current.get(choice) ?? crypto.randomUUID();
       keys.current.set(choice, operationKey);
-      return runReviewApi.start({ runs, operationKey, consent: { maxCalls: runs.length, maxCostUsd: usd } });
+      return runReviewApi.start({ runs, operationKey, consent: { maxCalls: CALLS_PER_RUN * runs.length, maxCostUsd: usd } });
     },
     onSuccess: next => { keys.current.clear(); set(next); plan.reset(); refresh(); }, onError: refresh,
   });
@@ -112,6 +114,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
     {chosen.length > 0 && <>
       <p>{list[0].toUpperCase() + list.slice(1)} of {one ? "this run" : plural(chosen.length, "run")}. They go to OpenAI, to the model <code>{plan.model}</code>.</p>
       <p>Names, addresses and other personal details in {one ? "it" : "them"} are sent too. Only keys and passwords that Run Phantom recognises are hidden.</p></>}
+    {chosen.length > 0 && <p>If the model reports a problem, the same text is sent once more. Only what it reports both times is shown as a problem. The price below covers both.</p>}
     {plan.preview !== null && <details className="run-review-preview"><summary>Read everything that is sent</summary><pre tabIndex={0} aria-label="Everything that is sent">{plan.preview}</pre></details>}
     {!one && chosen.length > 0 && <p className="run-review-muted">To read everything that is sent, open one of the runs and ask about it alone.</p>}
     {one && done.length > 0 && <p className="run-review-warning">This run already has an answer, and nothing has changed since. Sending it again costs money again.</p>}
@@ -135,6 +138,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
 export function AiAnswers({ review, stale, onLeave, newTab }: { review: AiReview; stale: boolean; onLeave: () => void; newTab: boolean }) {
   return <div className="run-review-answers">
     {stale && <p className="run-review-warning">This run changed after the model read it. Ask again for a current answer.</p>}
+    {review.unconfirmed && <p className="run-review-warning">The model could not be asked a second time, so {review.findings.length === 1 ? "this problem rests" : "these problems rest"} on one answer.</p>}
     {review.findings.length > 0 && <ul className="run-review-findings">{review.findings.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} newTab={newTab} />)}</ul>}
     {review.met.length > 0 && <ul className="run-review-areas" aria-label="Answered yes">{review.met.map(text => <li key={text} data-state="clear"><Check aria-hidden="true" /><p>{text}</p></li>)}</ul>}
     {review.unknown.length > 0 && <ul className="run-review-areas" aria-label="Could not be answered">{review.unknown.map(({ question, note }) => <li key={question} data-state="notChecked"><CircleHelp aria-hidden="true" /><p><strong>{question}: could not tell.</strong>{note && ` ${note}`}</p></li>)}</ul>}

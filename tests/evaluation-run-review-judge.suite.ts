@@ -169,7 +169,7 @@ describe("a review that costs money", () => {
   test("planning sends nothing, prices each run and names what cannot be sent", async () => {
     captureScene({ id: "a" }); captureScene({ id: "b" });
     const { judge, sent } = fakeJudge(), plan = await jobsWith(judge).plan(["a", "b", "gone"]);
-    expect(plan.runs.map(({ runId, ceilingUsd, reason }) => ({ runId, ceilingUsd, reason }))).toEqual([{ runId: "a", ceilingUsd: 0.004, reason: null }, { runId: "b", ceilingUsd: 0.004, reason: null }, { runId: "gone", ceilingUsd: null, reason: "This run was deleted." }]);
+    expect(plan.runs.map(({ runId, ceilingUsd, reason }) => ({ runId, ceilingUsd, reason }))).toEqual([{ runId: "a", ceilingUsd: 0.008, reason: null }, { runId: "b", ceilingUsd: 0.008, reason: null }, { runId: "gone", ceilingUsd: null, reason: "This run was deleted." }]);
     expect(plan).toMatchObject({ unavailable: null, preview: null });
     expect((await jobsWith(judge).plan(["a"])).preview).toBe("The whole request");
     expect(sent).toEqual([]);
@@ -197,6 +197,26 @@ describe("a review that costs money", () => {
     expect(readAiReview(getDrizzleDb().$client, "run")).toMatchObject({ runId: "run", sawInstructions: true, findings: [] });
     expect((await jobs.plan(["run"])).runs[0].reviewed).toBe(true);
     expect(() => jobs.start({ ...request, consent: { maxCalls: 6, maxCostUsd: 1 } })).toThrow("This operation key was used for another review");
+  });
+  describe("a reported problem is asked about once more", () => {
+    const usage = (costUsd: number) => ({ provider: "openai" as const, model: "m", responseModel: null, inputTokens: 10, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, costUsd, rateRevision: null, costUnavailableReason: null });
+    async function twice(first: RuleResult, second: RuleResult) {
+      captureScene({}); const replies = [first, second], { judge, sent } = fakeJudge({ reply: () => replies.shift()! }), jobs = jobsWith(judge);
+      jobs.start(ask(["run"])); const { runs: [run] } = await finished(jobs); return { run, sent, review: readAiReview(getDrizzleDb().$client, "run") };
+    }
+    const problem = answers({ "answers-everything": { met: "no", note: "The second part is missing." }, "supported-claims": { met: "no", note: "Nothing says so." } });
+    test("only what both answers report is a problem, and both are paid for", async () => {
+      const { sent, review } = await twice({ ...problem, usage: usage(0.001) }, { ...answers({ "answers-everything": { met: "no" }, "right-details": { met: "no" } }), usage: usage(0.002) });
+      expect(sent).toHaveLength(2); expect(sent[1]).toEqual(sent[0]);
+      expect(review?.findings.map(({ id, detail }) => [id, detail])).toEqual([["ai-answers-everything", "The second part is missing."]]);
+      expect(review?.unknown).toEqual([{ question: "Facts and promises", note: "The model saw a problem here at first, and none when it was asked again." }]);
+      expect(review?.met).toContain("It used the right details"); expect(review?.usage).toMatchObject({ costUsd: 0.003, inputTokens: 20, outputTokens: 4, cacheReadTokens: null }); expect(review).not.toHaveProperty("unconfirmed");
+    });
+    test("without a second answer the first one stays, and says that it stands alone", async () => {
+      const { run, review } = await twice(problem, { ...answers(), requirements: undefined, status: "inconclusive", reason: "Cost limit reached before this check" });
+      expect(run.status).toBe("done"); expect(review?.findings).toHaveLength(2); expect(review?.unconfirmed).toBe(true);
+    });
+    test("a run without a problem is asked about once", async () => { const { sent, review } = await twice(answers({ "right-details": { met: "unknown" } }), problem); expect(sent).toHaveLength(1); expect(review?.findings).toEqual([]); });
   });
   /** A step that arrives late and lies inside the run, so the time of the last update stays the same. */
   const late = (runId: string) => getDrizzleDb().$client.query("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('late',?,'root','execute_tool delete_order','TOOL_CALL','OK',1795000000012,1795000000013,?)")

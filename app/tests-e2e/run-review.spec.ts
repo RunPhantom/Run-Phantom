@@ -165,7 +165,7 @@ test("a model is asked only after the price is accepted, and its answer names a 
   await page.keyboard.press("Enter");
   await form.getByRole("button", { name: "Send for at most $0.005" }).click();
   await expect(panel(page).getByText("The model is reading this run.")).toBeVisible();
-  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId, fingerprint: "a".repeat(32) }], consent: { maxCalls: 1, maxCostUsd: 0.005 } });
+  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId, fingerprint: "a".repeat(32) }], consent: { maxCalls: 2, maxCostUsd: 0.005 } });
   answered = true;
   await expect(panel(page).getByRole("heading", { name: "What a model says" })).toBeVisible();
   await expect(panel(page).getByRole("status").first()).toContainText("The model reports 1 problem");
@@ -323,7 +323,7 @@ test("the price of a selection covers only the runs that are sent, and a running
   await panel(page).getByRole("checkbox").uncheck();
   await panel(page).getByRole("button", { name: "Send 1 run for at most $0.005" }).click();
   await expect(panel(page).getByText("0 of 2 runs read.")).toBeVisible();
-  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId }], consent: { maxCalls: 1, maxCostUsd: 0.005 } });
+  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId }], consent: { maxCalls: 2, maxCostUsd: 0.005 } });
   await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
   await expect(panel(page).getByText("Stop ends the review of all of them.")).toBeVisible();
   await panel(page).getByRole("button", { name: "Stop" }).click();
