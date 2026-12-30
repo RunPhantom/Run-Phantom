@@ -596,7 +596,20 @@ describe("an experiment at its limit", () => {
   test("a saved experiment that is graded again loses long results before short ones", () => {
     const saved = structuredClone(many(6, [readsLookup], agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))));
     fitSnapshotExtras(saved, total(saved) - 100_000);
-    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("shed"); expect(states(saved, "page")).toContain("available");
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("truncated"); expect(states(saved, "page")).toContain("available");
+  });
+  test.each([
+    ["earlier texts", [agent({ attributes: { ...agent().attributes, "runphantom.input": "word ".repeat(3000), "runphantom.output": "word ".repeat(3000) } }), ...Array.from({ length: 4 }, (_, index) => said(`w${index}`, "word ".repeat(750) + index)), ...Array.from({ length: 170 }, (_, index) => call(`p${index}`, "write", "ok", 200 + index)), lookup]],
+    ["many results just below the old limit", [agent(), lookup, ...Array.from({ length: 15 }, (_, index) => call(`p${index}`, "page", long(780), 10 + index))]],
+  ] as const)("a saved experiment that is graded again keeps what it kept before in place of %s", (_name, steps) => {
+    const saved = structuredClone(many(6, [readsLookup], ...steps)); fitSnapshotExtras(saved, total(saved) - 20_000);
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available"));
+  });
+  test("a saved run at the old limit stays complete when it is graded again", () => {
+    const steps = Array.from({ length: 180 }, (_, index) => { const step = call(`p${index}`, "write", "ok", 10 + index, JSON.stringify({ index, text: "y".repeat(110) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+    const saved = structuredClone(many(4, [readsLookup], agent({ attributes: { ...agent().attributes, "runphantom.output": "word ".repeat(3000) } }), ...steps, ...Array.from({ length: 6 }, (_, index) => call(`l${index}`, "page", long(3000), 300 + index)))), before = saved.map(item => item.snapshot.output.complete);
+    expect(before).toEqual(Array(4).fill(true)); fitSnapshotExtras(saved, total(saved) - 150_000);
+    expect(saved.map(item => item.snapshot.output.complete)).toEqual(before);
   });
   test("what was set on a run after it was loaded stays when it goes back to its short version", () => {
     clearAll(); capture("run", [agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))]);

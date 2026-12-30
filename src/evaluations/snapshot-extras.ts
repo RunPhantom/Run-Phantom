@@ -1,7 +1,7 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport, type SerializationLimits } from "../verification/serialization";
-import { dropContext } from "./agent-context";
+import { addAgentContext, CONTEXT_MARK_BYTES, dropContext } from "./agent-context";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
@@ -312,9 +312,32 @@ function areShort(results: readonly ToolResultEvidence[], room: number): boolean
 }
 const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
+/**
+ * A saved run that is graded again has let go of its trace, so its `SHORT` version is worked out from what was saved, in the
+ * order in which a run is filled in: earlier texts, results, context.
+ */
+function savedShort(saved: Snapshot): Snapshot {
+  const { context, ...rest } = structuredClone(saved), run: Snapshot = rest, limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0);
+  const results = run.tools.map(({ result }) => result);
+  for (const tool of run.tools) delete tool.result;
+  // The run was complete when it was saved, so only texts may go here, never the mark or the response.
+  const texts = run.earlierText;
+  while (texts?.items.length && size(run) > limit) { texts.items.pop(); texts.complete = false; }
+  let room = limit - size(run), total = 0;
+  run.tools.forEach((tool, index) => {
+    const saved = results[index];
+    if (!saved) return;
+    const bytes = saved.status === "available" ? size(saved.value) : 0;
+    const read: ToolResultEvidence = bytes && (bytes > SHORT.one || sanitizeWithReport(saved.value).truncation) ? { status: "truncated", source: saved.source, format: null, value: null } : saved, used = read === saved ? bytes : 0;
+    const result = total + used <= SHORT.together && cost(read) <= room ? read : shed(read);
+    if (result === read) total += used;
+    if (cost(result) <= room) { tool.result = result; room -= cost(result); }
+  });
+  addAgentContext(run, context, SHORT.run);
+  return run;
+}
 function goBack<T extends FrozenCase>(item: T): Array<{ item: T; before: Snapshot; saves: number }> {
-  const kept = shorter.get(item.snapshot.tools);
-  if (!kept) return [];
+  const kept = shorter.get(item.snapshot.tools) ?? savedShort(item.snapshot);
   const before = structuredClone(shortVersion(item.snapshot, kept));
   if (item.snapshot.context?.messages.status === "shed") dropContext(before);
   const saves = size(item.snapshot) - size(before);
@@ -343,9 +366,6 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
   const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
-  // A saved run that is graded again has no short version any more, so its long results go before the short ones of any run.
-  const shedLong = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available" && size(tool.result.value) > SHORT.one) tool.result = shed(tool.result); };
-  give(unread, shedLong); give(read, shedLong);
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };
