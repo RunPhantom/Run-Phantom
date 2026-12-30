@@ -30,7 +30,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "order", label: "Tools are called in this order", hint: "Other calls may happen in between.", words: "sequence before after", create: () => ({ kind: "tools", operation: "sequence", names: [] }) },
     { id: "path", label: "The run uses an exact tool path", hint: "Every call, with the arguments you choose.", words: "trajectory calls exact", create: () => ({ kind: "calls", order: "same", extra: "forbid", calls: [] }) },
     { id: "argument", label: "A tool is given the right value", hint: "Compare one argument of the call.", words: "argument input parameter", create: facts => ({ kind: "value", from: { in: "toolArgument", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
-    { id: "declared", label: "Tool calls fit what the tool declares", hint: "Finds missing fields, invented fields and wrong types, without a model.", words: "schema valid arguments parameters input json types hallucinated", create: () => ({ kind: "toolInput" }) },
+    { id: "declared", label: "Tool calls fit what the tool declares", hint: "Finds missing fields and wrong types without a model, and invented fields if the tool forbids extra ones.", words: "schema valid arguments parameters input json types hallucinated", create: () => ({ kind: "toolInput" }) },
     { id: "result", label: "A tool returns the right value", hint: "Compare one field of the result.", words: "result output response returned", create: facts => ({ kind: "value", from: { in: "toolResult", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
   ] },
   { title: "Limits", options: [

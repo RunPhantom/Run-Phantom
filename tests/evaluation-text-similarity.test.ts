@@ -6,7 +6,7 @@ import { replying } from "./helpers/evaluation-w3-a";
 
 test.each([
   ["Your refund is on its way.", "your refund is on its way", 100], ["was refunded", "was not refunded", 80], ["a b c d", "d c b a", 25], ["one two", "three four", 0],
-  ["", "one", 0], ["", "", 100], ["退款已经寄出", "退款已寄出", 1000 / 11], ["Ｒｅｆｕｎｄ", "refund", 100], ["été", "e\u0301te\u0301", 100],
+  ["", "one", 0], ["", "", 100], ["退款已经寄出", "退款已寄出", 1000 / 11], ["Ｒｅｆｕｎｄ", "refund", 100], ["-5", "5", 100], ["$5", "€5", 100], ["été", "e\u0301te\u0301", 100],
 ])("%p and %p", (a, b, share) => { expect(similarity(a, b)).toBeCloseTo(share, 9); expect(similarity(b, a)).toBeCloseTo(share, 9); });
 
 test("agrees with a plain search for the longest common row of words", () => {

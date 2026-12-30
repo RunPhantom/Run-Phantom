@@ -201,10 +201,12 @@ export interface Snapshot {
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string;
-    /** Whether the input fits what a model call of this run declared for the tool. Absent when no call declared it, or when nobody looked. */
+    /** Whether the input that the model asked for fits what a model call of this run declared for the tool. Absent when no call declared it, or when no check needed it. */
     declared?: SchemaVerdict;
     /** The step did not end in an error, but it recorded an exception or an error type. */
     problem?: true }>;
+  /** Requests of the model that no step certainly belongs to, if they do not fit what was declared or could not be compared. */
+  otherRequests?: Array<{ spanId: string; name: string; declared: SchemaVerdict }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];

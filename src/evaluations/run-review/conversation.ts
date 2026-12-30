@@ -1,4 +1,4 @@
-import { eventFinishReasons, lastPlaces, recordedEvents } from "../../spans/adapters/library-messages";
+import { eventFinishReasons, lastPlaces, libraryRequests, recordedEvents } from "../../spans/adapters/library-messages";
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 
 /** One thing a model was shown or produced. The order is the order of the conversation. */
@@ -247,6 +247,13 @@ export function readReply(attributes: Fields, output: string | null): { text: st
   const parts = readExchange(own, { input: null, output }).output;
   return { text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), asks: parts.some(part => part.type === "request"), tools: parts.flatMap(part => part.type === "request" && part.name ? [part.name] : []) };
 }
+/** Every call that a model call asked for, with the arguments that the model wrote. One call can be listed by several attributes. */
+export function readRequests(attributes: Fields, output: string | null, events: Parameters<typeof libraryRequests>[1]): Array<{ id: string | null; name: string; args: unknown }> {
+  const indexed = expandIndexed(attributes);
+  return [...OUTPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.completion"), indexed.get("llm.output_messages"), output, libraryRequests(attributes, events)]
+    .flatMap(source => source === undefined || source === null ? [] : readMessages(source, "assistant"))
+    .flatMap(part => part.type === "request" && part.name !== null && part.args !== null && part.args !== "" ? [{ id: part.id, name: part.name, args: part.args }] : []);
+}
 /** Libraries name the schema of a tool differently. The AI SDK puts it one level deeper. */
 function inputSchema(tool: Fields): unknown {
   const own = [tool.parameters, tool.inputSchema, tool.input_schema, tool.parametersJsonSchema, tool.parameters_json_schema].find(value => value !== undefined && value !== null);
@@ -262,7 +269,7 @@ function definitions(value: unknown, found: Map<string, ToolDefinition & { schem
   if (schema !== undefined) { definitions(schema, found, depth + 1, schemas); return; }
   if (Array.isArray(parsed.functionDeclarations)) { definitions(parsed.functionDeclarations, found, depth + 1, schemas); return; }
   const inner = isObject(parsed.function) ? parsed.function : parsed, name = text(inner.name);
-  if (name && !found.has(name)) found.set(name, { name, description: text(inner.description), ...(schemas ? { schema: inputSchema(inner) } : {}) });
+  if (name && (!found.has(name) || schemas && (found.get(name)!.schema ?? null) === null)) found.set(name, { name, description: text(inner.description), ...(schemas ? { schema: inputSchema(inner) } : {}) });
 }
 /** The tools that a model call declares together with their input. `seen` skips a list that an earlier call declared in the same words. */
 export function declaredInputs(attributes: Fields, seen: Set<string>): Array<{ name: string; schema: unknown }> {

@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { toolInputCheck } from "../src/evaluations/checks/tool-input";
+import { snapshotTag } from "../src/evaluations/candidates";
 import { loadSnapshot } from "../src/evaluations/loader";
+import type { Rule, Snapshot } from "../src/evaluations/protocol";
 import { evaluateRule } from "../src/evaluations/rules";
+import { pendingCase } from "../src/evaluations/service";
 import { parseOtlpRequest } from "../src/parse";
 import { runWith, toolCall } from "./helpers/evaluation-w3-a";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
@@ -32,8 +35,9 @@ const DECLARATIONS: Array<[string, Record<string, string | string[]>]> = [
   ["OpenInference", { "llm.tools.0.tool.json_schema": JSON.stringify({ type: "function", function: { name: "issue_refund", parameters: schema } }) }],
   ["OpenLLMetry", { "llm.request.functions.0.name": "issue_refund", "llm.request.functions.0.parameters": JSON.stringify(schema) }],
 ];
-const capture = (declared: Record<string, string | string[]>, input: unknown) => {
-  const sql = getDrizzleDb().$client, run = "a".repeat(32), parsed = parseOtlpRequest(refundTrace(declared, input));
+const capture = (declared: Record<string, string | string[]>, input: unknown) => load(refundTrace(declared, input));
+const load = (trace: { resourceSpans: unknown[] }) => {
+  const sql = getDrizzleDb().$client, run = "a".repeat(32), parsed = parseOtlpRequest(trace as Parameters<typeof parseOtlpRequest>[0]);
   runInTransaction(() => {
     sql.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,1,10)").run(run, run);
     for (const step of parsed) sql.query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
@@ -61,8 +65,7 @@ test.each(DECLARATIONS)("reads the declaration of %s", (_library, declared) => {
 
 test("without a declaration the run cannot pass, and the reason says what to capture", () => {
   const snapshot = capture({}, { orderId: "A1", amount: 12 });
-  expect(snapshot.tools[0]).not.toHaveProperty("declared");
-  expect(evaluateRule({ kind: "toolInput" }, snapshot)).toMatchObject({ status: "inconclusive", reason: "The input that issue_refund declares was not recorded. Capture the tool definitions of your model calls, then run this case once more." });
+  expect(evaluateRule({ kind: "toolInput" }, snapshot)).toMatchObject({ status: "inconclusive", reason: "This run was not compared with the input that issue_refund declares. Capture the tool definitions of your model calls, then run this case once more." });
   expect(evaluateRule({ kind: "toolInput", tool: "lookup" }, snapshot)).toMatchObject({ status: "pass", reason: "lookup was never called." });
 });
 
@@ -82,4 +85,81 @@ test("the rule takes a tool and nothing else", () => {
   expect(toolInputCheck.parse({ kind: "toolInput" })).toEqual({ kind: "toolInput" });
   expect(toolInputCheck.parse({ kind: "toolInput", tool: "refund" })).toEqual({ kind: "toolInput", tool: "refund" });
   for (const extra of [{ tool: "" }, { tool: null }, { max: 1 }]) expect(() => toolInputCheck.parse({ kind: "toolInput", ...extra })).toThrow();
+});
+
+interface Ask { id?: string; args: unknown }
+/** What the AI SDK records: the request as the model wrote it, and a step with the input after the schema of the tool changed it. */
+const sdkTrace = (tool: object, asked: Ask[], ran: Ask[]) => ({ resourceSpans: [{ scopeSpans: [{ spans: [
+  span(1, "agent", 1, { "runphantom.span.kind": "agent_root", "runphantom.input": "Refund A1", "runphantom.output": "Done." }),
+  span(2, "ai.generateText.doGenerate", 2, { "ai.operationId": "ai.generateText.doGenerate", "ai.prompt.tools": [JSON.stringify({ type: "function", name: "issue_refund", inputSchema: tool })],
+    "ai.response.toolCalls": JSON.stringify(asked.map(({ id, args }) => ({ ...(id ? { toolCallId: id } : {}), toolName: "issue_refund", input: JSON.stringify(args) }))) }),
+  ...ran.map(({ id, args }, index) => span(3 + index, "ai.toolCall", 10 + index * 6, { "ai.operationId": "ai.toolCall", "ai.toolCall.name": "issue_refund", ...(id ? { "ai.toolCall.id": id } : {}), "ai.toolCall.args": JSON.stringify(args), "ai.toolCall.result": "ok" })),
+  span(90, "ai.generateText.doGenerate", 80, { "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Done." }),
+] }] }] });
+const judge = (tool: object, asked: Ask[], ran: Ask[]) => { clearAll(); return evaluateRule({ kind: "toolInput" }, load(sdkTrace(tool, asked, ran))); };
+const good = { orderId: "A1", amount: 12 }, does = "issue_refund call 1 does not fit its declared input: ", unran = "The model asked for issue_refund with an input that does not fit its declaration: ";
+
+test("the request of the model is compared, not what the library made of it", () => {
+  expect(judge(schema, [{ id: "c1", args: good }], [{ id: "c1", args: good }])).toMatchObject({ status: "pass" });
+  expect(judge(schema, [{ id: "c1", args: { ...good, dryRun: true } }], [{ id: "c1", args: good }])).toMatchObject({ status: "fail", reason: `${does}dryRun is not a declared field.`, spanIds: [String(3).padStart(16, "0")] });
+  expect(judge(schema, [{ id: "c1", args: { ...good, amount: "12" } }], [{ id: "c1", args: good }])).toMatchObject({ status: "fail", reason: `${does}amount is text, but it has to be a number.` });
+  expect(judge(schema, [{ id: "c1", args: { ...good, _meta: {} } }], [{ id: "c1", args: good }])).toMatchObject({ status: "fail", reason: `${does}_meta is not a declared field.` });
+  const tags = { type: "object", properties: { tags: { type: "string" } }, additionalProperties: false };
+  expect(judge(tags, [{ id: "c1", args: { tags: "a,b" } }], [{ id: "c1", args: { tags: ["a", "b"] } }])).toMatchObject({ status: "pass" });
+  expect(judge(tags, [{ id: "c1", args: { tags: "a,b" } }], [{ id: "c1", args: { tags: "a,b", runtime: {} } }])).toMatchObject({ status: "pass" });
+  expect(judge(schema, [{ id: "c1", args: { ...good, orderId: "[REDACTED]" } }], [{ id: "c1", args: good }]).status).toBe("inconclusive");
+});
+
+test("a request that never became a step fails, or stays open when it cannot be read", () => {
+  expect(judge(schema, [{ id: "c1", args: { ...good, amount: "12" } }], [])).toMatchObject({ status: "fail", reason: `${unran}amount is text, but it has to be a number. No recorded step certainly belongs to this request.`, spanIds: [String(2).padStart(16, "0")] });
+  expect(judge(schema, [{ id: "c1", args: { orderId: "A1" } }, { id: "c2", args: good }], [{ id: "c2", args: good }]).status).toBe("fail");
+  expect(judge(schema, [{ id: "c1", args: good }], []).status).toBe("inconclusive");
+  clearAll();
+  expect(evaluateRule({ kind: "toolInput", tool: "lookup" }, load(sdkTrace(schema, [{ id: "c1", args: {} }], [])))).toMatchObject({ status: "pass", reason: "lookup was never called." });
+});
+
+test("without a call ID a request belongs to a step only if nothing else is possible", () => {
+  const other = { orderId: "A2", amount: 5 };
+  expect(judge(schema, [{ args: good }, { args: other }], [{ args: good }, { args: other }])).toMatchObject({ status: "pass", reason: "All 2 calls fit their declared input." });
+  expect(judge(schema, [{ args: { ...good, dryRun: true } }, { args: good }], [{ args: good }, { args: good }]).status).toBe("fail");
+  expect(judge(schema, [{ args: { ...good, note: "[REDACTED]" } }, { args: good }], [{ args: good }, { args: good }]).status).toBe("inconclusive");
+  const list = { type: "object", properties: { tags: { type: "string" } } };
+  expect(judge(list, [{ args: { tags: "a,b" } }], [{ args: { tags: ["a", "b"] } }]).status).toBe("inconclusive");
+});
+
+test("the step decides only when no request was recorded, and a field that a library adds decides nothing", () => {
+  expect(judge(schema, [], [{ id: "c1", args: { orderId: "A1" } }])).toMatchObject({ status: "fail", reason: `${does}amount is missing.` });
+  const added = { ...good, _meta: { progressToken: 1 } };
+  expect(judge(schema, [], [{ id: "c1", args: added }])).toMatchObject({ status: "inconclusive" });
+  expect(judge({ ...schema, additionalProperties: true }, [{ id: "c1", args: good }], [{ id: "c1", args: added }])).toMatchObject({ status: "pass" });
+});
+
+test("a list of names in one attribute does not hide the declaration in another", () => {
+  expect(evaluateRule({ kind: "toolInput" }, capture({ [GEN]: JSON.stringify([{ type: "function", name: "issue_refund" }]), [AI]: [JSON.stringify(fn({ inputSchema: schema }))] }, good))).toMatchObject({ status: "pass" });
+});
+
+test("a run is compared only when a check asks, and one declaration cannot keep the daemon busy", () => {
+  const entry = { $ref: "#/$defs/kind" }, kind = { enum: Array.from({ length: 1_000 }, (_, index) => ({ name: `kind-${index}`, group: "one of many groups", label: "a longer label" })) };
+  const costly = { type: "object", $defs: { kind }, properties: { kind: { anyOf: Array.from({ length: 1_200 }, () => entry) } } };
+  const calls = Array.from({ length: 12 }, (_, index) => ({ id: `c${index}`, args: { kind: { name: "none", group: "one of many groups", label: "a longer label" } } }));
+  const snapshot = load(sdkTrace(costly, calls, calls));
+  expect(snapshot.tools[0]).not.toHaveProperty("declared");
+  const started = performance.now();
+  expect(evaluateRule({ kind: "toolInput" }, snapshot).status).toBe("inconclusive");
+  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(snapshot.tools[0].declared).toEqual({ fits: "unknown", reason: "The declared input is too large to compare." });
+});
+
+test("the mark of the evidence is the same before and after a check compared the calls", () => {
+  const snapshot = capture(DECLARATIONS[0][1], good), before = snapshotTag(snapshot);
+  evaluateRule({ kind: "toolInput" }, snapshot);
+  expect(snapshot.tools[0].declared).toEqual({ fits: "yes" });
+  expect(snapshotTag(snapshot)).toBe(before);
+});
+
+test("a case keeps the comparison with its evidence, so that a later look at the saved run can decide", () => {
+  const item = { id: "one", name: "Refund", input: "Refund A1", tags: [], sourceRunId: null, sourceSpanId: null, sourceOutput: null, sourceCapturedAt: null, sourceRedacted: false, sourceTruncated: false, sourceSnapshotVersion: null };
+  const saved = (rules: Rule[]) => { clearAll(); return JSON.parse(JSON.stringify(pendingCase({ ...item, rules }, "a".repeat(32), capture(DECLARATIONS[0][1], good)).snapshot)) as Snapshot; };
+  expect(evaluateRule({ kind: "toolInput" }, saved([{ kind: "toolInput" }]), { frozenEvidence: true })).toMatchObject({ status: "pass" });
+  expect(evaluateRule({ kind: "toolInput" }, saved([{ kind: "json" }]), { frozenEvidence: true })).toMatchObject({ status: "inconclusive" });
 });

@@ -19,6 +19,7 @@ import { forbidsText, judgeEveryMessage } from "./checks/absent-text";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { emptyReplyGap } from "./empty-reply";
 import { countedOnce } from "./checks/tool-evidence";
+import { addDeclared } from "./snapshot-extras";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -99,6 +100,7 @@ export const UNPROVEN_TOOLS = "The saved run does not show whether a tool step i
 export const UNPROVEN_TEXT = "The saved run does not show what the agent wrote before its last reply. A run graded on this revision can decide this check.";
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
 export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
+  if (rule.kind === "toolInput") addDeclared(snapshot, true);
   return withholdPass(everyMessage(rule, counted(rule, snapshot, options), snapshot, !!options.frozenEvidence), snapshot, options.frozenEvidence);
 }
 function everyMessage(rule: Rule, result: RuleResult, snapshot: Snapshot, frozen: boolean): RuleResult {

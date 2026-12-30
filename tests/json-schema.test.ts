@@ -36,6 +36,35 @@ test("what it cannot read leaves the answer open, and a certain problem still co
   expect(compareWithSchema({ a: "[REDACTED]" }, { properties: { a: { type: "number" } } }).fits).toBe("unknown");
 });
 
+test("a format that is not compared leaves the answer open, but only for text and numbers", () => {
+  for (const [value, schema] of [["nobody", { type: "string", format: "email" }], ["yesterday", { type: "string", format: "date-time" }], ["7", { type: "string", format: "uuid" }], [9999999999999, { type: "integer", format: "int32" }],
+    ["%%", { type: "string", contentEncoding: "base64" }], ["{", { type: "string", contentMediaType: "application/json" }], ["2026-12-30", { oneOf: [{ type: "string", format: "date" }, { type: "string", format: "email" }] }]] as const)
+    expect(compareWithSchema({ to: value }, { properties: { to: schema } }).fits).toBe("unknown");
+  expect(compareWithSchema({ to: "nobody" }, { properties: { to: { format: "email" } } })).toEqual({ fits: "unknown", reason: "The declared input uses “format”, which is not compared." });
+  expect(compareWithSchema({ to: 7 }, { properties: { to: { type: "string", format: "email" } } })).toEqual(no("to is a number, but it has to be text") as never);
+  expect(compareWithSchema({ to: null }, { properties: { to: { anyOf: [{ type: "string", format: "email" }, { type: "null" }] } } })).toEqual({ fits: "yes" });
+  expect(compareWithSchema({ to: null }, { properties: { to: { type: "string", format: "email", nullable: true } } })).toEqual({ fits: "yes" });
+});
+
+test("a number that JavaScript cannot hold exactly is not compared", () => {
+  const id = { properties: { id: { type: "integer", const: 9007199254740992 } } };
+  expect(compareWithSchema(JSON.parse('{"id":9007199254740993}'), id).fits).toBe("unknown");
+});
+
+test("a mark on the field itself, as old schemas have it, is not read as optional", () => {
+  const old = { type: "object", properties: { a: { type: "string", required: true }, b: { type: "string", required: false } } };
+  expect(compareWithSchema({}, old).fits).toBe("unknown");
+  expect(compareWithSchema({ a: "x" }, old)).toEqual({ fits: "yes" });
+});
+
+test("a reference in a part with an ID of its own is not looked up at the root", () => {
+  const part = { $id: "https://example.com/item", $defs: { code: { type: "integer" } }, type: "object", properties: { code: { $ref: "#/$defs/code" } } };
+  expect(compareWithSchema({ item: { code: "x" } }, { $defs: { code: { type: "string" } }, properties: { item: part } }).fits).toBe("unknown");
+  expect(compareWithSchema({ item: { code: "x" } }, { $defs: { code: { type: "string" }, item: part }, properties: { item: { $ref: "#/$defs/item" } } }).fits).toBe("unknown");
+  expect(compareWithSchema({ code: "x" }, { $id: "https://example.com/order", $defs: { code: { type: "string" } }, properties: { code: { $ref: "#/$defs/code" } } })).toEqual({ fits: "yes" });
+  expect(compareWithSchema({ $id: 1 }, { properties: { $id: { type: "string" } } })).toEqual(no("$id is a number, but it has to be text") as never);
+});
+
 test("a declaration that points at itself ends", () => {
   expect(compareWithSchema({}, { $ref: "#" }).fits).toBe("unknown");
   const tree = { type: "object", properties: { next: { anyOf: [{ $ref: "#" }, { type: "null" }] } } };

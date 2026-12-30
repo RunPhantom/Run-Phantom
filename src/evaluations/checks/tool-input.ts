@@ -19,10 +19,16 @@ function evaluate({ tool }: ToolInputRule, snapshot: Snapshot): CheckOutcome {
     return { status: "fail", reason: `${called(call)} does not fit its declared input: ${problems.join("; ")}.${more ? ` ${plural(more, "other call")} ${more === 1 ? "does" : "do"} not fit either.` : ""}`,
       actual: wrong.slice(0, 5).map(({ call, problems }) => ({ call: called(call), problems })), expected, spanIds: cite(wrong.map(({ call }) => call)) };
   }
+  const others = (snapshot.otherRequests ?? []).filter(({ name }) => tool === undefined || name === tool);
+  for (const { name, declared, spanId } of others) if (declared.fits === "no") {
+    return { status: "fail", reason: `The model asked for ${shown(name)} with an input that does not fit its declaration: ${declared.problems.join("; ")}. No recorded step certainly belongs to this request.`, actual: { name, problems: declared.problems }, expected, spanIds: [spanId] };
+  }
   if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
+  const [unread] = others;
+  if (unread?.declared.fits === "unknown") return { status: "inconclusive", expected, spanIds: [unread.spanId], reason: `A request for ${shown(unread.name)} could not be compared. ${unread.declared.reason}` };
   const open = calls.find(call => call.declared?.fits !== "yes");
   if (open) return { status: "inconclusive", expected, spanIds: [open.spanId], reason: open.declared?.fits === "unknown" ? `${called(open)} could not be compared. ${open.declared.reason}`
-    : `The input that ${shown(open.name)} declares was not recorded. Capture the tool definitions of your model calls, then run this case once more.` };
+    : `This run was not compared with the input that ${shown(open.name)} declares. Capture the tool definitions of your model calls, then run this case once more.` };
   if (!calls.length) return { status: "pass", reason: tool === undefined ? "No tool was called." : `${shown(tool)} was never called.`, expected };
   return { status: "pass", reason: `${calls.length === 1 ? "The call fits its" : `All ${calls.length} calls fit their`} declared input.`, expected, spanIds: cite(calls) };
 }

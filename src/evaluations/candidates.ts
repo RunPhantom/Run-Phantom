@@ -12,8 +12,10 @@ const MAX_RECENT_RUNS = 64;
 
 // Trace timestamps can repeat. Bind approval to the actual evidence without publishing a guessable answer digest.
 const snapshotKey = randomBytes(32);
-export function snapshotTag({ spanCount: _notInOlderSnapshots, ...snapshot }: Snapshot): string {
-  return createHmac("sha256", snapshotKey).update(JSON.stringify({ ...snapshot, capturedAt: 0 })).digest("hex");
+/** Whether calls were compared with their declaration depends on the checks, so it says nothing about the evidence. */
+export function snapshotTag({ spanCount: _notInOlderSnapshots, otherRequests: _compared, ...snapshot }: Snapshot): string {
+  const tools = snapshot.tools.map(({ declared: _compared, ...tool }) => tool);
+  return createHmac("sha256", snapshotKey).update(JSON.stringify({ ...snapshot, tools, capturedAt: 0 })).digest("hex");
 }
 
 function requestedRuns(raw: unknown, hash: string, caseCount: number): string[] {
