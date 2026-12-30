@@ -15,7 +15,7 @@ import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
-import { addSnapshotExtras } from "../src/evaluations/snapshot-extras";
+import { addSnapshotExtras, fitSnapshotExtras, sizeWithoutResults } from "../src/evaluations/snapshot-extras";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
@@ -494,5 +494,39 @@ describe("evidence that looks whole but is not", () => {
   test("an order failure names two calls that were made", () => {
     const asked = model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c9","toolName":"b","input":"{}"}]' }), step = (name: string, start: number): Step => ({ ...refund(name, {}, {}, { start, end: start + 5 }), attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.arguments": "{}" } });
     expect(grade({ kind: "tools", operation: "sequence", names: ["a", "b", "c"] }, agent(), asked, step("c", 10), step("a", 20))).toMatchObject({ status: "fail", reason: "c came before a.", redacted: false });
+  });
+});
+
+describe("an experiment at its limit", () => {
+  type Cases = Parameters<typeof fitSnapshotExtras>[0];
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const total = (cases: Cases) => bytes(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+  const call = (id: string, name: string, result: string, at: number, input?: string): Step => ({ id, start: at, end: at + 1, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.result": result, ...(input ? { "gen_ai.tool.call.arguments": input } : {}) } });
+  const readsLookup = { kind: "value", from: { in: "toolResult", tool: "lookup", call: 1, path: "status" }, test: { is: "equals", value: "ok" } };
+  const many = (count: number, rules: unknown[], run: Snapshot) => Array.from({ length: count }, () => ({ case: { rules }, snapshot: structuredClone(run) })) as unknown as Cases;
+  const states = (cases: Cases, name: string) => cases.flatMap(item => item.snapshot.tools.filter(tool => tool.name === name).map(tool => tool.result?.status));
+
+  test.each([["long pages", 4, 15_000], ["many results of the old size", 15, 3900]])("%s never cost another case its short result", (_name, pages, length) => {
+    const cases = many(20, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2), ...Array.from({ length: pages }, (_, index) => call(`p${index}`, "page", `${"word ".repeat(length / 5)}end`, 10 + index))));
+    const limit = Math.round(total(cases) * 0.7); fitSnapshotExtras(cases, limit);
+    expect(total(cases)).toBeLessThanOrEqual(limit);
+    expect(states(cases, "lookup")).toEqual(Array(20).fill("available"));
+    expect(new Set(states(cases, "page"))).toEqual(new Set(["available", "shed"]));
+  });
+  test("results that no check of a case reads go before those that a check reads", () => {
+    const run = snapshot(agent(), call("p", "page", `${"word ".repeat(3000)}end`, 2)), unread = many(5, [{ kind: "contains", value: "x" }], run), read = many(5, [{ kind: "rubric", evidence: { toolResults: true } }], run);
+    const cases = [...read, ...unread]; fitSnapshotExtras(cases, total(cases) - 60_000);
+    expect(states(read, "page")).toEqual(Array(5).fill("available")); expect(states(unread, "page")).toContain("shed");
+  });
+  test("context that needs the wider limit is marked as dropped, and other context stays", () => {
+    const cases = many(4, [{ kind: "rubric", evidence: { toolPath: true } }], snapshot(agent()));
+    const context = (length: number) => ({ systemPrompt: { status: "available", values: ["x".repeat(length)] }, messages: { status: "available", earlier: [], later: [] } }) as unknown as Snapshot["context"];
+    cases.forEach(({ snapshot: run }, index) => { run.context = context(index < 2 ? 70_000 : 30_000); });
+    fitSnapshotExtras(cases, total(cases) - 100_000);
+    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
+  });
+  test("tool inputs and the other evidence of a run keep their old limit", () => {
+    const run = snapshot(agent(), ...Array.from({ length: 30 }, (_, index) => call(`t${index}`, "write", "done", 2 + index, JSON.stringify({ text: "y".repeat(3500) }))));
+    expect(sizeWithoutResults(run)).toBeLessThanOrEqual(L.MAX_SNAPSHOT); expect(run.truncated).toBe(true);
   });
 });

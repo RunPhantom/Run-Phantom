@@ -1,5 +1,5 @@
 import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { STEP_VALUE_LIMITS } from "./snapshot-text";
+import { STEP_VALUE_LIMITS } from "./step-value-limits";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE } from "./protocol";
 
 export class EvaluationError extends Error {

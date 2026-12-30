@@ -1,6 +1,7 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport } from "../verification/serialization";
+import { dropContext } from "./agent-context";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
@@ -11,7 +12,7 @@ import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "../pricing/repeated-calls";
 import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
-import { STEP_VALUE_LIMITS } from "./snapshot-text";
+import { STEP_VALUE_LIMITS } from "./step-value-limits";
 import { isToolName } from "./validation-primitives";
 import { compareWithDeclared } from "./declared-input";
 import { readRequests } from "./run-review/conversation";
@@ -36,7 +37,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
-export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snapshot["earlierText"]>, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
+export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snapshot["earlierText"]>, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT_WITH_RESULTS): Snapshot {
   let room = limit - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
@@ -98,7 +99,7 @@ function compareDeclared(snapshot: Snapshot, spans: readonly CapturedSpan[], cle
   for (const [tool, verdict] of found.steps) tool.declared = safe(verdict);
   if (found.requests.length) snapshot.otherRequests = found.requests.map(({ declared, ...request }) => ({ ...request, declared: safe(declared) }));
   // A part of the verdicts could pass a run that another part would fail.
-  if (size(snapshot) > L.MAX_SNAPSHOT) dropDeclared(snapshot);
+  if (size(snapshot) > L.MAX_SNAPSHOT_WITH_RESULTS) dropDeclared(snapshot);
 }
 const dropDeclared = (snapshot: Snapshot) => { delete snapshot.otherRequests; for (const tool of snapshot.tools) delete tool.declared; };
 
@@ -261,11 +262,25 @@ function plain(value: EvidenceValue): unknown {
 }
 
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
+export const sizeWithoutResults = (snapshot: Snapshot) => size({ ...snapshot, tools: snapshot.tools.map(({ result: _result, ...tool }) => tool) });
+/** What every run may keep in an experiment that is full. Room beyond it is only lent, or a long page of one run could cost another run its short result. */
+const KEPT = { one: 4 * 1024, together: 16 * 1024 };
+function lentResults(snapshot: Snapshot): Array<{ tool: Snapshot["tools"][number]; bytes: number }> {
+  let room = Math.min(KEPT.together, L.MAX_SNAPSHOT - sizeWithoutResults(snapshot));
+  return snapshot.tools.flatMap(tool => {
+    if (tool.result?.status !== "available") return [];
+    const bytes = size(tool.result.value);
+    if (bytes > KEPT.one || cost(tool.result) > room) return [{ tool, bytes }];
+    room -= cost(tool.result);
+    return [];
+  });
+}
 const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
- * tool results lose them first. A dataset that fitted before these fields existed always fits.
+ * tool results lose them first. Then everything beyond `KEPT` goes, the largest result first, and context that needs
+ * the wider limit of a run. A dataset that fitted before these fields existed always fits.
  */
 export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number): void {
   let total = size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
@@ -281,7 +296,10 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
   const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
-  for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
+  give(unread, shedResults);
+  if (total > limit) for (const { item, tool } of read.flatMap(item => lentResults(item.snapshot).map(lent => ({ item, ...lent }))).sort((a, b) => b.bytes - a.bytes)) give([item], () => { tool.result = shed(tool.result!); });
+  give(cases.filter(({ snapshot }) => snapshot.context && size(snapshot) > L.MAX_SNAPSHOT), dropContext);
+  give(read, shedResults); give(unread, dropResults); give(read, dropResults);
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };
   give(cases.filter(item => !item.case.rules.some(readsWords)), shedWords);

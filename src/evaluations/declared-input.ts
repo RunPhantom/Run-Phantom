@@ -5,7 +5,7 @@ import { structurallyEqual } from "../verification/predicates";
 import { compareWithSchema, SchemaBudget, type SchemaVerdict } from "./json-schema";
 import type { Snapshot } from "./protocol";
 import { declaredInputs } from "./run-review/conversation";
-import { STEP_VALUE_LIMITS } from "./snapshot-text";
+import { STEP_VALUE_LIMITS } from "./step-value-limits";
 
 type Tool = Snapshot["tools"][number];
 /** A call that a model asked for. `args` is what it wrote, before a library checked or changed it. */
