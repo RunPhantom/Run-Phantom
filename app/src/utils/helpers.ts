@@ -76,7 +76,8 @@ export function runDisplayName(
 /** What the run was asked, short enough for a line, or null when its name says the same. */
 export function runQuestion(run: Pick<Run, "id" | "display_name" | "event_name" | "name" | "input_preview">): string | null {
   const text = run.input_preview;
-  return !text || text === runDisplayName(run) ? null : text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+  return !text || text === runDisplayName(run) ? null
+    : text.length > 60 ? `${text.slice(0, 59).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` : text;
 }
 
 /**

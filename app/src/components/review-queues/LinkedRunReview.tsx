@@ -32,7 +32,7 @@ export function LinkedRunReview({ runId, queues, className, headingClassName, on
       : !run.data ? <p role="alert" className="mt-2 text-sm text-rp-ink">This run was deleted or never existed on this machine. Open a queue to review another one.</p>
       : <>
         <p className="mt-2 line-clamp-3 break-words text-sm leading-6 text-rp-ink">{run.data.input_preview ?? "No input captured"}</p>
-        <p className="mt-1 break-words text-xs leading-5 text-rp-ink-muted">{runOptionLabel(run.data)}</p>
+        <p className="mt-1 break-words text-xs leading-5 text-rp-ink-muted">{runOptionLabel({ ...run.data, input_preview: null })}</p>
         <p className="mt-3 max-w-[70ch] text-[13px] leading-5 text-rp-ink-muted">You write the exact reply that the agent must give. Approved replies can be added to a dataset as test cases. If the wording may vary, <Link className="font-medium text-rp-blue underline underline-offset-4" to={`/evaluations/cases/new?runId=${encodeURIComponent(runId)}`}>create a regression case</Link> instead and choose what to check.</p>
         <div className="mt-4 flex flex-wrap items-end gap-3">
           {queues.length > 0 && <div className="min-w-0 flex-[0_1_320px]"><Field label="Review queue"><Select className="min-h-10" value={queueId} disabled={busy} onChange={event => setChosen(event.target.value)}>

@@ -209,6 +209,7 @@ test("a run picker names the question once, and shortens a long one", () => {
   expect(runQuestion({ ...listed, input_preview: "Refund desk" })).toBeNull();
   expect(runQuestion(listed)).toBeNull();
   expect(runQuestion({ ...listed, input_preview: "x".repeat(140) })).toBe(`${"x".repeat(59)}…`);
+  expect(runQuestion({ ...listed, input_preview: `${"x".repeat(58)}🎉 and more` })).toBe(`${"x".repeat(58)}…`);
 });
 
 describe("run facts cache", () => {
