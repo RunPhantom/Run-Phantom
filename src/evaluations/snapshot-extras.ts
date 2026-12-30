@@ -326,14 +326,17 @@ const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.too
  */
 function savedShort(saved: Snapshot): Snapshot {
   const { context, agentDefinitions, otherRequests, ...rest } = structuredClone(saved), run: Snapshot = rest, limit = SHORT.run - (context ? CONTEXT_MARK_BYTES : 0);
-  const filled = run.tools.map(({ result, declared }) => ({ result, declared }));
-  for (const tool of run.tools) { delete tool.result; delete tool.declared; }
+  const filled = run.tools.map(({ result, declared, problem }) => ({ result, declared, problem }));
+  for (const tool of run.tools) { delete tool.result; delete tool.declared; delete tool.problem; }
   // The run was complete when it was saved, so only texts may go here, never the mark or the response.
   const texts = run.earlierText;
   while (texts?.items.length && size(run) > limit) { texts.items.pop(); texts.complete = false; }
   let room = limit - size(run), total = 0;
   run.tools.forEach((tool, index) => {
-    const saved = filled[index].result;
+    const { result: saved, problem } = filled[index], mark = problem ? size({ problem }) : 0;
+    // As in a new run, a call without room for its mark loses its result as well.
+    if (mark > room) return;
+    if (problem) { tool.problem = problem; room -= mark; }
     if (!saved) return;
     const read: ToolResultEvidence = saved.long ? { status: "truncated", source: saved.source, format: null, value: null } : saved, bytes = read.status === "available" ? size(read.value) : 0;
     const result = total + bytes <= SHORT.together && cost(read) <= room ? read : shed(read);

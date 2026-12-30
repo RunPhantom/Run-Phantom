@@ -623,6 +623,18 @@ describe("an experiment at its limit", () => {
     fitSnapshotExtras(saved, before(saved));
     expect(states(saved, "lookup")).toEqual(Array(12).fill("available"));
   });
+  test("a saved run that is graded again keeps the result that a new run keeps, however many later calls have marks", () => {
+    const kept: string[] = [];
+    for (const [length, reply] of [[25, 12_000], [35, 10_500], [45, 9_000], [50, 12_000]]) {
+      const root = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(reply) } });
+      const failing = Array.from({ length: 180 }, (_, index) => { const step = call(`w${index}`, "write", "ok", 100 + index, JSON.stringify({ text: "y".repeat(length) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+      const saved = structuredClone(many(3, [readsLookup], root, call("a", "lookup", JSON.stringify({ status: "ok", page: text(1500) }), 2), ...[0, 1].map(index => call(`p${index}`, "page", long(1800), 10 + index)), ...failing));
+      const fresh = shortOf(loadSnapshot("run")).tools.find(tool => tool.name === "lookup")!.result?.status;
+      fitSnapshotExtras(saved, total(saved) - 30_000);
+      expect([length, states(saved, "lookup")[0]]).toEqual([length, fresh]); kept.push(String(fresh));
+    }
+    expect(kept.slice(0, 3)).toEqual(["available", "available", "available"]);
+  });
   test("context that no check reads yet stays while long results can still go", () => {
     const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
     const cases = many(4, [readsLookup], ...steps), shedUnread = mock(() => {});
