@@ -13,6 +13,7 @@ import { parseReplayMetadata } from "../utils/types";
 import type { Run } from "../utils/types";
 import { runDisplayName, safeDecodeParam } from "../utils/helpers";
 import { useIsMobile } from "../hooks/use-mobile";
+import { useMounted } from "../hooks/use-mounted";
 import { useRunFacets, useRunRows } from "../hooks/use-runs";
 import { RunsTableView } from "../runs/RunsTableView";
 import { RunRail, useRailRows } from "../runs/RunRail";
@@ -37,6 +38,7 @@ function saveFirstTimeSetupDismissed(): void {
 
 export function RunsPage() {
   const navigate = useNavigate();
+  const mounted = useMounted();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
   const selectedId = routeRunId ? safeDecodeParam(routeRunId) : null;
   const [firstTimeSetupDismissed, setFirstTimeSetupDismissed] = useState(loadFirstTimeSetupDismissed);
@@ -54,8 +56,8 @@ export function RunsPage() {
 
   const openSamples = useCallback(async () => {
     const runIds = await replayDemoTraces();
-    navigate(runPath(runIds[0] ?? "demo_triage"));
-  }, [navigate]);
+    if (mounted()) navigate(runPath(runIds[0] ?? "demo_triage"));
+  }, [mounted, navigate]);
 
   if (!selectedId) {
     return (

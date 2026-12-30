@@ -4,6 +4,7 @@ import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { experimentsApi } from "../../api/evaluations-c";
 import type { GateEvidence } from "../../../../src/evaluations/gate";
 import type { Assignment, Experiment, RegradePlan } from "../../../../src/evaluations/protocol";
+import { useMounted } from "../../hooks/use-mounted";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
@@ -52,7 +53,7 @@ function PrepareBaseline({ approvedId, name, version, needsConsent, reason, expe
 }
 
 export function ExperimentComparison({ experiments, selection, onSelect }: { experiments: ExperimentSummary[]; selection: ComparisonSelection; onSelect: (patch: Partial<ComparisonSelection>, replace: boolean) => void }) {
-  const { candidate: candidateId, dataset } = selection, candidate = experiments.find(item => item.id === candidateId), refresh = useRefreshExperiments();
+  const { candidate: candidateId, dataset } = selection, candidate = experiments.find(item => item.id === candidateId), refresh = useRefreshExperiments(), mounted = useMounted();
   const single = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: !!candidateId && !candidate, retry: false });
   const [adding, setAdding] = useState(false), [regrading, setRegrading] = useState(false), full = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: adding });
   const subject = candidate ?? single.data, baselines = useBaselines(subject?.datasetId ?? dataset), approved = (!baselines.error && baselines.data?.find(item => item.endedAt === null)) || null;
@@ -122,7 +123,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
         {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId, change }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}
       </div>}
     </div>}
-    {regrading && subject && <RegradeDialog experiment={subject} mode="rules" onClose={() => setRegrading(false)} onStarted={next => { setRegrading(false); void refresh(); onSelect({ candidate: next.id, caseId: "", change: "" }, false); }} />}
+    {regrading && subject && <RegradeDialog experiment={subject} mode="rules" onClose={() => setRegrading(false)} onStarted={next => { setRegrading(false); void refresh(); if (mounted()) onSelect({ candidate: next.id, caseId: "", change: "" }, false); }} />}
     {adding && (plan.error || full.error || before.error || approvedRuns.error) && <p role="alert" className="text-rp-danger">Could not load the baseline runs. {message(plan.error ?? full.error ?? before.error ?? approvedRuns.error)}</p>}
     {adding && plan.data && full.data && before.data && approvedRuns.data && <BaselineRunsDialog earlier={addedRuns(before.data, approvedRuns.data, plan.data)} plan={plan.data} name={`${name(plan.data.experimentId)} on r${plan.data.toVersion}`.slice(0, 128)} exclude={new Set(full.data.results.map(item => item.runId))} onClose={() => setAdding(false)} onDone={() => { setAdding(false); setPreparing(true); void refresh(); }} />}
   </section>;

@@ -15,6 +15,7 @@ import { PageHeader } from "../../components/ui/typography";
 import { ago, plural } from "../../utils/helpers";
 import { EvaluationAlert, RefreshButton, useExperiments, useRefreshEvaluations } from "./data";
 import { experimentPath, EXPERIMENTS_PATH, isExperimentId, JUDGE_TRIALS_PATH } from "./legacy-path";
+import { useMounted } from "../../hooks/use-mounted";
 import { useEvaluationWorkspace, WorkspaceNotice } from "./workspace";
 
 const MAX_EXPERIMENTS = 20, MAX_CASES = 50;
@@ -35,7 +36,7 @@ export function JudgeTrialPage() {
 }
 
 function NewTrial() {
-  const [params, setParams] = useSearchParams(), navigate = useNavigate(), workspace = useEvaluationWorkspace(), queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams(), navigate = useNavigate(), workspace = useEvaluationWorkspace(), mounted = useMounted(), queryClient = useQueryClient();
   const experiments = useExperiments(), refresh = useRefreshEvaluations(), reasonId = useId();
   const trials = useQuery({ queryKey: ["evaluations", "judge-trials"], queryFn: ({ signal }) => judgesApi.trials(signal) });
   const completed = useMemo(() => (experiments.data ?? []).filter(item => item.status === "completed"), [experiments.data]);
@@ -77,7 +78,7 @@ function NewTrial() {
       if (!workspace.isCurrent()) return;
       queryClient.setQueryData(["evaluations", "judge-trial", trial.id], trial);
       void queryClient.invalidateQueries({ queryKey: ["evaluations", "judge-trials"] });
-      void navigate(`${JUDGE_TRIALS_PATH}/${encodeURIComponent(trial.id)}`);
+      if (mounted()) void navigate(`${JUDGE_TRIALS_PATH}/${encodeURIComponent(trial.id)}`);
     } catch (cause) {
       // Show the cases as they are now, and the message until they change again.
       const next = cause instanceof ApiError && cause.status === 409 ? (await preview.refetch()).data ?? data : data;

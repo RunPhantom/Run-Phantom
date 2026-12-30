@@ -12,6 +12,7 @@ import type { RunListRow } from "../api/runs";
 import { SAVED_VIEWS_KEY, savedViewsApi, useSavedViews } from "../api/saved-views";
 import { useRunFacets } from "../hooks/use-runs";
 import { useIsMobile } from "../hooks/use-mobile";
+import { useMounted } from "../hooks/use-mounted";
 import { useRegisterShortcuts } from "../shell/commands";
 import { ago, plural, runDisplayName, runStatus, runStatusTone } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
@@ -41,6 +42,7 @@ function sameColumns(a: readonly RunsTableColumn[] | null, b: readonly RunsTable
 
 export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<void> }) {
   const navigate = useNavigate();
+  const mounted = useMounted();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => filtersFromSearchParams(params), [params]);
@@ -109,7 +111,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const facetsQuery = useRunFacets();
   const facets = facetsQuery.data ?? NO_FACETS;
 
-  // Router navigations commit in a transition, so a render can still carry the previous URL after setParams.
+  // A render can still carry the previous URL after setParams.
   // Syncing only when the URL's filters change keeps a quick second edit from resurrecting the first one's input.
   const latestFilters = useRef(filters);
   const filtersKey = filtersToSearchParams(filters).toString();
@@ -405,6 +407,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
         onSubmit={async (name, includeColumns) => {
           const view = await savedViewsApi.create({ name, filters, columns: includeColumns ? columns : null });
           await refreshViews();
+          if (!mounted()) return;
           const search = filtersToSearchParams(filters);
           search.set("view", view.id);
           appliedView.current = view.id;
@@ -440,6 +443,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
           onConfirm={async () => {
             await savedViewsApi.remove(activeView.id);
             await refreshViews();
+            if (!mounted()) return;
             const search = new URLSearchParams(params);
             search.delete("view");
             setParams(search, { replace: true });
