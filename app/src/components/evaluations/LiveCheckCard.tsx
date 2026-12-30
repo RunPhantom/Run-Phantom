@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2 } from "lucide-react";
+import { lookupRunFacts } from "../../api/runs";
+import { runQuestion } from "../../utils/helpers";
 import { liveApi, type StandingCheck, type StandingRun } from "../../api/evaluations-f";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Skeleton } from "../ui/skeleton";
+import type { Rule, RuleResult } from "../../../../src/evaluations/protocol";
 import { checkSentence, explainCheck } from "./check-text";
 import { shareText } from "./LiveJudging";
 import { LiveTrendChart, RunRow } from "./LiveParts";
@@ -18,6 +21,9 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
     queryKey: trendKey(check.id, check.revision, days), queryFn: ({ signal }) => liveApi.trend(check.id, days, signal),
     refetchInterval: ({ state }) => state.data?.waiting ? 5_000 : 60_000, placeholderData: (previous, last) => last?.queryKey[3] === check.id && last.queryKey[4] === check.revision ? previous : undefined,
   });
+  const shown = trend ? [...new Set([...trend.recentFailures, ...trend.recent].map(run => run.runId))] : [];
+  const questions = useQuery({ queryKey: [...LIVE_KEY, "questions", ...shown], enabled: shown.length > 0,
+    queryFn: async ({ signal }) => new Map([...await lookupRunFacts(shown, signal)].map(([id, run]) => [id, runQuestion(run)])), placeholderData: previous => previous });
   async function toggle() {
     setBusy(true); setError("");
     try {
@@ -59,7 +65,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
       {!!trend.recent.length && <section aria-label={allRuns ? "Latest runs" : "Latest failures"} className="live-runs">
         <div className="live-runs-head"><h3>{allRuns ? "Latest runs" : "Latest failures"}</h3>
           <Button variant="link" size="sm" onClick={() => setAllRuns(!allRuns)}>{allRuns ? "Show failures only" : "Show all recent runs"}</Button></div>
-        {list?.length ? <ul>{list.map(run => <RunRow key={run.runId} run={run} onlyFailures={!allRuns} reasons={<Reasons run={run} check={check} />} />)}</ul>
+        {list?.length ? <ul>{list.map(run => <RunRow key={run.runId} run={run} question={questions.data?.get(run.runId)} onlyFailures={!allRuns} reasons={<Reasons run={run} check={check} />} />)}</ul>
           : <p className="evaluation-meta">No failures in the last {days} days.</p>}
       </section>}
     </> : query.isError ? <p role="alert" className="live-form-error">Could not load the results. {query.error.message} <Button variant="link" size="sm" onClick={() => { void query.refetch(); }}>Try again</Button></p>
@@ -70,10 +76,19 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
   </article>;
 }
 
+/** What the judge said about each requirement that was not met. */
+function unmet(rule: Rule | undefined, { status, requirements }: RuleResult): string[] | null {
+  if (rule?.kind !== "rubric" || status !== "fail") return null;
+  const lines = (requirements ?? []).flatMap(({ id, met, note }) => {
+    const text = rule.requirements?.find(item => item.id === id)?.text;
+    return met === "no" && text ? [`Not met: ${text}${note ? ` The judge said: ${note}` : ""}`] : [];
+  });
+  return lines.length ? lines : null;
+}
 function Reasons({ run, check }: { run: StandingRun; check: StandingCheck }) {
   const told = run.checks.map((result, index) => ({ result, rule: check.rules[index] })).filter(({ result }) => result.status === run.status && run.status !== "pass");
   // A run that did not finish has the same reason for every check.
-  const lines = [...new Set(told.map(({ result, rule }) => rule ? explainCheck(rule, result) : result.reason))];
+  const lines = [...new Set(told.flatMap(({ result, rule }) => unmet(rule, result) ?? [rule ? explainCheck(rule, result) : result.reason]))];
   if (!lines.length) return null;
   return <ul className="live-reasons">{lines.slice(0, 3).map(line => <li key={line}>{line}</li>)}{lines.length > 3 && <li>And {lines.length - 3} more.</li>}</ul>;
 }

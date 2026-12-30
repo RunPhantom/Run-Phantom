@@ -25,12 +25,12 @@ export function RunActions({ runId, runName }: { runId: string; runName: string 
 }
 
 const ICONS = { pass: Check, fail: X, inconclusive: CircleHelp } as const;
-export function RunRow({ run, reasons, onlyFailures = false }: { run: Pick<StandingRun, "runId" | "runName" | "status" | "notFinished" | "startedAt">; reasons: ReactNode; onlyFailures?: boolean }) {
+export function RunRow({ run, reasons, question, onlyFailures = false }: { question?: string | null; run: Pick<StandingRun, "runId" | "runName" | "status" | "notFinished" | "startedAt">; reasons: ReactNode; onlyFailures?: boolean }) {
   const Icon = ICONS[run.status];
   return <li className="live-run" data-plain={onlyFailures || undefined}>
     {!onlyFailures && <span className="live-run-status" data-status={run.status}><Icon aria-hidden="true" />{runStatusWords(run)}</span>}
     <div className="live-run-body">
-      <p><Link to={runPath(run.runId)} className="live-run-name">{run.runName}</Link><When at={run.startedAt} className="evaluation-meta" /></p>
+      <p><Link to={runPath(run.runId)} className="live-run-name">{run.runName}</Link>{question && <span className="live-run-question">{question}</span>}<When at={run.startedAt} className="evaluation-meta" /></p>
       {reasons}
     </div>
     {run.status === "fail" && <RunActions runId={run.runId} runName={run.runName} />}

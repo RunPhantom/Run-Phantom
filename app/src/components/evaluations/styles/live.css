@@ -42,6 +42,7 @@
 .live-run-body { min-width: 0; font-size: 13px; }
 .live-run-body > p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .live-run-name { font-weight: 500; overflow-wrap: anywhere; }
+.live-run-question { overflow-wrap: anywhere; color: var(--rp-ink); }
 .live-reasons { color: var(--rp-ink-soft); overflow-wrap: anywhere; }
 .live-run-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; font-weight: 500; }
 .evaluation-workspace .live-empty { display: grid; justify-items: start; gap: 12px; padding: 32px; }

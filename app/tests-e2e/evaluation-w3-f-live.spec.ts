@@ -241,3 +241,24 @@ test("live checks: similar text is compared in percent, and an empty text cannot
   const [saved] = await (await request.get(`${url}/api/evaluations/standing-checks`)).json() as StandingCheck[];
   expect(saved.rules).toContainEqual({ kind: "value", from: { in: "response" }, test: { is: "similar", text: "Your refund is on its way.", min: 70 } });
 });
+
+test("live checks: a failure shows the question of the run, the requirement and what the judge said", async ({ page, request, runPhantom: { url } }) => {
+  await captureLive(request, url, [{ id: "rude", input: "Cancel my order" }]);
+  await expect.poll(async () => (await request.patch(`${url}/api/runs/${liveRunId("rude")}`, { data: { name: "Support agent" } })).status()).toBe(200);
+  const { id } = await createLiveCheck(request, url, { name: "Polite", judging: { samplePercent: 100, maxCallsPerDay: 5, maxCostUsdPerDay: 0.1 },
+    rules: [{ kind: "rubric", provider: "openai", model: "gpt-5.4-nano", rubric: "Requirements", threshold: 1, requirements: [{ id: "r1", text: "The reply is polite." }, { id: "r2", text: "The reply is short." }] }] });
+  // No model is asked in this test, so its answer is put into the response.
+  await page.route(`**/api/evaluations/standing-checks/${id}/trend?*`, async route => {
+    const response = await route.fetch(), trend = await response.json() as Record<string, unknown>;
+    const run = { runId: liveRunId("rude"), runName: "Support agent", status: "fail", checkedAt: Date.now(), startedAt: Date.now(), notFinished: false, checks: [{ status: "fail", source: "llm", evaluatorVersion: "rubric:3", score: 0.5,
+      reason: "1 of 2 requirements met. Not met: r1.", actual: null, expected: null, spanIds: [], redacted: false, truncated: false,
+      requirements: [{ id: "r1", met: "no", note: "It calls the customer lazy.", spanId: null }, { id: "r2", met: "yes", note: "One sentence.", spanId: null }] }] };
+    await route.fulfill({ response, json: { ...trend, recent: [run], recentFailures: [run] } });
+  });
+  await page.goto(live(url));
+  const row = card(page, "Polite").getByRole("listitem").filter({ has: page.getByRole("link", { name: "Support agent", exact: true }) });
+  await expect(row).toContainText("Cancel my order");
+  await expect(row).toContainText("Not met: The reply is polite. The judge said: It calls the customer lazy.");
+  await expect(row).not.toContainText("The reply is short");
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 900 }); await expect.poll(() => fits(page)).toBe(true); }
+});
