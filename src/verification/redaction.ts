@@ -413,15 +413,17 @@ function quotedValueEnd(text: string, start: number, delimiter: string): number 
   return start + (REST_OF_LINE.exec(text)?.[0].length ?? 0);
 }
 
+/** `n === 1 ? "token" : "tokens"` is a choice and no field. */
+const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
-function scrubNamedFields(text: string): string {
+function scrubNamedFields(text: string, onlyData = false): string {
   let out = '';
   let position = 0;
   FIELD.lastIndex = 0;
   for (let field = FIELD.exec(text); field !== null; field = FIELD.exec(text)) {
     const [whole, , quotedKey, valueQuote, assignedKey, assignedQuote] = field;
     const key = quotedKey ?? assignedKey;
-    if (!namesCredential(key)) {
+    if (!namesCredential(key) || (onlyData && (assignedKey !== undefined || AFTER_QUESTION_MARK.test(text.slice(Math.max(0, field.index - 9), field.index))))) {
       // The quote before the value can also be the one that opens the next key.
       FIELD.lastIndex = Math.max(field.index + 1, FIELD.lastIndex - (valueQuote ?? assignedQuote).length);
       continue;
@@ -441,8 +443,8 @@ function scrubNamedFields(text: string): string {
 /** The name and password in an address of any kind, such as that of a database. A number and a slash are a port. */
 const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
 
-/** Passwords and keys that a text names itself: a field, a variable or the login in an address. */
-export const scrubLogins = (text: string): string => scrubNamedFields(text).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
+/** Logins in data: a field of JSON or of a dictionary, or in an address. Code such as `api_key=key` stays whole, because a reader could take a mark in it for a fault. */
+export const scrubLogins = (text: string): string => scrubNamedFields(text, true).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
 
 /**
  * Free-text credential scrub shared by team ingest and the provider summary
@@ -456,6 +458,6 @@ export function scrubSecretText(text: string): string {
   let safe = text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE).replace(/[A-Za-z0-9_.-]+/g, token => token.length > 256 && token.includes("eyJ") ? "[UNAVAILABLE]" : scrubKnownSecrets(token));
   safe = safe.replace(/\b(?:https?|wss?):\/\/[^\s<>"']+/gi, url => redactUrl(url, defaultIsSensitiveKey));
   safe = safe.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]{8,}/gi, "[REDACTED]");
-  safe = scrubLogins(safe);
+  safe = scrubNamedFields(safe).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
   return safe.replace(/\b(?:authorization|proxy-authorization|x-api-key|api[_-]?key|password|cookie|set-cookie)\s*[:=]\s*[^\r\n,;]+/gi, "[REDACTED]");
 }

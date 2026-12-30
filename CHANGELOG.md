@@ -333,7 +333,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 ### Fixed
 
 - A password in JSON that stands inside another text, or in the address of a database,
-  is hidden before a run goes to a model judge. Checks on this computer still read it.
+  is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
+  it is, and checks on this computer still read everything.
 - A question to a recorded agent works when one of its messages holds only spaces or
   a line break. Anthropic refused the whole question.
 - The cost filter in search follows the rule of the runs table. A step that reports

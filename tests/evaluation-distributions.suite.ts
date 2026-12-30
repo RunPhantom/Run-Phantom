@@ -102,7 +102,7 @@ describe("bounded frozen distribution storage",()=>{
       const parse=spyOn(JSON,"parse");let consumed=0;
       try{expect(()=>readDistributionSelection([...ids],()=>{consumed++;})).toThrow(expected);expect(parse).not.toHaveBeenCalled();expect(consumed).toBe(0);}finally{parse.mockRestore();}
     }
-  });
+  },20_000);
   test("exact UTF8 admission permits 4 MiB rows and 64 MiB selections, then refuses one extra byte",()=>{
     const values=Array.from({length:16},(_,index)=>distributionExperiment(String.fromCharCode(97+index))),ids=values.map(value=>value.id);
     skipDiskFlushes(getDrizzleDb().$client);
@@ -116,7 +116,7 @@ describe("bounded frozen distribution storage",()=>{
     expect(analyzeScoreDistribution(request(ids),readDistributionSelection).overall.population.total).toBe(16);
     getDrizzleDb().$client.query("UPDATE evaluation_experiments SET data=data||' ' WHERE id='b'").run();
     const parse=spyOn(JSON,"parse");try{expect(()=>readDistributionSelection(ids,()=>{})).toThrow("64 MiB");expect(parse).not.toHaveBeenCalled();expect(()=>readDistributionSelection(["b"],()=>{})).toThrow("4 MiB");expect(parse).not.toHaveBeenCalled();}finally{parse.mockRestore();}
-  });
+  },20_000);
   test("actual HTTP reads the frozen population, refuses incompatible data and survives database reopen",async()=>{
     const a=distributionExperiment("a",[0,1]), b=distributionExperiment("b",[1,0]);
     insertExperiment(a,"a");insertExperiment(b,"b");

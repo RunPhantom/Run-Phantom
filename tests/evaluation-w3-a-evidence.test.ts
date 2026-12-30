@@ -517,9 +517,16 @@ describe("a login inside a text", () => {
     }
     expect(run.output.value).toContain(secret);
   });
-  test("a text without a login is sent as it is", () => {
-    const text = "Set max_tokens=256, see http://localhost:5947/runs and a:b@c. The password was reset.";
-    expect(JSON.parse(judgePrompt({ rubric: "x" }, text, text).userData)).toEqual({ referenceInput: text, candidateOutput: text });
+  test.each([
+    ["a sentence", "Set max_tokens=256, see http://localhost:5947/runs and a:b@c. The password was reset."],
+    ["code", 'client = OpenAI(api_key=key, password=None); label = n === 1 ? "token" : "tokens"'],
+  ])("%s without a login is sent as it is", (_name, text) => {
+    const { system, userData } = judgePrompt({ rubric: "x" }, text, text);
+    expect(JSON.parse(userData)).toEqual({ referenceInput: text, candidateOutput: text }); expect(system).not.toContain("[REDACTED]");
+  });
+  test("a score is asked for with a note about the hidden login", () => {
+    const { system, userData } = judgePrompt({ rubric: "x" }, "q", `Use ${address}`);
+    expect(userData).toContain("postgres://[REDACTED]@db.example/x"); expect(system).toContain("no fault of the agent");
   });
 });
 
