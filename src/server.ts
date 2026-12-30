@@ -3209,8 +3209,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
     const framedQuestion = buildAgentAskQuestion({ question, run, spans });
     const contextMessages = [
-      // The providers refuse a message without content.
-      ...providerMessages.filter(message => message?.content?.length),
+      // The providers refuse a message without content, and Anthropic also one that holds only spaces.
+      ...providerMessages.filter(message => typeof message?.content === "string" ? message.content.trim() : message?.content?.length),
       cleanProviderMessage({ role: "user", content: framedQuestion }),
     ];
 
@@ -3603,7 +3603,7 @@ function cleanProviderMessage(message: any): Record<string, any> {
         if (allowed.has(key)) filteredPart[key] = contentPart[key];
       }
       return filteredPart;
-    }).filter((part: any) => part.type !== "text" || part.text);
+    }).filter((part: any) => part.type !== "text" || typeof part.text === "string" && part.text.trim());
   }
   return clean;
 }

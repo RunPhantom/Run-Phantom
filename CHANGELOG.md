@@ -328,6 +328,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A question to a recorded agent works when one of its messages holds only spaces or
+  a line break. Anthropic refused the whole question.
 - The cost filter in search follows the rule of the runs table. A step that reports
   two different amounts, or an amount in another currency, has no known cost and no
   longer matches.
