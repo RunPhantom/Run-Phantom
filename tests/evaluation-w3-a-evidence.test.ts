@@ -551,6 +551,14 @@ describe("an experiment at its limit", () => {
     fitSnapshotExtras(cases, total(cases) - 100_000);
     expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
   });
+  test("long results before them never cost a run its short results", () => {
+    const short = Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(376) }), 50 + index));
+    const run = snapshot(agent(), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", `${"word ".repeat(3000)}end`, 2 + index)), ...short);
+    expect(states(many(1, [], run), "lookup")).toEqual(Array(40).fill("available"));
+    expect(states(many(1, [], run), "page")).toEqual(["available", "available", "available", "shed", "shed"]);
+    const cases = many(4, [readsLookup], run); fitSnapshotExtras(cases, total(cases) - 170_000);
+    expect(new Set(states(cases, "lookup"))).toEqual(new Set(["available"]));
+  });
   test("a long context goes before a short result that a check reads", () => {
     const cases = many(4, [readsLookup, { kind: "rubric", evidence: { toolPath: true } }], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
     for (const { snapshot: run } of cases) run.context = { systemPrompt: { status: "available", values: ["x".repeat(70_000)] }, messages: { status: "available", earlier: [], later: [] } } as unknown as Snapshot["context"];
