@@ -12,6 +12,11 @@ test("the text states the size, the direction and how sure it is", () => {
   expect(measuredText(change({ metric: "costUsd", before: 0.00123, after: 0.2, verdict: "couldBeChance", higher: 5, lower: 3 })))
     .toMatchObject({ value: "$0.00123 → $0.20 (+16,160%)", detail: "Higher in 5, lower in 3 of 8 measured cases. That split could still be chance." });
 });
+test("a cost measured in two ways is said next to the number", () => {
+  const cost = (twoWays: number, unmeasured = 0) => measuredText(change({ metric: "costUsd", measured: 2, higher: 0, same: 2, verdict: "noChange", probability: null, twoWays, unmeasured })).detail;
+  expect(cost(1)).toBe("The same in both measured cases. 1 case has a reported cost on one side and list prices on the other, so the cost can change although the agent did the same.");
+  expect(cost(2, 1)).toEndWith("2 cases have a reported cost on one side and list prices on the other, so the cost can change although the agent did the same. 1 case lacks a number on one side or for one of the runs.");
+});
 test("chance is about the cases that changed, and an average that points the other way is explained", () => {
   expect(measuredText(change({ measured: 20, before: 100, after: 103, higher: 6, same: 14, probability: 0.03125 })).detail)
     .toBe("Higher in 6, the same in 14 of 20 measured cases. For the 6 cases that changed, a split this uneven is unlikely to be chance (3.1%).");

@@ -17,6 +17,8 @@ export interface MeasuredChange {
   /** Exact two-sided sign test on the direction of each case. */
   verdict: "notMeasured" | "noChange" | "tooFew" | "couldBeChance" | "unlikelyChance"; probability: number | null;
   largest: { caseId: string; caseName: string; increase: number } | null;
+  /** Measured cases whose cost was reported on one side and needed list prices on the other. Absent when there are none, and for single runs, where the gate line says it. */
+  twoWays?: number;
 }
 export interface MeasuredChanges {
   metrics: MeasuredChange[];
@@ -28,6 +30,7 @@ export interface MeasuredChanges {
   runs: number;
 }
 
+const atListPrices = (runs: readonly CaseResult[]) => runs.some(({ snapshot }) => snapshot.metrics.costEstimated);
 const average = (values: readonly number[]) => decimalSum(values) / values.length;
 /** Averages of the same decimals can differ in their last digit. */
 export const sameNumber = (a: number, b: number) => Math.abs(b - a) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
@@ -53,13 +56,15 @@ export function measuredChanges(baseline: ComparisonSide, candidate: ComparisonS
   const left = runsByCase(baseline), right = runsByCase(candidate), counted = new Set<string>();
   const cases = caseIds.map(caseId => ({ caseId, old: left.get(caseId) ?? [], next: right.get(caseId) ?? [] }));
   const pairs = cases.filter(({ old, next }) => !old.some(item => next.some(other => other.runId === item.runId)));
+  const runs = Math.max(baseline.passes.length, candidate.passes.length);
   const metrics = MEASURED_METRICS.map((metric): MeasuredChange => {
     const before: number[] = [], after: number[] = [];
-    let higher = 0, lower = 0, largest: MeasuredChange["largest"] = null;
+    let higher = 0, lower = 0, twoWays = 0, largest: MeasuredChange["largest"] = null;
     for (const { caseId, old, next } of pairs) {
       const a = valueOf(old, baseline.passes.length, metric), b = valueOf(next, candidate.passes.length, metric);
       if (a === null || b === null) continue;
       before.push(a); after.push(b);
+      if (metric === "costUsd" && runs > 1 && atListPrices(old) !== atListPrices(next)) twoWays++;
       if ([...old, ...next].some(item => item.status !== "pass")) counted.add(caseId);
       if (sameNumber(a, b)) continue;
       if (b < a) { lower++; continue; }
@@ -68,7 +73,7 @@ export function measuredChanges(baseline: ComparisonSide, candidate: ComparisonS
     }
     const measured = before.length, changed = higher + lower;
     return { metric, measured, unmeasured: pairs.length - measured, before: measured ? average(before) : null, after: measured ? average(after) : null, higher, lower, same: measured - changed,
-      ...(!measured ? { verdict: "notMeasured" as const, probability: null } : !changed ? { verdict: "noChange" as const, probability: null } : directionStrength(higher, lower)), largest };
+      ...(!measured ? { verdict: "notMeasured" as const, probability: null } : !changed ? { verdict: "noChange" as const, probability: null } : directionStrength(higher, lower)), largest, ...(twoWays ? { twoWays } : {}) };
   });
-  return { metrics, sameRun: cases.length - pairs.length, newCases, notPassed: counted.size, runs: Math.max(baseline.passes.length, candidate.passes.length) };
+  return { metrics, sameRun: cases.length - pairs.length, newCases, notPassed: counted.size, runs };
 }

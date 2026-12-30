@@ -60,6 +60,12 @@ describe("closed typed investigation filters", () => {
         ["missing", null, null], ["invalid", -1, "not-json"], ["open", 0, null],
         ["string", null, '{"gen_ai.usage.cost_usd":"0","tags":"safe%_tag"}'],
         ["first-invalid", 10, '{"gen_ai.usage.cost_usd":null,"gen_ai.usage.cost":0}'],
+        ["second-invalid", 10, '{"gen_ai.usage.cost_usd":0,"gen_ai.usage.cost":"0"}'],
+        ["two-amounts", 10, '{"gen_ai.usage.cost_usd":0.25,"ai.usage.cost":0.5}'],
+        ["two-amounts-from-zero", 10, '{"gen_ai.usage.cost_usd":0,"ai.usage.cost":0.5}'],
+        ["euros", 10, '{"gen_ai.usage.cost_usd":0.25,"runphantom.cost.currency":"EUR"}'],
+        ["agreeing", 10, '{"gen_ai.usage.cost_usd":0.75,"ai.usage.cost":0.75,"runphantom.cost.currency":"USD"}'],
+        ["currency-only", 10, '{"runphantom.cost.currency":"USD"}'],
       ] as const) {
         db.query("INSERT INTO runs VALUES(?)").run(id);
         db.query("INSERT INTO spans VALUES(?,?,NULL,'OK','m','p',?,?,?)").run(id, "root", id === "open" ? 0 : 5000, duration, attrs);
@@ -71,7 +77,8 @@ describe("closed typed investigation filters", () => {
       expect(ids("duration_ms", "eq", 0)).toEqual(["zero"]);
       expect(ids("duration_ms", "gt", 2000)).toEqual(["known"]);
       expect(ids("captured_cost_usd", "eq", 0)).toEqual(["zero"]);
-      expect(ids("captured_cost_usd", "ne", 0)).toEqual(["known"]);
+      expect(ids("captured_cost_usd", "ne", 0)).toEqual(["agreeing", "known"]);
+      expect(ids("captured_cost_usd", "eq", 0.75)).toEqual(["agreeing"]);
       expect(ids("tag", "eq", "safe%_tag")).toEqual(["zero"]);
       expect(ids("tag", "ne", "safe%_tag")).toEqual(["known"]);
     } finally { db.close(); }
