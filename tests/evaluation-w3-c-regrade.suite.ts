@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { analyzeTrials } from "../src/evaluations/trials";
 import { hasUnfinishedChecks, startRegrade } from "../src/evaluations/regrade";
 import type { Rule, RuleResult } from "../src/evaluations/protocol";
+import { withoutLongResults } from "../src/evaluations/snapshot-extras";
 import * as store from "../src/evaluations/store";
 import { daemon, judge, markUnreconciled, never, says, sql } from "./helpers/evaluation-w3-c-daemon";
 
@@ -141,6 +142,18 @@ describe("regrading", () => {
     // A second regrade still names what the first one lost.
     const third = edit(second, cases => cases.slice(0, 1));
     expect((await regrade(partial.id, third.version)).derivedFrom!.removedCases).toEqual(["Dropped", "Added"]);
+  });
+  test("the same request again finds a regrade that gave up its long results", async () => {
+    run("a"); run("b", "Answer", { tools: ["fetch"] }); sql().query("UPDATE spans SET output_payload=? WHERE run_id='b' AND span_type='TOOL_CALL'").run("word ".repeat(2400));
+    const first = dataset([{}]), before = await grade(first, ["a"]), second = edit(first, cases => [...cases, { name: "Added", input: "Question", rules: [says("Answer")] }]);
+    await approve(before);
+    const again = () => regrade(before.id, second.version, { assignments: [{ caseId: second.cases[1].id, runId: "b" }] }), one = await again();
+    expect(one.results[1].snapshot.tools[0].result?.long).toBe("truncated"); expect((await again()).id).toBe(one.id);
+    const saved = store.getExperiment(one.id); saved.results[1].snapshot = withoutLongResults(saved.results[1].snapshot);
+    sql().query("UPDATE evaluation_experiments SET data=? WHERE id=?").run(JSON.stringify(saved), one.id);
+    expect((await again()).id).toBe(one.id);
+    sql().query("UPDATE spans SET output_payload='Refused' WHERE run_id='b' AND span_type='TOOL_CALL'").run();
+    expect((await again()).id).not.toBe(one.id);
   });
   test("a case that lost its run or was left out never turns into a new case", async () => {
     run("a"); const first = dataset([{}, {}, {}]);

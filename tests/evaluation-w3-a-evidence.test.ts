@@ -16,7 +16,7 @@ import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
-import { addSnapshotExtras, fitSnapshotExtras, withoutLongResults } from "../src/evaluations/snapshot-extras";
+import { addLongResults, addSnapshotExtras, fitSnapshotExtras, withoutLongResults, type CapturedSpan } from "../src/evaluations/snapshot-extras";
 import { pendingCase } from "../src/evaluations/service";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
@@ -521,6 +521,7 @@ describe("a login inside a text", () => {
   });
   test.each([
     ["a sentence", "Set max_tokens=256, see http://localhost:5947/runs and a:b@c. The password was reset."],
+    ["the state of a login", '{"password_reset":"sent","token_type":"bearer","next_page_token":"p2","password_changed":"yes"}'],
     ["code", 'client = OpenAI(api_key=key, password=None); label = n === 1 ? "token" : "tokens"'],
   ])("%s without a login is sent as it is", (_name, text) => {
     const { system, userData } = judgePrompt({ rubric: "x" }, text, text);
@@ -654,6 +655,17 @@ describe("an experiment at its limit", () => {
       if (never.context?.messages.status === "shed") seen.lostContext++;
     }
     expect(Math.min(...Object.values(seen))).toBeGreaterThan(4);
+  }, 120_000);
+  test("a long result goes back to the status that it replaced, and never makes a run larger than its limit", () => {
+    const run = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => call(`s${index}`, "short", text(3900), 2 + index)), call("p", "page", long(3000), 20));
+    const status = (value: Snapshot) => value.tools.map(tool => tool.result?.status);
+    expect(run.tools.map(tool => tool.result?.long)).toEqual([undefined, undefined, undefined, undefined, "shed", "shed", "truncated"]); expect(new Set(status(run))).toEqual(new Set(["available"]));
+    expect(status(withoutLongResults(run))).toEqual(["available", "available", "available", "available", "shed", "shed", "truncated"]);
+    const steps: CapturedSpan[] = [{ row: { id: "p" }, complete: true, output: long(3000), outputSource: "outputPayload", attributes: {}, ancestors: [] } as unknown as CapturedSpan], clean = (value: string) => ({ value, redacted: false, truncated: false });
+    for (const [filled, kept] of [[100_000, "available"], [L.MAX_SNAPSHOT_WITH_RESULTS - 10_000, "truncated"]] as const) {
+      const full = { ...withoutLongResults(run), input: "x".repeat(filled), tools: withoutLongResults(run).tools.slice(-1) };
+      expect([filled, addLongResults(full, steps, clean).tools[0].result?.status]).toEqual([filled, kept]);
+    }
   });
   test("context that no check reads yet stays while long results can still go", () => {
     const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
