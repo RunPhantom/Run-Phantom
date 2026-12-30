@@ -6,6 +6,7 @@ import { isToolName } from "../validation-primitives";
 import { compareExact, exactNumber, sumExact, toNumber, type ExactNumber } from "./exact-number";
 import { boundsLabel, oneOf, parseToolName, plural, refuse, shown } from "./parsing";
 import { holdsMask } from "./masks";
+import { ownInput } from "./own-input";
 import { callsBeyondDoubt, cite, countedOnce, evidenceLoss, toolInventory, type TimedCall } from "./tool-evidence";
 
 const MEASURES = ["modelCalls", "toolCalls", "sameCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
@@ -46,15 +47,6 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   return { status: "pass", reason: measured.sentence, ...outcome };
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const LANGCHAIN_FIELDS = ["input_str", "inputs", "tags", "metadata", "kwargs"];
-/** Some tracers wrap the input in facts about this one call, such as its ID and step number, so no two would ever be the same. */
-function ownInput(value: unknown): unknown {
-  if (!isObject(value)) return value;
-  if (typeof value.input_str === "string" && Object.keys(value).length === LANGCHAIN_FIELDS.length && LANGCHAIN_FIELDS.every(key => Object.hasOwn(value, key))) return value.inputs ?? value.input_str;
-  const { _meta, ...rest } = value;
-  return _meta === undefined ? value : rest;
-}
 const CALL_ID = /^(?:(?:lc_)?tool_?)?call_?id$|^tool_?use_?id$/i, CUT = /[[<(][^\])>]{0,40}\btruncated\b[^\])>]{0,40}[\])>]/i;
 /** Two inputs that look the same prove a repeat only if nothing in them was hidden or cut. */
 function isDoubtful(value: unknown): boolean {

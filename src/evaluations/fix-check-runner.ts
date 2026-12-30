@@ -246,7 +246,7 @@ export class FixCheckRunner {
     return this.#chosenStep(result, outputSpanId);
   }
   #chosenStep(result: CaseResult, outputSpanId: string | null): string | null {
-    if (outputSpanId !== null && result.case.rules.some(rule => !["tools", "toolCount", "toolArgument", "budget", "errors", "calls", "limit", "reported"].includes(rule.kind))) {
+    if (outputSpanId !== null && result.case.rules.some(rule => !["tools", "toolCount", "toolArgument", "budget", "errors", "calls", "limit", "toolInput", "reported"].includes(rule.kind))) {
       let own: string | null = null;
       try { own = loadSnapshot(result.runId).output.spanId; } catch { /* Then it is not the same step either. */ }
       if (own !== outputSpanId) return "The response of this run was chosen by hand. Run Phantom cannot find the same step in a new run.";

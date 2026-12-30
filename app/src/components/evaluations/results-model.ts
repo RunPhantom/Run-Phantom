@@ -8,7 +8,7 @@ export const GROUP_LABELS: Readonly<Record<CheckGroup, string>> = { response: "R
 
 export function checkGroup(rule: Rule | undefined): CheckGroup {
   switch (rule?.kind) {
-    case "tools": case "toolCount": case "toolArgument": case "calls": return "tools";
+    case "tools": case "toolCount": case "toolArgument": case "calls": case "toolInput": return "tools";
     case "budget": case "errors": case "limit": return "limits";
     case "rubric": return "judge";
     case "reported": return "code";

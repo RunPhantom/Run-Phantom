@@ -6,11 +6,12 @@ import { JudgeForm } from "./judge";
 import { limitForm } from "./limit";
 import { reportedForm } from "./reported";
 import { shapeForm } from "./shape";
+import { toolInputForm } from "./tool-input";
 import { CountForm, ToolsForm } from "./tools";
 import { valueForm } from "./value";
 
 export const RULE_FORMS: { readonly [K in NewCodeRule["kind"]]: RuleForm<K> } = {
-  calls: callsForm, value: valueForm, shape: shapeForm, limit: limitForm, reported: reportedForm,
+  calls: callsForm, value: valueForm, shape: shapeForm, limit: limitForm, toolInput: toolInputForm, reported: reportedForm,
 };
 /** The form for an expanded rule. A check for valid JSON has nothing to fill in. */
 export function formFor(rule: Rule): ComponentType<RuleFormProps> | null {

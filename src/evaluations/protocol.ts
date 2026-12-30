@@ -1,4 +1,5 @@
 import type { CapturedAgentDefinitions } from "../agent-definitions-protocol";
+import type { SchemaVerdict } from "./json-schema";
 /** Versioned evaluation contracts. Independent implementation of the documented research concepts. */
 export const EVALUATION_VERSION = 1 as const;
 export const SNAPSHOT_VERSION = 1 as const;
@@ -40,6 +41,8 @@ export type ValueTest =
   | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
   | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "pattern"; pattern: string; ignoreCase?: true }
+  /** `min` is a percentage. It counts common words in the same order, so two texts can be close and still say the opposite. */
+  | { is: "similar"; text: string; min: number }
   | { is: "atLeast" | "atMost"; number: number }
   | { is: "between"; min: number; max: number }
   | { is: "length"; min?: number; max?: number }
@@ -59,6 +62,8 @@ export interface LimitRule {
   kind: "limit"; measure: "modelCalls" | "toolCalls" | "sameCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
   tool?: string; min?: number; max?: number;
 }
+/** Every call of the tool, or of any tool, has an input that fits what the model was told about it. */
+export interface ToolInputRule { kind: "toolInput"; tool?: string }
 export interface ReportedRule { kind: "reported"; name: string; minScore?: number; checkerVersion?: string }
 /** A rule without `evidence`, `requirements` or `local` is byte-identical to one saved before they existed. */
 export interface RubricRule {
@@ -69,7 +74,7 @@ export interface RubricRule {
   /** Left out, a reasoning model uses medium. */
   reasoning?: "low";
 }
-export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ReportedRule;
+export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ToolInputRule | ReportedRule;
 export type Rule =
   | { kind: "output"; operation: "equals" | "contains" | "notContains"; value: string }
   | { kind: "json" }
@@ -200,8 +205,12 @@ export interface Snapshot {
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string;
+    /** Whether the input that the model asked for fits what a model call of this run declared for the tool. Absent when no call declared it, or when no check needed it. */
+    declared?: SchemaVerdict;
     /** The step did not end in an error, but it recorded an exception or an error type. */
     problem?: true }>;
+  /** Requests of the model that no step certainly belongs to, if they do not fit what was declared or could not be compared. */
+  otherRequests?: Array<{ spanId: string; name: string; declared: SchemaVerdict }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];

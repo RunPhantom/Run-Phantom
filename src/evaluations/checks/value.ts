@@ -7,6 +7,7 @@ import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
 import { holdsMask } from "./masks";
 import { comparable, nearMiss, plainTypography, searchInside, type Found, type SearchOptions } from "./text-search";
+import { similarity, wordsOf } from "./text-similarity";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -50,6 +51,12 @@ function parseTest(value: unknown): ValueTest {
       if (!parsed.ok) return refuse(parsed.reason);
       if (parsed.parts.every(part => "slot" in part && part.slot === "any")) return refuse("This pattern matches any text, so it could never fail");
       return { is: "pattern", pattern, ...ignoreCase() };
+    }
+    case "similar": {
+      allow("text", "min");
+      const wanted = text(), min = finite(test.min, "min");
+      if (!wordsOf(wanted).length) return refuse("This text has no words to compare");
+      return min >= 1 && min <= 100 ? { is: "similar", text: wanted, min } : refuse("min must be a percentage from 1 to 100");
     }
     case "atLeast": case "atMost": allow("number"); return { is: test.is, number: finite(test.number, "number") };
     case "between": {
@@ -121,6 +128,14 @@ function judgeLength(test: Extract<ValueTest, { is: "length" }>, value: unknown)
   return test.max !== undefined && length > test.max ? fail(`${has} The maximum is ${test.max}.`) : pass;
 }
 
+function judgeSimilar(test: Extract<ValueTest, { is: "similar" }>, value: string): Judgement {
+  const share = similarity(value, test.text);
+  if (share === null) return { status: "inconclusive", reason: "The texts are too long to compare." };
+  // Rounded down, so that the shown number never reaches a minimum that was missed.
+  const reason = `The texts are ${Math.floor(share)}% alike. The minimum is ${test.min}%.`;
+  return share >= test.min ? { status: "pass", reason } : fail(reason);
+}
+
 const spelled = (value: unknown) => typeof value === "string" ? oneSpelling(value) : value;
 
 /** A mask can hide the text that decides. Only text that is plainly there decides on its own. */
@@ -151,6 +166,7 @@ function judgeVisible(test: ValueTest, value: unknown, fromResponse: boolean): J
     }
     // A blank reply was captured, but it answers nothing.
     case "exists": return fromResponse && typeof value === "string" && !value.trim() ? fail("The response is empty.") : pass;
+    case "similar": return typeof value === "string" ? judgeSimilar(test, value) : fail(`The value is ${typeWord(value)}, not text.`);
     default: return typeof value === "string" ? judgeText(test, value) : fail(`The value is ${typeWord(value)}, not text.`);
   }
 }
@@ -180,6 +196,7 @@ function testLabel(test: ValueTest): string {
     case "endsWith": return `ends with ${quoted(test.text)}${noCase}`;
     case "containsAny": return `contains any of ${test.texts.map(quoted).join(", ")}${noCase}`;
     case "pattern": return `matches the pattern ${quoted(test.pattern)}${noCase}`;
+    case "similar": return `is at least ${test.min}% like ${quoted(test.text)}`;
     case "atLeast": return `is at least ${test.number}`;
     case "atMost": return `is at most ${test.number}`;
     case "between": return `is between ${test.min} and ${test.max}`;
@@ -209,6 +226,7 @@ export const valueCheck: CheckModule<ValueRule> = {
       test({ enum: ["contains", "notContains"] }, { text, ignoreCase, wholeWords, ignoreTypography }, ["text"]), test({ enum: ["startsWith", "endsWith"] }, { text, ignoreCase, ignoreTypography }, ["text"]),
       test({ const: "containsAny" }, { texts: { type: "array", minItems: 1, maxItems: VALUE_LIMITS.MAX_CHOICES, items: text }, ignoreCase, wholeWords, ignoreTypography }, ["texts"]),
       test({ const: "pattern" }, { pattern: { type: "string", minLength: 1, maxLength: PATTERN_LIMITS.MAX_CHARACTERS, description: "Must match the whole text. Slots: {number}, {integer}, {word}, {space}, {any}. Write {{ and }} for braces." }, ignoreCase }, ["pattern"]),
+      test({ const: "similar" }, { text, min: { type: "number", minimum: 1, maximum: 100, description: "Percentage of common words in the same order. Two texts can be close and still say the opposite." } }),
       test({ enum: ["atLeast", "atMost"] }, { number: { type: "number" } }), test({ const: "between" }, { min: { type: "number" }, max: { type: "number" } }),
       test({ const: "length" }, { min: whole, max: whole }, []), test({ const: "type" }, { type: { enum: JSON_TYPES } }), test({ const: "exists" }),
     ] },

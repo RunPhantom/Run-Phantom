@@ -49,7 +49,7 @@ const plural = (count: number, one: string) => `${count} ${count === 1 ? one : `
 
 /** True when a check that names one step means that this step is wrong. Others, such as "tools", list every step they looked at. */
 function blamesItsStep(rule: Rule): boolean {
-  return rule.kind === "calls" || rule.kind === "value" || rule.kind === "shape" || rule.kind === "toolArgument" || rule.kind === "limit" && rule.measure === "toolTimeSlowestMs";
+  return rule.kind === "calls" || rule.kind === "value" || rule.kind === "shape" || rule.kind === "toolArgument" || rule.kind === "toolInput" || rule.kind === "limit" && rule.measure === "toolTimeSlowestMs";
 }
 /** The one tool step that a failed check blames, or null. */
 export function blamedStep(result: CaseResult, index: number): CaseResult["snapshot"]["tools"][number] | null {

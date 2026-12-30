@@ -49,6 +49,7 @@ function newSentence(rule: NewCodeRule): string {
       sameCalls: "", toolTimeTotalMs: `${tool ? `All ${tool} calls` : "All tool calls"} together take ${bounds} ms`, toolTimeSlowestMs: `The slowest ${tool ?? "tool"} call takes ${bounds} ms` }[measure];
   }
   if (rule.kind === "reported") return `Your own check ${rule.name} passes${rule.minScore === undefined ? "" : ` with a score of at least ${rule.minScore}`}`;
+  if (rule.kind === "toolInput") return `Every ${rule.tool ? `call of ${rule.tool}` : "tool call"} fits what the tool declares`;
   return checkFor(rule.kind).label(rule);
 }
 
@@ -56,7 +57,7 @@ const isShort = (value: unknown) => value !== null && value !== undefined && (ty
 /** The reason, plus the recorded value when it helps. The value never reaches a report, so only the app says it. */
 export function explainCheck(rule: Rule, { status, reason, actual, expected }: Pick<RuleResult, "status" | "reason" | "actual" | "expected">): string {
   if (status !== "fail") return reason;
-  if (rule.kind === "reported" || rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "budget" || rule.kind === "errors" || rule.kind === "limit" || rule.kind === "json" || rule.kind === "rubric") {
+  if (rule.kind === "reported" || rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "budget" || rule.kind === "errors" || rule.kind === "limit" || rule.kind === "toolInput" || rule.kind === "json" || rule.kind === "rubric") {
     const said = rule.kind === "reported" && actual && typeof actual === "object" && "reason" in actual ? actual.reason : null;
     return typeof said === "string" ? `${reason} It said ${quote(said)}.` : reason;
   }
@@ -117,7 +118,7 @@ function missingTest(test: ValueRule["test"]): string | null {
   if (test.is === "pattern" && !test.pattern.trim()) return "Enter a pattern.";
   if (test.is === "equals" && test.value === undefined) return "Enter the expected value.";
   if (test.is === "oneOf" && (!test.values.length || test.values.includes(undefined))) return "Enter every expected value or remove the empty ones.";
-  const numbers = test.is === "atLeast" || test.is === "atMost" ? [test.number] : test.is === "between" ? [test.min, test.max] : [];
+  const numbers = test.is === "atLeast" || test.is === "atMost" ? [test.number] : test.is === "between" ? [test.min, test.max] : test.is === "similar" ? [test.min] : [];
   if (numbers.some(value => typeof value !== "number" || !Number.isFinite(value))) return "Enter a number.";
   return test.is === "length" && test.min === undefined && test.max === undefined ? "Enter a length." : null;
 }

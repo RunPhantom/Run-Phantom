@@ -7,7 +7,7 @@ import { FormGrid, ListField, NumberField, SuggestField, ToolField, ValueField, 
 
 type Is = ValueTest["is"];
 const TESTS: Array<[Is, string]> = [["contains", "contains"], ["notContains", "does not contain"], ["equals", "is exactly"], ["containsAny", "contains any of"], ["oneOf", "is one of"], ["startsWith", "starts with"], ["endsWith", "ends with"],
-  ["pattern", "matches a pattern"], ["atLeast", "is at least"], ["atMost", "is at most"], ["between", "is between"], ["length", "has a length"], ["type", "has the type"], ["exists", "exists"]];
+  ["pattern", "matches a pattern"], ["similar", "is similar to"], ["atLeast", "is at least"], ["atMost", "is at most"], ["between", "is between"], ["length", "has a length"], ["type", "has the type"], ["exists", "exists"]];
 const NEED_JSON: readonly Is[] = ["atLeast", "atMost", "between", "type"];
 const TYPES = [["string", "text"], ["number", "a number"], ["integer", "a whole number"], ["boolean", "true or false"], ["null", "null"], ["array", "a list"], ["object", "an object"]] as const;
 const blank = undefined as unknown;
@@ -23,6 +23,7 @@ function newTest(is: Is, before: ValueTest): ValueTest {
     case "startsWith": case "endsWith": return { is, text, ...style };
     case "containsAny": return { is, texts: texts.length ? texts : [""], ...search };
     case "pattern": return { is, pattern: text.replace(/[{}]/g, "$&$&"), ...fold };
+    case "similar": return { is, text, min: 80 };
     case "equals": return { is, value: text || blank };
     case "oneOf": return { is, values: values.length ? [...values] : [blank] };
     case "atLeast": case "atMost": return { is, number: blank as number };
@@ -86,16 +87,17 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
       : <div className="check-wide"><ValueField label="Expected value" value={test.value} parse={parseUniqueJsonEvidence} onChange={value => change({ value })} /></div>)}
     {test.is === "oneOf" && <ListField key={`${test.is}-${from.in === "response"}`} label="Expected value" hint="Any one of them is enough." values={test.values} blank={blank} max={VALUE_LIMITS.MAX_CHOICES} onChange={values => change({ values })}>
       {(value, label, set) => from.in === "response" && isText(value) ? <TextArea label={label} value={value ?? ""} onChange={set} /> : <ValueField label={label} typeLabel={`Type of ${label.toLowerCase()}`} value={value} parse={parseUniqueJsonEvidence} onChange={set} />}</ListField>}
+    {test.is === "similar" && <NumberField label="Lowest similarity in percent" min={1} step="1" value={test.min} onChange={min => change({ min })} hint="Counts common words in the same order. Signs and symbols do not count, so “-5” is like “5”. One changed amount or “not” hardly changes the number, so add a check for what has to be right." />}
     {(test.is === "atLeast" || test.is === "atMost") && <NumberField key={test.is} label="Number" value={test.number} onChange={value => change({ number: value })} />}
     {test.is === "between" && <><NumberField label="From" value={test.min} onChange={min => change({ min })} /><NumberField label="To" value={test.max} onChange={max => change({ max })} /></>}
     {test.is === "length" && <><NumberField label="At least" min={0} step="1" value={test.min} onChange={min => set({ test: bounds(min, test.max) })} /><NumberField label="At most" min={0} step="1" value={test.max} onChange={max => set({ test: bounds(test.min, max) })} /></>}
     {test.is === "type" && <label className="check-field"><span className="rp-field-label">Type</span><Select value={test.type} onChange={event => change({ type: event.target.value })}>{TYPES.map(([type, label]) => <option key={type} value={type}>{label}</option>)}</Select></label>}
-    {("text" in test || "texts" in test || test.is === "pattern") && <label className="check-toggle check-wide"><input type="checkbox" checked={!test.ignoreCase} onChange={event => {
+    {(("text" in test && test.is !== "similar") || "texts" in test || test.is === "pattern") && <label className="check-toggle check-wide"><input type="checkbox" checked={!test.ignoreCase} onChange={event => {
       const { ignoreCase: _off, ...rest } = test;
       set({ test: (event.target.checked ? rest : { ...rest, ignoreCase: true }) as ValueTest });
     }} />Match upper and lower case</label>}
     {(test.is === "contains" || test.is === "notContains" || test.is === "containsAny") && <Option name="wholeWords" test={test} onChange={next => set({ test: next })}>Whole words and numbers only, so 4 is not found in 14</Option>}
-    {("text" in test || "texts" in test) && <Option name="ignoreTypography" test={test} onChange={next => set({ test: next })}>Treat curly quotes and long dashes like plain ones</Option>}
+    {(("text" in test && test.is !== "similar") || "texts" in test) && <Option name="ignoreTypography" test={test} onChange={next => set({ test: next })}>Treat curly quotes and long dashes like plain ones</Option>}
   </FormGrid>;
 }
 function Option({ name, test, onChange, children }: { name: "wholeWords" | "ignoreTypography"; test: ValueTest; onChange: (test: ValueTest) => void; children: string }) {

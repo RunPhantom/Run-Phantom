@@ -13,7 +13,7 @@ import { COST_LIMIT_REACHED } from "./judge-consent";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
-import { fitSnapshotExtras } from "./snapshot-extras";
+import { addDeclared, fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { hasAdditions } from "./batch-fold";
 import { isSame, restoredCases, revisionChanges } from "./revision-changes";
@@ -66,6 +66,7 @@ export function aggregate(experiment: Experiment): void {
 }
 /** Every place that pairs saved evidence with a case builds the row here, so that a changed input is never overlooked. */
 export function pendingCase(item: DatasetCase, runId: string, snapshot: Snapshot): CaseResult {
+  addDeclared(snapshot, item.rules.some(rule => rule.kind === "toolInput"));
   const inputMatch = item.input === null || snapshot.input === null ? "unavailable" as const :
     normalizeEvaluationInput(item.input) === normalizeEvaluationInput(snapshot.input) ? "match" as const : "mismatch" as const;
   return { caseId: item.id, caseName: item.name, runId, inputMatch, status: "inconclusive",

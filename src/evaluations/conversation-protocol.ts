@@ -88,7 +88,7 @@ function within(value: unknown, label: string, min: number, max: number): number
 function noticesActions(rule: Rule): boolean {
   if (rule.kind === "budget") return rule.metric === "toolCalls" && rule.max === 0;
   if (rule.kind === "limit") return rule.measure === "toolCalls" && rule.max === 0;
-  return rule.kind !== "errors" && rule.kind !== "json" && rule.kind !== "shape";
+  return rule.kind !== "errors" && rule.kind !== "json" && rule.kind !== "shape" && rule.kind !== "toolInput";
 }
 /** Why a play under pressure could pass without showing anything, or null. The form asks this too. */
 export function pressureProblem(everyTurnRules: readonly Rule[], maxTurns: number): string | null {

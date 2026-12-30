@@ -4,6 +4,7 @@ import { sanitizeWithReport } from "../verification/serialization";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
+import type { SchemaVerdict } from "./json-schema";
 import { forbidsText } from "./checks/absent-text";
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
@@ -11,6 +12,9 @@ import { responseIdOf } from "../pricing/repeated-calls";
 import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
+import { compareWithDeclared } from "./declared-input";
+import { readRequests } from "./run-review/conversation";
+import { modelEvents } from "./tool-requests";
 
 export const SNAPSHOT_EXTRAS_READY = true;
 const encoder = new TextEncoder();
@@ -72,8 +76,30 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
     if (cost(result) > room) continue;
     tool.result = result; room -= cost(result);
   }
+  uncompared.set(snapshot.tools, target => compareDeclared(target, spans, clean));
   return snapshot;
 }
+
+/** Comparing takes too long to do for every run that somebody opens, so it waits here until a check asks. */
+const uncompared = new WeakMap<Snapshot["tools"], (snapshot: Snapshot) => void>();
+/** Has to run before a snapshot is judged or saved. It lets go of the trace, so a later call changes nothing. */
+export function addDeclared(snapshot: Snapshot, isNeeded: boolean): void {
+  const compare = uncompared.get(snapshot.tools);
+  uncompared.delete(snapshot.tools);
+  if (isNeeded) compare?.(snapshot);
+}
+function compareDeclared(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText): void {
+  const ids = new Map(spans.map(({ row, attributes }) => [row.id, stepCallId(attributes)]));
+  const requests = spans.flatMap(({ row, attributes, output }) => row.span_type === "LLM_GENERATION" && attributes
+    ? readRequests(attributes, output, modelEvents(receiptOf(row))?.events ?? []).map(({ id, ...request }) => ({ ...request, id: callId(id), spanId: row.id })) : []);
+  const found = compareWithDeclared(snapshot.tools.map(tool => ({ tool, id: ids.get(tool.spanId) ?? ids.get(tool.sameCallAs ?? "") ?? null })), requests, spans.map(({ attributes }) => attributes));
+  const safe = (verdict: SchemaVerdict): SchemaVerdict => verdict.fits !== "no" ? verdict : { fits: "no", problems: verdict.problems.map(problem => clean(problem).value ?? "A field with a masked name does not fit") };
+  for (const [tool, verdict] of found.steps) tool.declared = safe(verdict);
+  if (found.requests.length) snapshot.otherRequests = found.requests.map(({ declared, ...request }) => ({ ...request, declared: safe(declared) }));
+  // A part of the verdicts could pass a run that another part would fail.
+  if (size(snapshot) > L.MAX_SNAPSHOT) dropDeclared(snapshot);
+}
+const dropDeclared = (snapshot: Snapshot) => { delete snapshot.otherRequests; for (const tool of snapshot.tools) delete tool.declared; };
 
 function keepEarlierText(snapshot: Snapshot, { complete, items }: NonNullable<Snapshot["earlierText"]>, limit: number): void {
   const kept = snapshot.earlierText = { complete, items: [...items] };
@@ -83,8 +109,9 @@ function keepEarlierText(snapshot: Snapshot, { complete, items }: NonNullable<Sn
 }
 
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
+const stepCallId = (attributes: CapturedSpan["attributes"]) => callId(...CALL_IDS.map(key => attributes?.[key]));
 function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: number): void {
-  const first = new Map<string, Snapshot["tools"]>(), ids = new Map(spans.map(({ row, attributes }) => [row.id, callId(...CALL_IDS.map(key => attributes?.[key]))]));
+  const first = new Map<string, Snapshot["tools"]>(), ids = new Map(spans.map(({ row, attributes }) => [row.id, stepCallId(attributes)]));
   for (const tool of snapshot.tools) {
     const id = ids.get(tool.spanId), { startedAt, endedAt } = tool;
     if (!id || startedAt === null || endedAt === null) continue;
@@ -252,7 +279,7 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   };
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
-  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };

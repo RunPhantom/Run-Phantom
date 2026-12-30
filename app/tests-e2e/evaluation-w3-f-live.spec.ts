@@ -203,3 +203,41 @@ test("live checks: a check that asks a model needs a share, a limit and a yes, a
   await check.getByRole("button", { name: "Edit Polite answers" }).click();
   await expect(page.getByRole("dialog", { name: "Edit live check" }).getByRole("checkbox", { name: /Send .* to OpenAI/ })).toBeChecked();
 });
+
+test("live checks: a check on declared tool input is added without filling anything in", async ({ page, request, runPhantom: { url } }) => {
+  await captureLive(request, url, [{ id: "plain" }]);
+  await page.goto(live(url));
+  await page.getByRole("button", { name: "New live check" }).click();
+  const dialog = page.getByRole("dialog", { name: "New live check" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Tool calls are valid");
+  await dialog.getByRole("button", { name: "Remove" }).or(dialog.getByRole("button", { name: /^Remove/ })).first().click();
+  await dialog.getByRole("button", { name: "Add a check" }).click();
+  const picker = page.getByRole("dialog", { name: "Add a check" });
+  await page.keyboard.type("schema tool");
+  await picker.getByRole("button", { name: /Tool calls fit what the tool declares/ }).click();
+  await dialog.getByRole("button", { name: "Try it on the last 100 runs" }).click();
+  await expect(dialog.getByRole("status").last()).toContainText("Of the last 1 run: 0 pass, 0 fail");
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card(page, "Tool calls are valid")).toContainText("Every tool call fits what the tool declares");
+  const [saved] = await (await request.get(`${url}/api/evaluations/standing-checks`)).json() as StandingCheck[];
+  expect(saved.rules).toEqual([{ kind: "toolInput" }]);
+});
+
+test("live checks: similar text is compared in percent, and an empty text cannot be saved", async ({ page, request, runPhantom: { url } }) => {
+  await captureLive(request, url, [{ id: "plain" }]);
+  await page.goto(live(url));
+  await page.getByRole("button", { name: "New live check" }).click();
+  const dialog = page.getByRole("dialog", { name: "New live check" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Close to the reference");
+  await dialog.getByRole("button", { name: "Add a check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /similar to some text/ }).click();
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog).toContainText("Enter the text to look for.");
+  await dialog.getByLabel("Text", { exact: true }).fill("Your refund is on its way.");
+  await dialog.getByLabel("Lowest similarity in percent").fill("70");
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog).toHaveCount(0);
+  const [saved] = await (await request.get(`${url}/api/evaluations/standing-checks`)).json() as StandingCheck[];
+  expect(saved.rules).toContainEqual({ kind: "value", from: { in: "response" }, test: { is: "similar", text: "Your refund is on its way.", min: 70 } });
+});
