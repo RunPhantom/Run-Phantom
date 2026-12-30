@@ -441,6 +441,9 @@ function scrubNamedFields(text: string): string {
 /** The name and password in an address of any kind, such as that of a database. A number and a slash are a port. */
 const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
 
+/** Passwords and keys that a text names itself: a field, a variable or the login in an address. */
+export const scrubLogins = (text: string): string => scrubNamedFields(text).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
+
 /**
  * Free-text credential scrub shared by team ingest and the provider summary
  * excerpt: known secret shapes, sensitive URL parts, auth schemes and
@@ -453,6 +456,6 @@ export function scrubSecretText(text: string): string {
   let safe = text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE).replace(/[A-Za-z0-9_.-]+/g, token => token.length > 256 && token.includes("eyJ") ? "[UNAVAILABLE]" : scrubKnownSecrets(token));
   safe = safe.replace(/\b(?:https?|wss?):\/\/[^\s<>"']+/gi, url => redactUrl(url, defaultIsSensitiveKey));
   safe = safe.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]{8,}/gi, "[REDACTED]");
-  safe = scrubNamedFields(safe).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
+  safe = scrubLogins(safe);
   return safe.replace(/\b(?:authorization|proxy-authorization|x-api-key|api[_-]?key|password|cookie|set-cookie)\s*[:=]\s*[^\r\n,;]+/gi, "[REDACTED]");
 }

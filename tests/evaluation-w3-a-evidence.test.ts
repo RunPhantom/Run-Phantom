@@ -8,7 +8,7 @@ import express from "express";
 import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
-import { judgeEvidence } from "../src/evaluations/judge-request";
+import { judgeEvidence, judgePrompt, requirementsRequest, scoreRequest } from "../src/evaluations/judge-request";
 import { loadSnapshot } from "../src/evaluations/loader";
 import { EVALUATION_LIMITS as L, type Experiment, type Rule, type RuleResult, type Snapshot } from "../src/evaluations/protocol";
 import { evaluationReportJUnit } from "../src/evaluations/report";
@@ -494,6 +494,29 @@ describe("evidence that looks whole but is not", () => {
   test("an order failure names two calls that were made", () => {
     const asked = model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c9","toolName":"b","input":"{}"}]' }), step = (name: string, start: number): Step => ({ ...refund(name, {}, {}, { start, end: start + 5 }), attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.arguments": "{}" } });
     expect(grade({ kind: "tools", operation: "sequence", names: ["a", "b", "c"] }, agent(), asked, step("c", 10), step("a", 20))).toMatchObject({ status: "fail", reason: "c came before a.", redacted: false });
+  });
+});
+
+describe("a login inside a text", () => {
+  const secret = ["Tr0ub4dor", "-synthetic"].join(""), address = ["postgres:", "//bob", `:${secret}`, "@db.example/x"].join("");
+  test.each([
+    ["JSON written into a text", JSON.stringify({ user: "bob", password: secret })], ["a database address", `Use ${address} now`],
+    ["a login after a long page", `${"word ".repeat(2500)}${address}`],
+  ])("%s never reaches a judge, and the rest does", (_name, text) => {
+    const rule = { kind: "rubric", provider: "openai", model: "gpt-5.4-mini", rubric: "Right", threshold: 1, requirements: [{ id: "a", text: "Right" }], evidence: { toolPath: true, toolResults: true } } as const;
+    const run = snapshot({ ...agent(), attributes: { ...agent().attributes, "runphantom.output": `${REPLY} ${text.slice(-200)}` } }, model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "fetch", arguments: { note: text.slice(-200) } }] }]) }, { start: 1, end: 2 }),
+      { id: "t", start: 3, end: 4, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.arguments": JSON.stringify({ note: text.slice(-200) }), "gen_ai.tool.call.result": JSON.stringify([{ type: "text", text: `Page 7. ${text}` }]) } }, model("last", SAID, { start: 5, end: 9 }));
+    const evidence = judgeEvidence(rule, run, INPUT);
+    if (evidence.gap !== null) throw new Error(evidence.gap);
+    for (const { body, system } of [requirementsRequest(rule, evidence), scoreRequest(rule, INPUT, run.output.value!, [text])]) {
+      expect(JSON.stringify(body)).not.toContain(secret); expect(JSON.stringify(body)).toContain("[REDACTED]");
+      if (system.includes("R1:")) { expect(system).toContain("hides a value that was really there"); expect(JSON.stringify(body)).toContain("Page 7."); }
+    }
+    expect(run.output.value).toContain(secret);
+  });
+  test("a text without a login is sent as it is", () => {
+    const text = "Set max_tokens=256, see http://localhost:5947/runs and a:b@c. The password was reset.";
+    expect(JSON.parse(judgePrompt({ rubric: "x" }, text, text).userData)).toEqual({ referenceInput: text, candidateOutput: text });
   });
 });
 

@@ -2,6 +2,7 @@ import { ADAPTIVE_THINKING, comparisonModelSettings } from "../prompts/compariso
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
+import { scrubLogins } from "../verification/redaction";
 import { stepsConfirmed } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
@@ -38,11 +39,18 @@ const EARLIER_NOTE = "earlierMessages lists texts that the agent wrote to its us
 export function judgePrompt(rule: Pick<RubricRule, "rubric">, referenceInput: string, candidateOutput: string, earlierMessages: readonly string[] = []) {
   return {
     system: `${instructions}${earlierMessages.length ? `\n${EARLIER_NOTE}` : ""}\n\nScoring rubric:\n${rule.rubric}`,
-    userData: JSON.stringify({ referenceInput, ...(earlierMessages.length ? { earlierMessages } : {}), candidateOutput }),
+    userData: JSON.stringify(withoutLogins({ referenceInput, ...(earlierMessages.length ? { earlierMessages } : {}), candidateOutput })),
   };
 }
 /** What the user read before the last reply. A text that may never have reached the user is left out. */
 export const earlierMessages = ({ earlierText }: Snapshot): string[] => earlierText?.items.flatMap(({ text, unsure }) => unsure ? [] : [text]) ?? [];
+
+/** Checks on this computer may read a login inside a text. A provider gets a mask, and the judge is told what a mask means. */
+function withoutLogins<T>(value: T): T {
+  if (typeof value === "string") return scrubLogins(value) as T;
+  if (Array.isArray(value)) return value.map(withoutLogins) as T;
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item)])) as T : value;
+}
 
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
@@ -171,10 +179,10 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
   }
   add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);
-  return { gap: null, spans, systemPrompt, side: [...messages?.later ?? [], ...written].some(message => message.side), ...(earlierText?.complete === false ? { partial: true as const } : {}), record: {
+  return { gap: null, spans, systemPrompt, side: [...messages?.later ?? [], ...written].some(message => message.side), ...(earlierText?.complete === false ? { partial: true as const } : {}), record: withoutLogins({
     ...(systemPrompt ? { instructions: prompt.values.length === 1 ? prompt.values[0] : prompt.values } : {}),
     request: input, steps, reply: snapshot.output.value, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
-  } };
+  }) };
 }
 
 function judgementSchema(count: number) {
