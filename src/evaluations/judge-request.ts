@@ -3,6 +3,7 @@ import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evide
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
 import { scrubLogins } from "../verification/redaction";
+import { WITHHELD } from "./run-review/private";
 import { stepsConfirmed } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
@@ -47,7 +48,8 @@ export const earlierMessages = ({ earlierText }: Snapshot): string[] => earlierT
 
 /** Checks on this computer may read a login inside a text. A provider gets a mask, and the judge is told what a mask means. */
 function withoutLogins<T>(value: T): T {
-  if (typeof value === "string") return scrubLogins(value) as T;
+  // A run review has put its own note where it hid a value, and the note says more than a mask.
+  if (typeof value === "string") return value.split(WITHHELD).map(scrubLogins).join(WITHHELD) as T;
   if (Array.isArray(value)) return value.map(withoutLogins) as T;
   return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item)])) as T : value;
 }

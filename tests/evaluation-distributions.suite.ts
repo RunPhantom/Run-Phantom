@@ -1,3 +1,4 @@
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -95,7 +96,7 @@ describe("bounded frozen distribution storage",()=>{
   });
   test("aggregate and individual UTF8 bounds precede materialization and JSON parsing",()=>{
     for(const id of ["a","b","c"])insertExperiment(distributionExperiment(id),id);
-    const db=getDrizzleDb().$client;
+    const db=getDrizzleDb().$client;skipDiskFlushes(db);
     for(const [ids,bytes,expected] of [[ ["a"],4*1024*1024+1,"4 MiB"],[["a","b","c"],Math.ceil(64*1024*1024/3),"64 MiB"]] as const){
       const invalid="界".repeat(Math.ceil(bytes/3));db.query("UPDATE evaluation_experiments SET data=?").run(invalid);
       const parse=spyOn(JSON,"parse");let consumed=0;
@@ -104,6 +105,7 @@ describe("bounded frozen distribution storage",()=>{
   });
   test("exact UTF8 admission permits 4 MiB rows and 64 MiB selections, then refuses one extra byte",()=>{
     const values=Array.from({length:16},(_,index)=>distributionExperiment(String.fromCharCode(97+index))),ids=values.map(value=>value.id);
+    skipDiskFlushes(getDrizzleDb().$client);
     for(const value of values){
       insertExperiment(value,value.id);
       const base=JSON.stringify({...value,padding:"界\u0000\ud800"});
