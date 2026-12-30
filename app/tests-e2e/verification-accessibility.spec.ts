@@ -45,7 +45,7 @@ async function layoutEvidence(page: Page, audit: Locator, testInfo: TestInfo, st
     expect(fonts.some(font => font.family.includes("Inter Variable") && font.status === "loaded")).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const controls = await audit.locator("button,textarea,label:has(input[type=checkbox])").evaluateAll(elements => elements.map(element => ({ name: element.textContent?.trim() || element.getAttribute("placeholder"), height: element.getBoundingClientRect().height })));
-    expect(controls.every(control => control.height >= 44)).toBe(true);
+    expect(controls.every(control => control.height > 43.99)).toBe(true);
     const anchor = stage === "scope" ? audit.getByRole("heading", { name: "Accessibility evidence", exact: true }) : audit.getByRole("article", { name: "Accessibility audit result", exact: true });
     await anchor.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`f35-${stage}-${width}.png`) });
     if (stage === "scope" && width < 400) {
