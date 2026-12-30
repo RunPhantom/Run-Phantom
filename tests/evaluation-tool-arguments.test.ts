@@ -110,11 +110,16 @@ describe("deterministic tool argument expectations", () => {
     expect(evaluateRule(args("all", { path: "", equals: {} }), snapshotRun(run, [root, reply, call("empty-object", "{}")])).status).toBe("pass");
   });
   test("lossy numeric and bounded serialization never become known JSON values after persistence", () => {
-    for (const input of ['{"customer":{"id":1e400}}', '{"customer":{"id":-1e400}}', '{"customer":{"id":' + JSON.stringify(Array.from({ length: 101 }, () => 1)) + '}}']) {
+    for (const input of ['{"customer":{"id":1e400}}', '{"customer":{"id":-1e400}}', '{"customer":{"id":' + JSON.stringify(Array.from({ length: 5000 }, () => 1)) + '}}']) {
       const snapshot = JSON.parse(JSON.stringify(snapshotRun(run, [root, reply, call("lossy", input)])));
       expect(snapshot.tools[0].arguments.status).toBe("truncated");
       expect(evaluateRule(args("all", { equals: null }), snapshot).status).toBe("inconclusive");
     }
+  });
+  test("a list of more than 100 entries is compared to its end", () => {
+    const list = Array.from({ length: 101 }, (_, index) => index), snapshot = snapshotRun(run, [root, reply, call("long", JSON.stringify({ customer: { id: list } }))]);
+    expect(evaluateRule(args("all", { equals: list }), snapshot).status).toBe("pass");
+    expect(evaluateRule(args("all", { equals: [...list.slice(0, -1), 0] }), snapshot).status).toBe("fail");
   });
   test("captured rounded or underflowing numeric literals cannot pass their rounded expectation", () => {
     for (const token of ["9007199254740993", "-9007199254740993", "1e-400", "-1e-400", "0.100000000000000005", "3e-324", "1.7976931348623158e308"]) {

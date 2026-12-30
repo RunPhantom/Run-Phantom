@@ -1,4 +1,5 @@
 import { redactText, sanitizeWithReport } from "../verification/serialization";
+import { STEP_VALUE_LIMITS } from "./snapshot-text";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE } from "./protocol";
 
 export class EvaluationError extends Error {
@@ -65,7 +66,7 @@ function safeJson(value: unknown, depth = 0, budget = { nodes: 0 }): void {
 export function expectation(value: unknown): void {
   safeJson(value);
   if (JSON.stringify(value).length > L.MAX_EXPECTED) error("expected value exceeds its size limit");
-  const safe = sanitizeWithReport(value);
+  const safe = sanitizeWithReport(value, { limits: STEP_VALUE_LIMITS });
   if (safe.redacted || safe.truncation || UNAVAILABLE_EVIDENCE.test(JSON.stringify(value))) error("expected values cannot contain credentials or unavailable data");
 }
 export function isToolName(value: unknown): value is string {
