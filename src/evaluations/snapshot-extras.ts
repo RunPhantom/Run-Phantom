@@ -291,8 +291,8 @@ const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
- * tool results lose them first. Then everything but the `SHORT` ones goes, the largest result first, and context and
- * definitions that need the wider limit of a run. A dataset that fitted before these fields existed always fits.
+ * tool results lose them first. Then everything but the `SHORT` ones goes, the largest result first, context that
+ * needs the wider limit of a run, and definitions, which no check reads. A dataset that fitted before these fields existed always fits.
  */
 export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number): void {
   let total = size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
@@ -310,8 +310,8 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   give(unread, shedResults);
   if (total > limit) for (const { item, tool } of read.flatMap(item => longResults(item.snapshot).map(long => ({ item, ...long }))).sort((a, b) => b.bytes - a.bytes)) give([item], () => { tool.result = shed(tool.result!); });
-  const tooLarge = () => cases.filter(({ snapshot }) => size(snapshot) > L.MAX_SNAPSHOT);
-  give(tooLarge(), dropContext); give(tooLarge(), snapshot => { delete snapshot.agentDefinitions; });
+  give(cases.filter(({ snapshot }) => snapshot.context && size({ ...snapshot, agentDefinitions: undefined }) > L.MAX_SNAPSHOT), dropContext);
+  give(cases, snapshot => { delete snapshot.agentDefinitions; });
   give(read, shedResults); give(unread, dropResults); give(read, dropResults);
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };

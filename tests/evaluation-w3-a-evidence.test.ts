@@ -566,6 +566,13 @@ describe("an experiment at its limit", () => {
     expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
     expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
   });
+  test("definitions of the agent, which no check reads, go before a result that a check reads", () => {
+    const cases = many(4, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
+    for (const { snapshot: run } of cases) run.agentDefinitions = { note: "x".repeat(600) } as unknown as Snapshot["agentDefinitions"];
+    fitSnapshotExtras(cases, total(cases) - 1000);
+    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
+    expect(cases.filter(({ snapshot: run }) => run.agentDefinitions)).toHaveLength(2);
+  });
   test("tool inputs and the other evidence of a run keep their old limit", () => {
     const run = snapshot(agent(), ...Array.from({ length: 30 }, (_, index) => call(`t${index}`, "write", "done", 2 + index, JSON.stringify({ text: "y".repeat(3500) }))));
     expect(sizeWithoutResults(run)).toBeLessThanOrEqual(L.MAX_SNAPSHOT); expect(run.truncated).toBe(true);
