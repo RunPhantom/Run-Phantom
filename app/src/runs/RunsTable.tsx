@@ -195,7 +195,8 @@ export function RunsTable(props: RunsTableProps) {
         aria-multiselectable={selectable ? "true" : undefined}
         aria-activedescendant={activeRow ? `runs-row-${activeIndex}` : undefined}
         onKeyDown={onGridKeyDown}
-        onFocus={event => { if (event.target === event.currentTarget && activeIndex < 0 && rows.length > 0) props.onActiveIndexChange(0); }}
+        // A mouse press focuses the list too. Highlighting the first run then would scroll the pressed one away before the click.
+        onFocus={event => { if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible") && activeIndex < 0 && rows.length > 0) props.onActiveIndexChange(0); }}
         className="rp-runs-grid text-[13px] outline-none focus-visible:outline-none"
         style={{ "--rp-runs-cols": template, minWidth: minTableWidth(columns, tracks) - checkboxWidth + menuWidth } as CSSProperties}
       >
