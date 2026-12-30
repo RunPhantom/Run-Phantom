@@ -3497,6 +3497,14 @@ function buildAgentAskTraceContext(run: any, spans: any[]): string {
   return lines.join("\n").slice(0, 12_000);
 }
 
+/** OpenTelemetry messages hold `parts`, with the text of a part in `content`. The providers know neither. */
+function withPartsAsContent(message: any): any {
+  if (!message || message.content !== undefined || !Array.isArray(message.parts)) return message;
+  const { parts, ...rest } = message;
+  const content = parts.map((part: any) => part?.type === "text" ? { type: "text", text: contentToText(part.content ?? part.text ?? "") } : part);
+  return { ...rest, content: content.every((part: any) => part?.type === "text") ? content.map((part: any) => part.text).join("\n") : content };
+}
+
 function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null {
   const llmSpans = spans.filter((s) => s?.span_type?.includes("LLM") && s.input_payload);
   let selected = llmSpans[0];
@@ -3514,7 +3522,7 @@ function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null 
     const parsed = JSON.parse(selected.input_payload);
     if (Array.isArray(parsed)) {
       const systemMessages: string[] = [];
-      for (const message of parsed) {
+      for (const message of parsed.map(withPartsAsContent)) {
         if (message?.role === "system") {
           systemMessages.push(contentToText(message.content));
         } else {
@@ -3524,7 +3532,7 @@ function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null 
       if (systemMessages.length > 0) systemPrompt = systemMessages.join("\n\n");
     } else if (parsed && typeof parsed === "object") {
       if (parsed.system) systemPrompt = systemToText(parsed.system);
-      if (Array.isArray(parsed.messages)) messages = parsed.messages;
+      if (Array.isArray(parsed.messages)) messages = parsed.messages.map(withPartsAsContent);
       if (parsed.prompt && !Array.isArray(parsed.messages)) {
         messages = [{ role: "user", content: contentToText(parsed.prompt) }];
       }
