@@ -327,6 +327,14 @@ describe("claims", () => {
     captureScene({ id: "resumed", tools, history: [{ role: "assistant", parts: [request] }, { role: "tool", parts: [answer] }], steps: [find] });
     getDrizzleDb().$client.exec("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'late',run_id,parent_span_id,'execute_tool get_item',span_type,status,start_time_ms+1,end_time_ms+1,json_set(attributes,'$.\"gen_ai.tool.call.id\"','call-9','$.\"gen_ai.tool.name\"','get_item') FROM spans WHERE run_id='resumed' AND id='tool-0'"); expect(read("resumed")).not.toContain(missing);
   });
+  test("the tools may be listed on the agent step, as SDKs often leave them out of a model call", () => {
+    const reply = "I've cancelled your order.", list = (id: string, tools: string[]) => getDrizzleDb().$client.query("UPDATE spans SET attributes=? WHERE run_id=? AND id='root'").run(JSON.stringify({ "gen_ai.tool.definitions": JSON.stringify(tools.map(name => ({ type: "function", name }))) }), id);
+    const read = (id: string) => reviewFacts(loadReviewEvidence(id, LATER));
+    captureScene({ id: "listed", reply }); expect(problems(read("listed"))).toEqual([]); expect(area(read("listed"), "claims").text).toContain("does not list the agent’s tools");
+    list("listed", ["find_order", "cancel_order"]); expect(problems(read("listed"))).toEqual(["The reply says it was done, but cancel_order was never called"]);
+    // What a model call lists itself is more exact.
+    captureScene({ id: "own", reply, tools: ["find_order"] }); list("own", ["cancel_order"]); expect(problems(read("own"))).toEqual([]);
+  });
   test("a case that was handed to a person is no message that nobody sent", () => {
     const missing = ["The reply says it was done, but send_email was never called"], reply = "I've sent your request for a credit to a supervisor for review.";
     const look = (id: string, tool: string, text: string, more: object = {}) => review({ id, tools: ["send_email", tool], steps: [{ tool, args: { reason: "credit" }, result: { ok: true }, ...more }], reply: text });

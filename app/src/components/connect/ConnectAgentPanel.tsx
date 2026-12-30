@@ -12,7 +12,7 @@ import { runPath } from "../../utils/navigation";
 import { useLocalService } from "../../shell/otlp";
 import { CodeBlock } from "./CodeBlock";
 import {
-  CONNECT_TABS, DEFAULT_LOCAL_PORT, EXAMPLE_MODEL, PORT_PLACEHOLDER, cliCommand, codingAgentGuides, curlSnippet,
+  CONNECT_TABS, DEFAULT_LOCAL_PORT, agentStepSnippet, openAiPythonEnv, EXAMPLE_MODEL, PORT_PLACEHOLDER, cliCommand, codingAgentGuides, curlSnippet,
   envSnippet, exampleCommand, openTelemetryEnv, pythonSnippet, setupCommand, typescriptSnippet, type CliTarget, type ConnectTabId,
 } from "./connect-snippets";
 import { useNewRunArrival, useTestSpan } from "./use-connect";
@@ -96,10 +96,22 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
           <Step index={compact ? undefined : 1} title="Point your exporter here">
             <Hint>Any OpenTelemetry SDK reads these. Run Phantom takes OTLP over HTTP (JSON or protobuf), not gRPC.</Hint>
             <CodeBlock code={openTelemetryEnv(endpoint)} label="Copy OpenTelemetry variables" caption="Shell · environment" unavailable={unavailable} data-connect-env />
-            {!compact && <Hint>The last line asks GenAI instrumentations to record prompts and replies. Leave it out to keep content off the trace.</Hint>}
+            {!compact && <Hint>The line with <Code>CAPTURE_MESSAGE_CONTENT</Code> records prompts and replies. Leave it out to keep them off the trace.</Hint>}
           </Step>
+          {!compact && (
+            <Step title="Python with the OpenAI package">
+              <Hint>That instrumentation needs other values to record messages. This block installs it, sets them and starts <Code>agent.py</Code>.</Hint>
+              <CodeBlock code={openAiPythonEnv(endpoint)} label="Copy Python OpenAI setup" caption="Shell" unavailable={unavailable} />
+            </Step>
+          )}
+          {!compact && (
+            <Step index={2} title="Name your agent, its tools and each tool call">
+              <Hint>Most instrumentations record only model calls. With the list of tools, Run Phantom can tell when a reply claims work that no tool did.</Hint>
+              <CodeBlock code={agentStepSnippet()} label="Copy agent step" caption="agent.py" maxHeight={440} />
+            </Step>
+          )}
           {compact ? <FullGuideLink tab="opentelemetry">Write it to a project&rsquo;s .env instead</FullGuideLink> : (
-            <Step index={2} title="Or write it to your project's .env">
+            <Step index={3} title="Or write the endpoint to your project's .env">
               <CodeBlock code={cliCommand(cli, "connect --file=/path/to/your/project/.env")} label="Copy connect command" caption={source ? "Shell · Run Phantom folder" : "Shell"} unavailable={unavailable} />
             </Step>
           )}

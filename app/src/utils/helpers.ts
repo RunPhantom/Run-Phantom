@@ -69,7 +69,7 @@ export function runDisplayName(
 ): string {
   return run.display_name?.trim()
     || run.event_name?.replace(/^replay:/i, "").trim()
-    || run.name?.trim()
+    || run.name?.trim().replace(/^invoke_agent\s+/, "")
     || run.id.slice(0, fallbackLength);
 }
 

@@ -9,7 +9,7 @@ import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
-import { readExchange, unwrapResult, type Exchange } from "./conversation";
+import { readExchange, readTools, unwrapResult, type Exchange } from "./conversation";
 import { canonical } from "./canonical";
 import { partialFailure, reportedFailure, type Failure, type PartialFailure } from "./outcome";
 
@@ -163,6 +163,9 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     const seen = new Set([spanId]);
     for (let parent = byId.get(spanId)?.parent_span_id; parent && !seen.has(parent); parent = byId.get(parent)?.parent_span_id) { seen.add(parent); yield parent; }
   };
+  // Many SDKs record no tools with a model call. The agent step around it can list them.
+  const listed = new Map<string, ReturnType<typeof readTools>>(), listOf = (spanId: string) => listed.get(spanId) ?? listed.set(spanId, readTools(attributesOf(byId.get(spanId)!))).get(spanId)!;
+  for (const call of modelCalls) if (!call.exchange.tools.length) for (const parent of above(call.spanId)) if (byId.has(parent) && listOf(parent).length) { call.exchange.tools = listOf(parent); break; }
   const inner = new Set(modelCalls.flatMap(call => [...above(call.spanId)]));
   for (const call of modelCalls) if (inner.has(call.spanId)) call.outer = true;
   const unasked = unreadable.modelCalls ? [] : findUnasked(modelCalls, calls, ids);

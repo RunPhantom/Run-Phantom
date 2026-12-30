@@ -62,7 +62,7 @@ describe("connect commands", () => {
     expect(cliCommand({ port: 5947, runtime: "source" }, "setup --global")).toBe("bun x runphantom-dev setup --global");
     expect(cliCommand({ port: 6540, runtime: "source" }, "setup --global")).toBe("RUNPHANTOM_PORT=6540 bun x runphantom-dev setup --global");
     expect(cliCommand({ port: 5947, runtime: "binary" }, "setup --global")).toBe("runphantom setup --global");
-    expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global");
+    expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global --cwd /path/to/your/project");
   });
 
   test("an unknown port stays a visible placeholder instead of falling back to 5947", () => {

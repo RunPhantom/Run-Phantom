@@ -284,6 +284,14 @@ export function declaredInputs(attributes: Fields, seen: Set<string>): Array<{ n
   return [...found.values()].flatMap(({ name, schema }) => schema === undefined || schema === null ? [] : [{ name, schema }]);
 }
 
+function toolsOf(attributes: Fields, indexed: ReturnType<typeof expandIndexed>): ToolDefinition[] {
+  const tools = new Map<string, ToolDefinition>();
+  for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed.get("llm.request.functions"), indexed.get("llm.tools")]) if (source !== undefined) definitions(source, tools);
+  return [...tools.values()];
+}
+/** The tools that a step lists. A step around the model calls may list them for all of them. */
+export const readTools = (attributes: Fields): ToolDefinition[] => toolsOf(attributes, expandIndexed(attributes));
+
 /** Reads one model call. Several attributes can describe it, and the fullest description wins. They are never added up. */
 export function readExchange(attributes: Fields, payload: { input: string | null; output: string | null }): Exchange {
   const indexed = expandIndexed(attributes);
@@ -293,10 +301,8 @@ export function readExchange(attributes: Fields, payload: { input: string | null
   const output = fullest([...OUTPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.completion"), indexed.get("llm.output_messages"), payload.output], "assistant");
   const system = attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
   if (system !== undefined) input.unshift(...readMessages(system, "system").map(part => part.type === "text" ? { ...part, role: "system" } : part));
-  const tools = new Map<string, ToolDefinition>();
-  for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed.get("llm.request.functions"), indexed.get("llm.tools")]) if (source !== undefined) definitions(source, tools);
   const keys = new CallKeys(), parts = keys.apply(input);
   // A system prompt alone does not show what the model was asked.
-  return { input: parts.some(part => part.type !== "text" || part.role !== "system") ? parts : null, output: keys.apply(output), tools: [...tools.values()], finish: readFinish(attributes, payload.output, [], indexed),
+  return { input: parts.some(part => part.type !== "text" || part.role !== "system") ? parts : null, output: keys.apply(output), tools: toolsOf(attributes, indexed), finish: readFinish(attributes, payload.output, [], indexed),
     outputRecorded: payload.output !== null || OUTPUT_KEYS.some(key => Object.hasOwn(attributes, key)) || indexed.has("gen_ai.completion") || indexed.has("llm.output_messages") };
 }

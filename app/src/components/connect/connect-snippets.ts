@@ -73,16 +73,48 @@ export function exampleCommand(endpoint: string): string {
   ].join("\n");
 }
 
+/** Without the two `none`, Python's auto-instrumentation looks for a gRPC exporter, fails and sends no traces at all. */
+const sharedEnv = (endpoint: string) => [
+  `export ${ENDPOINT_VARIABLE}=${endpoint}`,
+  "export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf",
+  "export OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none",
+  "export OTEL_SERVICE_NAME=my-agent",
+];
 export function openTelemetryEnv(endpoint: string): string {
+  return [...sharedEnv(endpoint), "export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true"].join("\n");
+}
+/** `httpx` and the limit on `opentelemetry-util-genai` are needed: without them the package records no model call and says nothing. */
+export function openAiPythonEnv(endpoint: string): string {
   return [
-    `export ${ENDPOINT_VARIABLE}=${endpoint}`,
-    "export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf",
-    "export OTEL_SERVICE_NAME=my-agent",
-    "export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true",
-    "# opentelemetry-instrumentation-openai-v2 records no messages on its steps that way. Use these two for it:",
-    "# export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only",
-    "# export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental",
+    "pip install openai httpx opentelemetry-distro opentelemetry-exporter-otlp-proto-http \\",
+    "  opentelemetry-instrumentation-openai-v2 'opentelemetry-util-genai<1'",
+    ...sharedEnv(endpoint),
+    "export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only",
+    "export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental",
+    "opentelemetry-instrument python agent.py",
   ].join("\n");
+}
+export function agentStepSnippet(): string {
+  return `import json
+from opentelemetry import trace
+
+tracer = trace.get_tracer("my-agent")
+TOOLS = [{"type": "function", "name": "lookup_order", "description": "Find an order by its number"}]
+
+with tracer.start_as_current_span("invoke_agent my-agent", attributes={
+    "gen_ai.operation.name": "invoke_agent",
+    "gen_ai.agent.name": "my-agent",
+    "gen_ai.tool.definitions": json.dumps(TOOLS),
+}):
+    ...  # your agent runs here, and around each tool call:
+    with tracer.start_as_current_span("execute_tool lookup_order", attributes={
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "lookup_order",
+        "gen_ai.tool.call.arguments": json.dumps({"orderId": "A1002"}),
+    }) as step:
+        result = {"ships": "tomorrow"}  # your tool
+        step.set_attribute("gen_ai.tool.call.result", json.dumps(result))
+`;
 }
 
 export function typescriptSnippet(endpoint: string): string {
@@ -92,7 +124,7 @@ const ENDPOINT = process.env.${ENDPOINT_VARIABLE} ?? "${endpoint}";
 const hex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, "0")).join("");
 const value = (v: string | number) => (typeof v === "number" ? { intValue: String(v) } : { stringValue: v });
-const message = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+export const message = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
 
 /** Call it once for each run of your agent. All steps then appear in one run. */
 export function startRun(agent: string, input: string) {
@@ -135,11 +167,14 @@ const question = "Where is order A1002?";
 const run = startRun("my-agent", question);
 const startedAt = Date.now();
 const answer = "It ships tomorrow."; // your model's reply
+// The tools your agent has. With them, Run Phantom can tell when a reply claims work that no tool did.
+const tools = [{ type: "function", name: "lookup_order", description: "Find an order by its number" }];
 await run.step("chat ${EXAMPLE_MODEL}", {
   "gen_ai.operation.name": "chat",
   "gen_ai.request.model": "${EXAMPLE_MODEL}",
   "gen_ai.input.messages": message("user", question),
   "gen_ai.output.messages": message("assistant", answer),
+  "gen_ai.tool.definitions": JSON.stringify(tools),
   // For tokens and cost, add the counts from your model's reply:
   // "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, startedAt);
@@ -151,6 +186,7 @@ await run.step("chat ${EXAMPLE_MODEL}", {
 //   "gen_ai.tool.call.result": JSON.stringify({ ships: "tomorrow" }),
 // }, toolStartedAt);
 await run.finish(answer);
+console.log(\`Sent. See it at \${new URL("/runs", ENDPOINT)}\`);
 `;
 }
 
@@ -212,11 +248,14 @@ question = "Where is order A1002?"
 run = Run("my-agent", question)
 started = time.time_ns()
 answer = "It ships tomorrow."  # your model's reply
+# The tools your agent has. With them, Run Phantom can tell when a reply claims work that no tool did.
+tools = [{"type": "function", "name": "lookup_order", "description": "Find an order by its number"}]
 run.step("chat ${EXAMPLE_MODEL}", {
     "gen_ai.operation.name": "chat",
     "gen_ai.request.model": "${EXAMPLE_MODEL}",
     "gen_ai.input.messages": message("user", question),
     "gen_ai.output.messages": message("assistant", answer),
+    "gen_ai.tool.definitions": json.dumps(tools),
     # For tokens and cost, add the counts from your model's reply:
     # "gen_ai.usage.input_tokens": 120, "gen_ai.usage.output_tokens": 8,
 }, started)
@@ -228,6 +267,7 @@ run.step("chat ${EXAMPLE_MODEL}", {
 #     "gen_ai.tool.call.result": json.dumps({"ships": "tomorrow"}),
 # }, tool_started)
 run.finish(answer)
+print("Sent. See it at " + ENDPOINT.replace("/v1/traces", "/runs"))
 `;
 }
 
@@ -282,5 +322,5 @@ export function codingAgentGuides(service: CliTarget): CodingAgentGuide[] {
 }
 
 export function setupCommand(service: CliTarget): string {
-  return cliCommand(service, "setup --global");
+  return cliCommand(service, `setup --global --cwd ${PROJECT}`);
 }
