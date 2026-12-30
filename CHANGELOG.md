@@ -334,6 +334,13 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Checks on this computer still read it.
+- A question to a recorded agent works when one of its messages holds only spaces or
+  a line break. Anthropic refused the whole question.
+- The cost filter in search follows the rule of the runs table. A step that reports
+  two different amounts, or an amount in another currency, has no known cost and no
+  longer matches.
+- A comparison of cases that ran several times says when one side reported its cost
+  and the other needed list prices.
 - Lists where you choose a run now show what each run was asked. Runs of the same
   agent used to differ only by their ID. For a prompt run, the runs table and the
   search show the question of the case instead of the start of the prompt.

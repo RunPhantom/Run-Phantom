@@ -35,10 +35,11 @@ function chance({ verdict, probability, higher, lower, before, after }: Measured
 
 export interface MeasuredText { name: string; value: string | null; detail: string }
 export function measuredText(change: MeasuredChange): MeasuredText {
-  const { metric, unmeasured, before, after } = change, name = NAMES[metric];
+  const { metric, unmeasured, twoWays, before, after } = change, name = NAMES[metric];
   const gap = unmeasured ? `${plural(unmeasured, "case")} ${unmeasured === 1 ? "lacks" : "lack"} a number on one side or for one of the runs.` : "";
+  const mixed = twoWays ? ` ${plural(twoWays, "case")} ${twoWays === 1 ? "has" : "have"} a reported cost on one side and list prices on the other, so the cost can change although the agent did the same.` : "";
   if (before === null || after === null) return { name, value: null, detail: gap || "No case has different runs to compare." };
-  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`, detail: directions(change) + chance(change) + (gap && ` ${gap}`) };
+  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`, detail: directions(change) + chance(change) + mixed + (gap && ` ${gap}`) };
 }
 export const largestText = ({ metric, largest }: MeasuredChange): string | null => largest && `+${amount(metric, largest.increase)}`;
 

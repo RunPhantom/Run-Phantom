@@ -31,7 +31,8 @@ const navigation = (page: Page) => connected
 async function delayAcknowledgment(page: Page, pattern: string) {
   await page.route(pattern, async route => {
     if (!connected) return route.continue({ headers: { ...route.request().headers(), "x-review-fixture-delay-ack": "1" } });
-    const response = await route.fetch();
+    // The server can close an idle connection just as it is used again. A browser then asks once more by itself, route.fetch does not.
+    const response = await route.fetch({ maxRetries: 2 });
     await new Promise(resolve => setTimeout(resolve, 900));
     await route.fulfill({ response });
   });
