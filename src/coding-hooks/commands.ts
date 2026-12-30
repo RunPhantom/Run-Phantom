@@ -136,13 +136,13 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
   }
   finally { closeDb(); }
 }
-/** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */
 /** Opening a database the usual way can write to its folder. Only a log with changes that are not in the file yet needs that. */
 function openUntouched(file: string): Database {
   if ((statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0) return new Database(file, { readonly: true });
   return new Database(`${pathToFileURL(file).href}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
 }
 
+/** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */
 export async function removeConfiguredClaudeHooks(databasePath = getDbPath(), countOnly = false): Promise<number> {
   if (!existsSync(databasePath)) return 0;
   const file = realpathSync(databasePath);

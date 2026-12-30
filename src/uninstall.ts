@@ -466,10 +466,10 @@ async function wipeState(
   // Replay command logs use the project basename in the filename, and each owner of the database has a lock file, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
-      // This command holds the lock of the daemon, and removes that file when it lets go.
-      if (!opts.dryRun && entry === "runphantom.db.hook-owner.lock") continue;
+      // This command holds the lock of the daemon, and removes these files when it lets go.
+      if (!opts.dryRun && /^runphantom\.db\.hook-owner\.lock(-journal)?$/.test(entry)) continue;
       // A crash while a key is saved can leave the temporary file with it.
-      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
+      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock(-journal)?$/.test(entry)) {
         await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }

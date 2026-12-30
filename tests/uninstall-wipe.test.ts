@@ -17,6 +17,7 @@ beforeEach(() => {
   for (const name of ["secrets.json", "agent-provider.json", "local-judge.json", "dataset-execution-policy.json", "active-workspace.json", "replay-shop.log", ".secrets.json.123.abc.tmp"]) write(name);
   const database = new Database(file("runphantom.db")); database.exec("CREATE TABLE runs (id TEXT)"); database.close();
   for (const name of ["hook-owner", "comparison-owner"]) writeFileSync(file(`runphantom.db.${name}.lock`), ""); // As a daemon leaves them.
+  writeFileSync(file("runphantom.db.comparison-owner.lock-journal"), ""); // As a daemon leaves it that was killed.
   write("ui-cache", "1.0.0", "index.html"); write("browser-artifacts", "page.png"); write("bin", "runphantom");
 });
 afterEach(() => { if (prior === undefined) delete process.env[STORE]; else process.env[STORE] = prior; rmSync(home, { recursive: true, force: true }); });

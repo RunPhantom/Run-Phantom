@@ -548,6 +548,7 @@ export function SearchPage() {
     if (selectedId && (selectedInResults || pinned)) {
       return (
         <div className="flex h-full flex-col">
+          <h1 className="sr-only">Local search</h1>
           <button type="button" className="flex min-h-11 shrink-0 items-center gap-2 border-b border-rp-line bg-rp-surface px-4 py-2 text-left text-13 font-medium text-rp-ink transition-colors duration-fast hover:bg-rp-row-hover" onClick={() => navigate(`/search${querySuffix}`)}>
             <ArrowLeft aria-hidden="true" className="size-3.5 text-rp-blue" /><span>Back to search</span>
           </button>
