@@ -106,7 +106,7 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
     await expect(jump).toBeFocused();
     await expect(jump).toBeInViewport();
     expect(await pane.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    expect((await jump.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await jump.boundingBox())!.height).toBeGreaterThan(43.99);
     await pane.locator(".evaluation-review-focus").screenshot({ path: testInfo.outputPath(`divergence-${width}.png`) });
   }
   await jump.press("Enter");

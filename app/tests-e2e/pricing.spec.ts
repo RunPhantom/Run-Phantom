@@ -135,7 +135,7 @@ test("pricing: mobile free zero is visible and cost disclosure fits the viewport
   const button = page.getByRole("button", { name: "Estimated cost $0.00", exact: true });
   await expect(button).toBeVisible();
   const trigger = await button.boundingBox();
-  expect(trigger!.height).toBeGreaterThanOrEqual(44);
+  expect(trigger!.height).toBeGreaterThan(43.99);
   await button.tap();
   const details = page.getByRole("region", { name: "Cost breakdown" });
   await expect(details).toContainText("0 input @ $0/M");

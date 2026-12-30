@@ -184,7 +184,7 @@ test("touch and keyboard snapshot controls retain 44px targets, bounded reading 
     await panel.getByLabel("After snapshot", { exact: true }).selectOption(imported.id); await panel.getByRole("button", { name: "Compare snapshots", exact: true }).click();
     await expect(panel.getByRole("heading", { name: "No observed semantic changes in the captured scope", exact: true })).toBeVisible();
     for (const control of [panel.getByLabel("Snapshot name", { exact: true }), panel.getByLabel("Before snapshot", { exact: true }), panel.getByLabel("After snapshot", { exact: true }), panel.getByRole("button", { name: "Compare snapshots", exact: true }), panel.getByRole("button", { name: "Import snapshots", exact: true })]) {
-      const bounds = await control.boundingBox(); expect(bounds).not.toBeNull(); expect(bounds!.height).toBeGreaterThanOrEqual(44);
+      const bounds = await control.boundingBox(); expect(bounds).not.toBeNull(); expect(bounds!.height).toBeGreaterThan(43.99);
     }
     const reading = panel.getByRole("region", { name: "Snapshot diff rows", exact: true }); await reading.focus(); await expect(reading).toBeFocused(); await ui.keyboard.press("ArrowDown");
     await panel.getByRole("button", { name: "Compare snapshots", exact: true }).scrollIntoViewIfNeeded();

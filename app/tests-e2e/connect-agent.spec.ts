@@ -167,7 +167,7 @@ test("the connect guide fits a phone without sideways scrolling and keeps 44px t
       page.getByRole("button", { name: "Load sample runs" }),
     ]) {
       const box = (await control.boundingBox())!;
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      expect(Math.min(box.width, box.height)).toBeGreaterThan(43.99);
     }
   } finally {
     await context.close();

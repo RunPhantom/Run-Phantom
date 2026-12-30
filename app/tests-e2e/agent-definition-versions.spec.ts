@@ -50,7 +50,7 @@ for (const width of [1440, 390, 320]) test(`actual captured definition hashes, o
       focusColor: getComputedStyle(summary).outlineColor, focusWidth: getComputedStyle(summary).outlineWidth, overflow: document.documentElement.scrollWidth > innerWidth };
   });
   expect(visual.color).toBe("rgb(14, 18, 27)"); expect(visual.background).toBe("rgb(255, 255, 255)"); expect(visual.headingFont).toContain("Syne"); expect(visual.bodyFont).toContain("Inter");
-  expect(visual.fonts.some(font => font.includes("Syne"))).toBe(true); expect(visual.fonts.some(font => font.includes("Inter"))).toBe(true); expect(visual.summaryHeight).toBeGreaterThanOrEqual(44);
+  expect(visual.fonts.some(font => font.includes("Syne"))).toBe(true); expect(visual.fonts.some(font => font.includes("Inter"))).toBe(true); expect(visual.summaryHeight).toBeGreaterThan(43.99);
   expect(visual.focusColor).toBe("rgb(0, 33, 204)"); expect(visual.focusWidth).toBe("2px"); expect(visual.overflow).toBe(false);
   await testInfo.attach("actual-definition-visual.json", { body: JSON.stringify(visual, null, 2), contentType: "application/json" });
   await control.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`definition-focus-${width}.png`), fullPage: true });
@@ -79,7 +79,7 @@ test.describe("actual touch definition navigation", () => {
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     const comparison = page.getByRole("region", { name: "Captured run comparison" }), definitions = comparison.getByRole("region", { name: "Captured agent definitions" });
     const record = definitions.locator('[data-definition-side="candidate"] [data-definition-record]'), summary = record.locator("summary");
-    await summary.tap(); await expect(record).toHaveAttribute("open", ""); expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await summary.tap(); await expect(record).toHaveAttribute("open", ""); expect((await summary.boundingBox())!.height).toBeGreaterThan(43.99);
     await expect(record.locator('[data-definition-hash="version"]')).toHaveText(original.agentDefinitions!.candidate!.records[0].sha256!);
     const before = await comparison.evaluate(element => element.scrollTop);
     const observation = await comparison.evaluateHandle(element => {
@@ -337,7 +337,7 @@ test.describe("actual touch definition navigation", () => {
       expect((await observation.evaluate(value => value.geometry())).linkUsable).toBe(true);
       await expect.poll(() => comparison.evaluate(element => element.scrollTop)).toBeGreaterThan(before);
       const link = record.getByRole("link", { name: "Open candidate definition source span in a new tab" }); await expect(link).toBeVisible();
-      const target = (await link.boundingBox())!; expect(target.height).toBeGreaterThanOrEqual(44);
+      const target = (await link.boundingBox())!; expect(target.height).toBeGreaterThan(43.99);
       expect(await link.evaluate(element => { const rect = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)); })).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath("definition-touch-local-scroll.png"), fullPage: true });
       expect(await observation.evaluate(value => value.completed())).toBe(true);

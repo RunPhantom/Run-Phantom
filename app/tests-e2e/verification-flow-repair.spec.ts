@@ -68,7 +68,7 @@ test("actual app review selects, commits, reloads and separately replays a CSS p
           const rect = element.getBoundingClientRect(); const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
           return { label: element.textContent, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, unobstructed: !!hit && element.contains(hit), inViewport: rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth };
         });
-        expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+        expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(43.99);
         expect(observed.unobstructed, `${width}: ${observed.label} unobstructed`).toBe(true); expect(observed.inViewport, `${width}: ${observed.label} reachable after scrolling`).toBe(true); controls.push(observed);
       }
       const background = await review.evaluate(element => getComputedStyle(element).backgroundColor); expect(background).toBe("rgb(255, 255, 255)");

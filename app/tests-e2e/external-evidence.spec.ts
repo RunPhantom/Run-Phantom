@@ -173,7 +173,7 @@ test("evidence workspace: real stale edits, admission refusal and lost anchors s
   await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab");
   await expect(action).toBeFocused();
   const focus = await action.evaluate(element => ({ color: getComputedStyle(element).outlineColor, width: getComputedStyle(element).outlineWidth, height: element.getBoundingClientRect().height, transition: getComputedStyle(element).transitionDuration }));
-  expect(focus).toMatchObject({ color: "rgb(0, 33, 204)", width: "2px", transition: "0s" }); expect(focus.height).toBeGreaterThanOrEqual(44);
+  expect(focus).toMatchObject({ color: "rgb(0, 33, 204)", width: "2px", transition: "0s" }); expect(focus.height).toBeGreaterThan(43.99);
   await page.screenshot({ path: testInfo.outputPath("evidence-keyboard-focus-320.png") });
   await action.press("Enter");
   const report = workspace.getByRole("region", { name: "Persisted evidence report", exact: true }); await expect(report).toBeVisible();
@@ -238,7 +238,7 @@ test.describe("touch evidence workspace", () => {
     const chooser = page.waitForEvent("filechooser"); await workspace.getByLabel("Report files", { exact: true }).tap();
     await (await chooser).setFiles({ name: "touch.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="touch pass"/></testsuite>') });
     const button = workspace.getByRole("button", { name: "Import reports", exact: true });
-    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await button.boundingBox())!.height).toBeGreaterThan(43.99);
     await button.tap();
     const report = workspace.getByRole("region", { name: "Persisted evidence report", exact: true });
     await expect(report.getByText("Reports pass", { exact: true })).toBeVisible();

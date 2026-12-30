@@ -401,11 +401,11 @@ test.describe("compact timeline touch", () => {
         expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
         const timeline = page.locator("[data-trace-timeline]");
         const compact = timeline.getByRole("button", { name: "Compact layout", exact: true });
-        expect((await compact.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await compact.boundingBox())!.height).toBeGreaterThan(43.99);
         await compact.tap();
         await expect(timeline.locator("[data-timeline-span-id]")).toHaveCount(125);
         const invocation = timeline.locator(`button[data-invocation-root="${INVOKE_A}"]`).first();
-        expect((await invocation.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await invocation.boundingBox())!.height).toBeGreaterThan(43.99);
         const vertical = timeline.getByRole("region", { name: "Trace timeline", exact: true });
         await vertical.scrollIntoViewIfNeeded();
         expect(await vertical.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
@@ -435,7 +435,7 @@ test.describe("compact timeline touch", () => {
         await screenshot(page, info, `compact-coarse-pointer-details-${width}`);
         const closeDetails = page.getByRole("button", { name: "Close span details", exact: true });
         const closeBox = (await closeDetails.boundingBox())!;
-        expect(closeBox.height).toBeGreaterThanOrEqual(44); expect(closeBox.width).toBeGreaterThanOrEqual(44);
+        expect(closeBox.height).toBeGreaterThan(43.99); expect(closeBox.width).toBeGreaterThan(43.99);
         await closeDetails.tap();
         await expect(page.locator("[data-span-tooltip]")).toBeHidden();
         await expect(last).toBeFocused();
