@@ -30,7 +30,7 @@ test("CLI MCP stdio transport initializes and advertises Run Phantom tools", asy
     expect(names).toContain("get_current_run");
     expect(names).toContain("query_traces");
     const says = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
-    expect(says("ask_agent")).toContain("is a paid call");
+    expect(says("ask_agent")).toContain("even if the agent used a local or another server");
     expect(says("replay_run")).toContain("can make paid model calls");
   } finally {
     await client.close();

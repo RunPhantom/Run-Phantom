@@ -640,7 +640,7 @@ function KeysSection() {
         <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
           <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
           <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
-          <li>When a coding agent asks Run Phantom about a run, content of that run goes to the provider of the model that the run used. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
+          <li>When a coding agent asks Run Phantom about a run, content of that run goes to OpenAI or Anthropic, even if the run used a local or another server. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
           <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
           <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
           <li>A model that plays the user gets the goal, the description of the person and the conversation. The demo chat sends what you type to OpenAI.</li>
