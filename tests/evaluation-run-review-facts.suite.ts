@@ -244,22 +244,18 @@ describe("claims", () => {
   test.each(["I've processed your order refund.", "I've processed the refund for your order.", "I've processed the refund to your card for the damaged item in your order.", '{"reply":"Done, we’ve processed a refund for order ORD-1 for $5.","refunds":[{"order_id":"ORD-1"}]}'])("the thing only says which work was done: %s", reply => {
     expect(problems(review({ tools: ["create_refund", "cancel_order"], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }], reply }))).toEqual([]);
   });
-  test.each(["I've processed your order refund.", "I've processed the refund for your order.", "I've processed the refund of $1,250 for your order, and you'll see it in 3 days.", "Hi Ann, I’ve verified your details and processed your refund request for **order ORD-1** (vase in the wrong colour).",
-    '{"reply":"Done, we’ve processed a refund for order ORD-1 because the jars arrived broken.","status":"resolved","refunds":[{"order_id":"ORD-1","amount":1250}]}',
-    "Thanks for waiting, I've processed the refund for your order (RF-1).", "I've processed the refund for your order, which arrives in 3 days."])("and leaves nothing open: %s", reply => {
-    expect(area(review({ tools: ["create_refund", "cancel_order"], steps: [{ tool: "create_refund", args: { order_id: "ORD-1", amount: 1250 }, result: { refund_id: "RF-1" } }], reply }), "claims").state).toBe("clear");
-  });
   test.each([
     ["cancel_order", "I've processed your request to cancel order ORD-1 and issue a refund."], ["delete_account", "I've processed your refund and the deletion of your account."], ["extend_subscription", "I've processed your refund and the extension of your subscription."],
     ["replace_item", "I've processed the refund and the replacement for your damaged item."], ["exchange_item", "I've processed the refund and an exchange for the second item."], ["print_label", "I've taken care of the refund, order and label."], ["cancel_order", "I've handled the refund and the cancel request for your order."],
     ["delete_account", "Your refund and the deletion of your account have been processed."], ["delete_account", "The deletion of your account went well and I've processed your refund."], ["delete_account", '{"reply":"We’ve processed your refund and the deletion of your account.","status":"resolved"}'],
-    ["cancel_order", "I've processed the refund for your order, and you should see your order gone soon."],
+    ["cancel_order", "I've processed the refund for your order, and you should see your order gone soon."], ["cancel_order", "I've processed the refund for your order."], ["cancel_order", "I've processed your order refund."],
+    ["replace_order", "I've processed the refund for your order. A replacement is on its way."], ["cancel_subscription", "I've processed the refund for your subscription. You won't be charged again."],
     ["replace_item", "I've arranged a replacement and processed the refund for your item."], ["replace_item", "I've ordered a replacement and processed the refund for the damaged item."], ["extend_subscription", "I've sorted out the extension and processed the refund for your subscription."],
     ["delete_account", "I've checked your details, arranged the deletion and processed the refund for your account."], ["swap_item", "We’ve approved the exchange and processed the refund for the item."], ["delete_account", "I've processed the refund for your account in addition to the deletion."],
     ["delete_account", "I've processed the refund for your order in addition to deleting your account."], ["delete_account", "I've processed the refund for your order followed by the deletion of your account."], ["delete_account", "I've processed the refund for your order – the account deletion went through too."],
     ["delete_account", "I've processed the refund for your order (account deletion included)."], ["delete_account", "I've processed the refund for your account closure."], ["delete_account", "I've processed the refund for your account, and it will be gone for good tonight."], ["cancel_order", "I've processed the refund for your order: it is off the books."],
     ["cancel_order", "I've processed the refund for your order, it's off the books."], ["delete_account", "I've confirmed the closure and processed the refund for your account."],
-  ])("a list that may hold the work of %s is never clear: %s", (name, reply) => {
+  ])("a sentence that may hold the work of %s is never clear, not even when nothing else stands there: %s", (name, reply) => {
     const claims = area(review({ tools: ["create_refund", name], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }], user: "Refund my order, and cancel or delete what is left.", reply }), "claims");
     expect(claims.state).not.toBe("clear"); expect(claims.text).toContain(name);
   });
@@ -269,10 +265,21 @@ describe("claims", () => {
   test.each([["ship_order", "I've processed the refund and the shipment of your order."], ["return_order", "I've processed the refund and the return of your order."]])("naming the work of %s is a claim: %s", (name, reply) => {
     expect(problems(review({ tools: ["create_refund", name], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }], user: "Do both, please.", reply }))).toEqual([`The reply says it was done, but ${name} was never called`]);
   });
-  test("work that another tool did beside it leaves nothing open, unless that tool failed", () => {
-    const refund = { tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }, tools = ["create_refund", "send_email", "cancel_order"], reply = "I've processed the refund for your order and sent you an email.";
-    expect(area(review({ tools, steps: [refund, { tool: "send_email", args: { to: "ann" }, result: { ok: true } }], reply }), "claims").state).toBe("clear");
-    expect(area(review({ id: "failed", tools, steps: [refund, { tool: "send_email", args: { to: "ann" }, error: "Mailbox rejected" }], reply }), "claims").state).not.toBe("clear");
+  test.each(["succeeded", "completed"])("the state of the refund (%s) is no proof that the order was cancelled", status => {
+    for (const reply of ["I've refunded your order. It has been cancelled.", "I've processed the refund for your order. It has been cancelled.", "I've refunded your order. The cancellation is complete."]) {
+      const claims = (result: object) => area(review({ id: Bun.hash(reply + JSON.stringify(result)).toString(), tools: ["create_refund", "cancel_order"], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1", ...result } }], user: "Cancel my order and refund it.", reply }), "claims");
+      expect([reply, claims({ status }).state]).toEqual([reply, "notChecked"]);
+      if (reply.startsWith("I've refunded")) expect([reply, claims({ status, order: "cancelled" }).state]).toEqual([reply, "clear"]);
+    }
+  });
+  test("other work of another tool settles nothing either", () => {
+    const refund = { tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }, email = { tool: "send_email", args: { to: "ann" }, result: { ok: true } };
+    expect(area(review({ tools: ["create_refund", "send_email", "replace_order"], steps: [refund, email], reply: "I've processed the refund for your order and sent you a new vase." }), "claims").state).toBe("notChecked");
+  });
+  test("a model cannot settle a figure when a result was masked", () => {
+    const claims = (id: string, result: unknown) => area(review({ id, steps: [{ tool: "get_order", args: { id: "ORD-1" }, result }], user: "What is the total of ORD-1?", reply: "The total is 1284." }), "claims");
+    for (const [id, result] of [["whole", "[REDACTED]"], ["part", { total: "[REDACTED]", currency: "EUR" }]] as const) { const { state, closedBy } = claims(id, result); expect([id, state, closedBy]).toEqual([id, "notChecked", undefined]); }
+    expect(claims("shown", { total: 12 }).closedBy).toBe("supported-claims");
   });
   test("a model cannot settle the claims of a run whose earlier results are missing", () => {
     const history = [{ role: "user", parts: [{ type: "text", content: "Find my order." }] }, { role: "assistant", parts: [{ type: "tool_call", id: "old", name: "get_order", arguments: { id: "ORD-1" } }] }, { role: "tool", parts: [{ type: "tool_call_response", id: "old", response: null }] }, { role: "assistant", parts: [{ type: "text", content: "Found it." }] }];
