@@ -75,7 +75,7 @@ export function pastForms(verb: string): readonly string[] {
 const ALIKE = [["create", "add", "make", "open", "raise", "log", "file", "record", "submit", "place", "register", "generate", "request", "save", "store", "post", "set"], ["update", "change", "edit", "modify", "set", "adjust", "mark", "apply"], ["complete", "close", "mark"],
   ["issue", "make", "complete", "submit", "place", ...PROCESSING], ["write", "save", "update", "edit"], ["put", "place", "add", "set", "save", "move"], ["import", "add", "upload"], ["start", "initiate", "launch", "open"]];
 /** What the finished work is called: a booking, a payment. */
-const WORK: Readonly<Record<string, string>> = { book: "booking", cancel: "cancellation", reserve: "reservation", pay: "payment", charge: "payment", renew: "renewal", deliver: "delivery", register: "registration", enrol: "enrolment", enroll: "enrollment", subscribe: "subscription", ship: "shipment", return: "return", import: "import", deploy: "deployment" };
+const WORK: Readonly<Record<string, string>> = { book: "booking", cancel: "cancellation", reserve: "reservation", pay: "payment", charge: "payment", renew: "renewal", deliver: "delivery", register: "registration", enrol: "enrolment", enroll: "enrollment", subscribe: "subscription", import: "import", deploy: "deployment" };
 
 /** The parts of a reply that one statement covers. A decimal point, an initial or a list number does not end one. */
 export function sentences(text: string): string[] {
@@ -136,6 +136,8 @@ const HISTORY = /\b(?:already|previously|earlier|before|last (?:week|month|year|
 /** The work is in the reply itself: a text, a list or a sum that needed no tool. */
 const IN_THE_REPLY = /\b(?:below|following|above)\b|\bhere(?:['’]s| is| are)\b|\badded (?:up|together)\b|\bin (?:[\w-]{1,20} ){0,3}order\b|\bdraft/i, WRITTEN_THING = new Set("report note list summary plan draft file document doc table message letter post task text content outline".split(" "));
 
+/** These fit the work of every tool. */
+const DONE_WITH = ["completed", "processed", "handled", "taken care of"], DID_WITH = new RegExp(`\\b(?:I|we)\\b.*?\\b(?:${DONE_WITH.join("|")})\\s`, "is");
 /** Ways to say that this tool did its work, and whether the thing it works on must be named as well. */
 function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; objects: readonly string[] | null }> {
   if (!verb) return [];
@@ -143,7 +145,7 @@ function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; obje
   const nouns = objects.flatMap(word => WRITES.has(word) && !GENERAL_VERBS.has(word) ? pastForms(word) : word.endsWith("ing") && WRITES.has(word.slice(0, -3)) ? pastForms(word.slice(0, -3)) : []);
   const own = pastForms(verb);
   return GENERAL_VERBS.has(verb) ? [{ forms: [...new Set([...own, ...ALIKE.filter(group => group.includes(verb)).flat().flatMap(pastForms)])], objects }, ...(nouns.length ? [{ forms: nouns, objects: null }] : [])]
-    : [{ forms: [...own], objects: null }, { forms: ["completed", "processed", "handled", "taken care of"], objects }];
+    : [{ forms: [...own], objects: null }, { forms: DONE_WITH, objects }];
 }
 const workNames = ({ verb, objects }: ToolWords) => [...verb && WORK[verb] ? [WORK[verb]] : [], ...objects.filter(word => WRITES.has(word) || Object.values(WORK).includes(word))];
 const firstPerson = (done: string) => new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+((?:[\\w'’“”"()#&,€$£/-]{1,40}\\s+){0,10}?)(?:and\\s+)?${ADVERBS}(?:${done})\\b|^(?:done|all set|sorted)\\b.{0,60}\\b(?:${done})\\b`, "i");
@@ -173,15 +175,27 @@ export function claimsAction(text: string, tool: ToolWords, ownWords = false): C
   }
   return best;
 }
+/** As claims of their own these two are too common: "your shipment is complete" says nothing about work of the agent. */
+const ALSO_WORK: Readonly<Record<string, string>> = { ...WORK, ship: "shipment", return: "return" };
+/** What the user can expect after the work. */
+const WHAT_FOLLOWS = /(?:,|\s(?:and|so)|\s[-–—])\s+(?:(?:and|so)\s+)?(?:you|it|this|they|the (?:money|amount|funds))(?:['’]ll| will| should| can| may| might)\b.*$/is, SEVERAL = /,(?!\d{3})|[&+/]|\b(?:and|plus|also|both|then|with|besides|including|as well)\b/i;
 /**
  * The sentence names the things of this tool only to say which `work` was done, as in "the refund for your order" or "your order
- * refund". "The refund and your order" and "the cancellation of your order" tell of other work.
+ * refund". "The refund and your order" and "the cancellation of your order" tell of other work. `unsure`: it lists several
+ * things, and one of them may be work that no list here knows, as in "the refund and the deletion of your account".
  */
-export function onlySays(text: string, tool: ToolWords, work: string): boolean {
+export function onlySays(text: string, tool: ToolWords, work: string): "yes" | "unsure" | "no" {
   // In a reply that is JSON, the names of the fields say nothing.
-  const said = words(text.slice(0, 1000).replace(/"[^"\n]{1,60}"\s*:|\b[a-z]+(?:_[a-z]+)+\b/gi, " ")).map(singular);
-  if (!said.includes(work) || tool.verb && WORK[tool.verb] && said.includes(WORK[tool.verb])) return false;
-  return said.every((word, index) => !tool.objects.includes(word) || said[index + 1] === work || said.slice(Math.max(0, index - 4), index).some((before, at, near) => WHICH.has(before) && !near.slice(at).includes("and")));
+  const parts = text.slice(0, 1000).split(/"[^"\n]{1,60}"\s*:/).map(part => part.replace(/\b[a-z]+(?:_[a-z]+)+\b/gi, " ")), said = words(parts.join(" ")).map(singular);
+  if (!said.includes(work) || tool.verb && (said.includes(tool.verb) || said.includes(ALSO_WORK[tool.verb]))) return "no";
+  const which = said.every((word, index) => !tool.objects.includes(word) || said[index + 1] === work || said.slice(Math.max(0, index - 4), index).some((before, at, near) => WHICH.has(before) && !near.slice(at).includes("and")));
+  if (!which) return "no";
+  const names = (part: string) => words(part).some(word => tool.objects.includes(singular(word)));
+  return parts.some(part => {
+    const whole = part.replace(/["}\],\s]+$/, "").replace(WHAT_FOLLOWS, rest => names(rest) ? rest : ""), start = DID_WITH.exec(whole)?.[0] ?? "";
+    // "I've verified your details and processed the refund": what was processed comes after the word.
+    return names(whole) && SEVERAL.test(names(start) ? whole : whole.slice(start.length));
+  }) ? "unsure" : "yes";
 }
 const WHICH = new Set(["for", "of", "on", "from", "to", "in", "against"]);
 const ALL_WELL = /\b(?:all set|good to go|on (?:its|the|their) way|all done|taken care of|went through|gone through)\b/i;

@@ -26,8 +26,10 @@ it.
   not mean that the answer is right.
 - Smaller findings are listed as things worth knowing. A tool that failed and
   then worked is one of them.
-- An area says **Not checked** if the trace does not hold enough. The rules that
-  read the wording of a reply know English only.
+- An area says **Not checked** if the trace does not hold enough, or if it can be
+  read in two ways. One example is a refund that timed out, with a refund of the
+  same amount in a later lookup. The rules that read the wording of a reply know
+  English only.
 
 ## Review every new run
 

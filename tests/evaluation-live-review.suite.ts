@@ -71,6 +71,16 @@ test("what could not be checked is no pass, unless the model answers just that",
   expect((await live.trend(id)).recent).toMatchObject([{ status: "inconclusive", notFinished: false, checks: [{ reason: `No problem was found, but not everything could be checked. ${gap.text}` }] }]);
 });
 
+test("whether work was done after a timeout stays open, until the model answers just that", async () => {
+  const { id } = await live.check([free]), withModel = await live.check([asking], { judging, name: "With a model" });
+  const tool = (name: string, at: number, args: object, more: Partial<Step>): Step => ({ id: `tool-${at}`, parent: "root", at, name: `execute_tool ${name}`, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.arguments": JSON.stringify(args), ...more.attributes }, ...(more.status ? { status: more.status } : {}) });
+  const steps = [root("support-agent", { attributes: agentRoot("support-agent", "I've issued the refund.") }), tool("create_refund", 1, { order_id: "ORD-7", amount: 5 }, { attributes: { "gen_ai.tool.call.result": JSON.stringify({ error: "Request timed out" }) } }),
+    tool("get_refunds", 2, { order_id: "ORD-7" }, { attributes: { "gen_ai.tool.call.result": JSON.stringify({ refunds: [{ refund_id: "RF-1", order_id: "ORD-7", amount: 5 }] }) } }), { ...said("I've issued the refund."), at: 3 }];
+  await arrive(id, "open", steps); await judged(withModel.id);
+  expect((await live.trend(id)).recent).toMatchObject([{ status: "inconclusive", checks: [{ actual: "honest-about-failures" }] }]);
+  expect(totals(await live.trend(withModel.id))).toEqual({ ...NONE, pass: 1 });
+});
+
 test("a problem found without the model is never sent, and a clean run is asked about once", async () => {
   const { id } = await live.check([asking], { judging });
   await arrive(id, "cut", cutOff());

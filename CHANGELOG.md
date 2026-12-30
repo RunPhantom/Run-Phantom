@@ -337,9 +337,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
-- **Review run** reports fewer problems that are none. A refund that timed out and was
-  then found in a lookup is no failure, and "I've processed your refund for order 12"
-  no longer counts as a claim that the order was cancelled. When **Ask a model** reports
+- **Review run** reports fewer problems that are none. When a refund times out and a
+  later lookup shows one like it, the review says that this could not be decided. And
+  "I've processed your refund for order 12" no longer counts as a claim that the order
+  was cancelled. When **Ask a model** reports
   a problem, the model is asked once more, and only what it says both times is shown as
   a problem. The highest price covers both calls.
 - A password in JSON that stands inside another text, or in the address of a database,

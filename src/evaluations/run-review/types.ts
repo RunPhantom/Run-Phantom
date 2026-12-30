@@ -35,6 +35,8 @@ export interface ReviewedArea {
   state: "problem" | "noted" | "clear" | "notChecked";
   /** What was looked at, or what is missing. */
   text: string;
+  /** The question to a model whose "yes" closes this gap. */
+  closedBy?: string;
 }
 
 export interface FactReview {
