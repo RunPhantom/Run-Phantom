@@ -134,3 +134,32 @@ test("a failed review keeps its case, rating and note ready to retry", async ({ 
   const history = await request.get(url + "/api/evaluations/experiments/" + saved.id + "/reviews");
   expect(await history.json()).toMatchObject([{ rating: "fail", note: "Ask the customer for a receipt." }]);
 });
+
+test("a reviewer sees how often the judge agrees with them", async ({ page, request, runPhantom }) => {
+  const url = runPhantom.url;
+  await seedEvaluationRuns(request, url);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Judged");
+  // No model may answer in this suite, so the saved verdict is shown as if a judge had given it.
+  await page.route(`**/api/evaluations/experiments/${experiment.id}`, async route => {
+    const response = await route.fetch(), data = await response.json() as typeof experiment;
+    for (const result of data.results) {
+      result.case.rules = [{ kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Requirements", threshold: 1, requirements: [{ id: "r1", text: "Says that the order is paid." }] }];
+      result.checks = result.checks.map(check => ({ ...check, source: "llm", evaluatorVersion: "rubric:3" }));
+    }
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto(`${url}/evaluations?experimentId=${experiment.id}`);
+  const coverage = page.getByRole("region", { name: "Review coverage" }), summary = coverage.getByText("How well each judge agrees with you", { exact: true });
+  await expect(coverage).toBeVisible();
+  await expect(summary).toHaveCount(0);
+  await caseRow(page, "Passed Checkout result").click();
+  await page.getByRole("combobox", { name: "Human rating", exact: true }).selectOption("fail");
+  await page.getByRole("button", { name: "Save human review", exact: true }).click();
+  await summary.click();
+  const judge = coverage.getByRole("listitem");
+  await expect(judge).toContainText("OpenAI · gpt-6-luna");
+  await expect(judge).toContainText("Says that the order is paid.");
+  await expect(judge).toContainText("Agrees with you on 0 of 1 case. Found 0 of 1 that you failed.");
+  await expect(judge).toContainText("Rate some cases that should pass.");
+});

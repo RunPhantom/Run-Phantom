@@ -69,7 +69,7 @@ export const newTrace = () => randomUUID().replaceAll("-", "");
 interface Sent { root: string; at: number }
 /** `only` sends the steps without their root, or the root without its steps, as an exporter with a delay would. */
 export async function send(trace: string, input: string, { reply = "ok", steps = [], error, bare, rawArgs, wrapped, modelError, finish }: Behaviour, attributes: Record<string, string>, sent: Sent = { root: trace.slice(16), at: Date.now() }, only?: "root" | "steps"): Promise<Sent> {
-  const value = (item: Record<string, string>) => Object.entries(item).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+  const value = (item: Record<string, string>) => Object.entries(item).map(([key, stringValue]) => ({ key, value: key.startsWith("ai.usage.") ? { intValue: stringValue } : { stringValue } }));
   if (wrapped) {
     const id = (index: number) => index ? trace.slice(0, 12) + String(index).padStart(4, "0") : sent.root;
     const span = (index: number, parent: number | null, kind: string, name: string, from: number, to: number, own: Record<string, string> = {}, failure?: string) => ({ traceId: trace, spanId: id(index), ...(parent === null ? {} : { parentSpanId: id(parent) }), name,

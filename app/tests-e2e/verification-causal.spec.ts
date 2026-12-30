@@ -155,7 +155,8 @@ test.describe("causal action verification through the real SDK", () => {
       await page.getByLabel("Registered store", { exact: true }).fill("checkout");
       await page.getByLabel(/^State path/).fill("requests");
       await page.getByRole("button", { name: "Run action", exact: true }).click();
-      await expect(page.getByRole("alert")).toContainText("no action was executed");
+      // Windows cannot keep the artifact folder private and says so in an alert of its own.
+      await expect(page.getByRole("alert").filter({ hasText: "no action was executed" })).toBeVisible();
       expect(await app.evaluate(() => window.checkoutState.requests)).toBe(0);
     } finally { await app.close(); }
   });

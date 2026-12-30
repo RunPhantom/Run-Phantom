@@ -251,6 +251,7 @@ test("mobile search keeps direct links and keyboard controls usable", async ({ p
   await page.goto(`${runPhantom.url}/search/${runId(1)}?q=cobalt-only`);
   await expect(page.getByRole("tab", { name: "Overview", exact: true })).toBeVisible();
   await expect(page.getByLabel("Search captured runs", { exact: true })).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await page.getByRole("tab", { name: "Span Tree", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/search/${runId(1)}/spans\\?q=cobalt-only`));
   await page.locator("[data-span-row]").first().click();

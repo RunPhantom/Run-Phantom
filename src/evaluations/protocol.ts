@@ -1,4 +1,5 @@
 import type { CapturedAgentDefinitions } from "../agent-definitions-protocol";
+import type { SchemaVerdict } from "./json-schema";
 /** Versioned evaluation contracts. Independent implementation of the documented research concepts. */
 export const EVALUATION_VERSION = 1 as const;
 export const SNAPSHOT_VERSION = 1 as const;
@@ -40,6 +41,8 @@ export type ValueTest =
   | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
   | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "pattern"; pattern: string; ignoreCase?: true }
+  /** `min` is a percentage. It counts common words in the same order, so two texts can be close and still say the opposite. */
+  | { is: "similar"; text: string; min: number }
   | { is: "atLeast" | "atMost"; number: number }
   | { is: "between"; min: number; max: number }
   | { is: "length"; min?: number; max?: number }
@@ -59,6 +62,8 @@ export interface LimitRule {
   kind: "limit"; measure: "modelCalls" | "toolCalls" | "sameCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
   tool?: string; min?: number; max?: number;
 }
+/** Every call of the tool, or of any tool, has an input that fits what the model was told about it. */
+export interface ToolInputRule { kind: "toolInput"; tool?: string }
 export interface ReportedRule { kind: "reported"; name: string; minScore?: number; checkerVersion?: string }
 /** A rule without `evidence`, `requirements` or `local` is byte-identical to one saved before they existed. */
 export interface RubricRule {
@@ -69,7 +74,7 @@ export interface RubricRule {
   /** Left out, a reasoning model uses medium. */
   reasoning?: "low";
 }
-export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ReportedRule;
+export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ToolInputRule | ReportedRule;
 export type Rule =
   | { kind: "output"; operation: "equals" | "contains" | "notContains"; value: string }
   | { kind: "json" }
@@ -139,10 +144,14 @@ export interface SnapshotSpan {
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
   /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
   whole?: { attributes: string | null; receipt: string | null };
+  /** What such a step says about its use and its cost (pricing/attribute-projection.ts). Never kept either. */
+  short_attributes?: string;
 }
 export interface SnapshotMetrics {
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
   durationMs: number | null; costUsd: number | null; toolCalls: number | null; errorSpans: number | null;
+  /** Set when list prices stand in for at least one model call that reported no cost. */
+  costEstimated?: true;
 }
 export interface ToolArgumentEvidence {
   status: "available" | "missing" | "withheld" | "redacted" | "truncated" | "invalid" | "incomplete";
@@ -196,8 +205,12 @@ export interface Snapshot {
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string;
+    /** Whether the input that the model asked for fits what a model call of this run declared for the tool. Absent when no call declared it, or when no check needed it. */
+    declared?: SchemaVerdict;
     /** The step did not end in an error, but it recorded an exception or an error type. */
     problem?: true }>;
+  /** Requests of the model that no step certainly belongs to, if they do not fit what was declared or could not be compared. */
+  otherRequests?: Array<{ spanId: string; name: string; declared: SchemaVerdict }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
@@ -280,6 +293,7 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
+export type ExperimentPass = Pick<Experiment, "id" | "status">;
 /** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
 export type ExperimentDetail = Experiment & { changedRuns?: string[] };
 /** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
@@ -293,7 +307,8 @@ export interface Comparison {
   summary: { regressions: number; improvements: number; unchanged: number; inconclusive: number };
   cases: Array<{ caseId: string; caseName: string; baseline: Status; candidate: Status;
     change: "regression" | "improvement" | "unchanged" | "inconclusive";
-    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null };
+    /** `costEstimated` names the side whose cost holds list prices. Set only when both costs are known. */
+    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null; costEstimated?: "baseline" | "candidate" | "both" };
     /** Set when `change` does not show that the case failed for more than its old reasons (`new`) or may have (`unclear`). Such a case always blocks. */
     notExcused?: { failure: "new" | "unclear"; checks: number[] } }>;
   newCases?: Array<{ caseId: string; caseName: string; candidate: Status }>;
@@ -486,14 +501,16 @@ export interface ConversationRun {
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;
 }
 
-export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean }
+/** Set when a check asks a model. It asks about this share of the runs, inside these limits for each day. */
+export interface LiveJudging { samplePercent: number; maxCallsPerDay: number; maxCostUsdPerDay: number }
+export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean; judging?: LiveJudging }
 export interface StandingCheck extends StandingCheckDraft { id: string; revision: number; createdAt: number; updatedAt: number }
 export interface StandingTrend {
   checkId: string; revision: number; from: number; to: number; retained: number; oldestRetainedAt: number | null; waiting: number; missed: number;
   days: Array<{ day: string; pass: number; fail: number; inconclusive: number }>;
   recent: Array<{ runId: string; runName: string; status: Status; checkedAt: number; checks: RuleResult[] }>;
 }
-export interface StandingPreview { scanned: number; pass: number; fail: number; inconclusive: number; notFinished: number; failingRunIds: string[] }
+export interface StandingPreview { scanned: number; pass: number; fail: number; inconclusive: number; notFinished: number; failingRunIds: string[]; /** The checks that ask a model were left out. */ withoutJudge?: true }
 export interface FailureGroup {
   key: string; signatureVersion: 1; source: "error" | "standingCheck";
   /** Display text. Parts may be hidden, so compare and look up groups by `key` only. */

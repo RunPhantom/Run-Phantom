@@ -25,12 +25,13 @@ export { DEFAULT_GATE, gatePolicyProblem, MAX_MUST_PASS_TAGS, tightenGate } from
 const MAX_REASONS = 16;
 
 type Deltas = Comparison["cases"][number]["deltas"];
-type Metric = keyof Deltas;
+export const ESTIMATED_SIDES = ["baseline", "candidate", "both"] as const;
+type Metric = Exclude<keyof Deltas, "costEstimated">;
 export type GateLimits = Partial<Record<Metric, number>>;
 const METRICS: ReadonlyArray<{ key: Metric; reportName: string; name: string; rises: string; unmeasured: string; unit: string }> = [
   { key: "durationMs", reportName: "Duration (ms)", name: "Duration", rises: "rises", unmeasured: "was", unit: " ms" },
   { key: "totalTokens", reportName: "Tokens", name: "Tokens", rises: "rise", unmeasured: "were", unit: "" },
-  { key: "costUsd", reportName: "Reported cost (USD)", name: "Reported cost", rises: "rises", unmeasured: "was", unit: " USD" },
+  { key: "costUsd", reportName: "Cost (USD)", name: "Cost", rises: "rises", unmeasured: "was", unit: " USD" },
 ];
 
 export type GateProblem = SideProblem | "outdated";
@@ -128,6 +129,12 @@ const EXIT_CODES = { passes: 0, blocked: 1, noDecision: 2 } as const;
 /** Removing a case can be right, so it never blocks, but nobody should have to discover it. */
 export const removedSentence = (count: number) => `${countOf(count, "case was", "cases were")} removed since the baseline`;
 
+/** Goes wherever a change in cost is shown or limited. */
+export function costNote(rows: ReadonlyArray<{ deltas: Deltas | null }>): string | null {
+  const count = rows.filter(({ deltas }) => deltas?.costEstimated === "baseline" || deltas?.costEstimated === "candidate").length;
+  return count ? `The cost of ${countOf(count, "case")} is measured in two ways: one side reports it, and the other needs list prices. Such a cost can change although the agent did the same.` : null;
+}
+
 /** For a gate that has no evidence to look at, such as a missing baseline or a refused comparison. */
 export function noDecision(reason: string): GateResult {
   return { decision: "noDecision", exitCode: EXIT_CODES.noDecision, summary: reason, reasons: [reason.slice(0, L.MAX_REASON)], requirements: [],
@@ -150,7 +157,7 @@ function readableCase(item: unknown, passes: number, baselinePasses: number | nu
   if (!isRuns(old, 0, baselinePasses ?? 0) || !old.length && (baseline !== null && baseline !== "newCase" || sameRun)) return false;
   // Checks are compared by position, so every run of a case must have the same number of them.
   if (new Set([...runs, ...old].filter(run => typeof run !== "string").map(run => run.length)).size > 1) return false;
-  return deltas === null || isRecord(deltas) && METRICS.every(({ key }) => deltas[key] === null || typeof deltas[key] === "number");
+  return deltas === null || isRecord(deltas) && (deltas.costEstimated === undefined || oneOf(ESTIMATED_SIDES, deltas.costEstimated)) && METRICS.every(({ key }) => deltas[key] === null || typeof deltas[key] === "number");
 }
 /** Evidence also arrives as JSON from another process, so its type proves nothing. The policy is checked apart. */
 function readable(evidence: unknown): boolean {

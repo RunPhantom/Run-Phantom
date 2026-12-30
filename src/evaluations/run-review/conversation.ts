@@ -1,4 +1,4 @@
-import { eventFinishReasons, lastPlaces, recordedEvents } from "../../spans/adapters/library-messages";
+import { eventFinishReasons, lastPlaces, libraryRequests, recordedEvents } from "../../spans/adapters/library-messages";
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 
 /** One thing a model was shown or produced. The order is the order of the conversation. */
@@ -247,16 +247,41 @@ export function readReply(attributes: Fields, output: string | null): { text: st
   const parts = readExchange(own, { input: null, output }).output;
   return { text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), asks: parts.some(part => part.type === "request"), tools: parts.flatMap(part => part.type === "request" && part.name ? [part.name] : []) };
 }
-function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
+/** Every call that a model call asked for, with the arguments that the model wrote. One call can be listed by several attributes. */
+export function readRequests(attributes: Fields, output: string | null, events: Parameters<typeof libraryRequests>[1]): Array<{ id: string | null; name: string; args: unknown }> {
+  const indexed = expandIndexed(attributes);
+  return [...OUTPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.completion"), indexed.get("llm.output_messages"), output, libraryRequests(attributes, events)]
+    .flatMap(source => source === undefined || source === null ? [] : readMessages(source, "assistant"))
+    .flatMap(part => part.type === "request" && part.name !== null && part.args !== null && part.args !== "" ? [{ id: part.id, name: part.name, args: part.args }] : []);
+}
+/** Libraries name the schema of a tool differently. The AI SDK puts it one level deeper. */
+function inputSchema(tool: Fields): unknown {
+  const own = [tool.parameters, tool.inputSchema, tool.input_schema, tool.parametersJsonSchema, tool.parameters_json_schema].find(value => value !== undefined && value !== null);
+  const schema = typeof own === "string" ? parseJsonOrRaw(own) : own;
+  return isObject(schema) && isObject(schema.jsonSchema) ? schema.jsonSchema : schema;
+}
+function definitions(value: unknown, found: Map<string, ToolDefinition & { schema?: unknown }>, depth = 0, schemas = false): void {
   if (depth > 5) return;
   const parsed = typeof value === "string" ? parseJsonOrRaw(value) : value;
-  if (Array.isArray(parsed)) { for (const item of parsed.slice(0, 200)) definitions(item, found, depth + 1); return; }
+  if (Array.isArray(parsed)) { for (const item of parsed.slice(0, 200)) definitions(item, found, depth + 1, schemas); return; }
   if (!isObject(parsed)) return;
   const schema = parsed.json_schema ?? (isObject(parsed.tool) ? parsed.tool.json_schema : undefined);
-  if (schema !== undefined) { definitions(schema, found, depth + 1); return; }
-  if (Array.isArray(parsed.functionDeclarations)) { definitions(parsed.functionDeclarations, found, depth + 1); return; }
+  if (schema !== undefined) { definitions(schema, found, depth + 1, schemas); return; }
+  if (Array.isArray(parsed.functionDeclarations)) { definitions(parsed.functionDeclarations, found, depth + 1, schemas); return; }
   const inner = isObject(parsed.function) ? parsed.function : parsed, name = text(inner.name);
-  if (name && !found.has(name)) found.set(name, { name, description: text(inner.description) });
+  if (name && (!found.has(name) || schemas && (found.get(name)!.schema ?? null) === null)) found.set(name, { name, description: text(inner.description), ...(schemas ? { schema: inputSchema(inner) } : {}) });
+}
+/** The tools that a model call declares together with their input. `seen` skips a list that an earlier call declared in the same words. */
+export function declaredInputs(attributes: Fields, seen: Set<string>): Array<{ name: string; schema: unknown }> {
+  const indexed = Object.keys(attributes).some(key => /^llm\.(?:request\.functions|tools)\./.test(key)) ? expandIndexed(attributes) : null, found = new Map<string, ToolDefinition & { schema?: unknown }>();
+  for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed?.get("llm.request.functions"), indexed?.get("llm.tools")]) {
+    if (source === undefined) continue;
+    const words = typeof source === "string" ? source : JSON.stringify(source);
+    if (seen.has(words)) continue;
+    seen.add(words);
+    definitions(source, found, 0, true);
+  }
+  return [...found.values()].flatMap(({ name, schema }) => schema === undefined || schema === null ? [] : [{ name, schema }]);
 }
 
 /** Reads one model call. Several attributes can describe it, and the fullest description wins. They are never added up. */

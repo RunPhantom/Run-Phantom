@@ -1,9 +1,10 @@
+import { PROMPT_RUN_ATTRIBUTE } from "../evaluations/prompt-run-evidence";
 import type { Database } from "bun:sqlite";
 import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { shortAttributesSql } from "../pricing/attribute-projection";
 import { generationCost, requestModel } from "../pricing/span-cost";
-import { isPartOf, storedCountedElsewhere, withHighest, type CountedElsewhere } from "../pricing/repeated-calls";
+import { isPartOf, statedUsage, storedCountedElsewhere, type CountedElsewhere } from "../pricing/repeated-calls";
 import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
@@ -133,12 +134,13 @@ interface Aggregate {
   min_start: number | null; max_end: number | null; timed_root_count: number;
 }
 
-interface SpanRow {
-  run_id: string; id: string; parent_span_id: string | null; name: string; span_type: string | null; status: string | null;
+interface CallSpan {
+  id: string; parent_span_id: string | null; span_type: string | null;
   start_time_ms: number | null; end_time_ms: number | null; duration_ms: number | null; model: string | null; provider: string | null;
+  /** `attributes_bytes` is null only when the step has no attributes. Those that are not here although it has some are unavailable. */
   input_tokens: number | null; output_tokens: number | null; attributes: string | null; attributes_bytes: number | null; short_attributes: string | null;
-  input_payload: string | null; output_payload: string | null;
 }
+interface SpanRow extends CallSpan { run_id: string; name: string; status: string | null; input_payload: string | null; output_payload: string | null }
 
 const AGGREGATE_COLUMNS = `
   COUNT(s.id) AS span_count,
@@ -356,18 +358,7 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
   const finished = aggregate.root_count > 0 && aggregate.ended_root_count === aggregate.root_count ? 1 : 0;
   const durationMs = finished && aggregate.timed_root_count === aggregate.root_count && aggregate.min_start !== null && aggregate.max_end !== null && aggregate.max_end >= aggregate.min_start
     ? aggregate.max_end - aggregate.min_start : null;
-  const byId = new Map(spans.map(span => [span.id, span]));
-  const hasRoot = spans.some(span => !span.parent_span_id);
-  const elsewhere = storedCountedElsewhere(spans, span => parsedAttributes(span).values);
-  const generations: GenerationFact[] = [];
-  let firstGeneration: SpanRow | null = null;
-  for (const span of spans) {
-    if (span.span_type !== "LLM_GENERATION" || elsewhere.skipped.has(span.id)) continue;
-    const generation = evaluateGeneration(span, byId, hasRoot, elsewhere);
-    if (!generation) continue;
-    firstGeneration ??= span;
-    generations.push(generation);
-  }
+  const counted = countedCalls(spans), generations = [...counted.values()], firstGeneration: SpanRow | null = counted.keys().next().value ?? null;
   const known = (values: Array<number | null>) => values.length && values.every(value => value !== null) ? (values as number[]).reduce((sum, value) => sum + value, 0) : null;
   const partial = (values: Array<number | null>) => values.some(value => value !== null) ? values.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
   const inputTokens = known(generations.map(item => item.inputTokens));
@@ -414,12 +405,22 @@ function computeRunFacts(aggregate: Aggregate, spans: readonly SpanRow[], agentH
   });
 }
 
-const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
-const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
-const OUTPUT_KEYS = ["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
-const hasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
-function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; unavailable: boolean } {
+/** The model calls of one run that count, each with its usage and cost. Experiments read the same calls, so both show one cost. */
+export function countedCalls<S extends CallSpan>(spans: readonly S[]): Map<S, GenerationFact> {
+  const byId = new Map(spans.map(span => [span.id, span]));
+  const hasRoot = spans.some(span => !span.parent_span_id);
+  const elsewhere = storedCountedElsewhere(spans, span => parsedAttributes(span).values);
+  const counted = new Map<S, GenerationFact>();
+  for (const span of spans) {
+    if (span.span_type !== "LLM_GENERATION" || elsewhere.skipped.has(span.id)) continue;
+    const generation = evaluateGeneration(span, byId, hasRoot, elsewhere);
+    if (generation) counted.set(span, generation);
+  }
+  return counted;
+}
+
+function parsedAttributes(span: CallSpan): { values: Record<string, unknown>; unavailable: boolean } {
   if (span.attributes_bytes === null) return { values: {}, unavailable: false };
   const text = span.short_attributes ?? span.attributes;
   if (text === null || text.length > RUN_FACT_LIMITS.attributeChars) return { values: {}, unavailable: true };
@@ -440,14 +441,11 @@ function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; una
  * not ended, so its own usage is in no total and the call counts.
  * tests/run-facts.test.ts pins the two against each other.
  */
-function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean, elsewhere: CountedElsewhere): GenerationFact | null {
+function evaluateGeneration(span: CallSpan, byId: ReadonlyMap<string, CallSpan>, hasRoot: boolean, elsewhere: CountedElsewhere): GenerationFact | null {
   const structure = ancestry(span, byId, hasRoot, elsewhere);
   if (structure === "nested") return null;
   const captured = parsedAttributes(span);
-  const values = withHighest(captured.values, elsewhere.highest.get(span.id));
-  if (!MODEL_KEYS.some(key => hasOwn(values, key)) && span.model !== null) values["gen_ai.response.model"] = span.model;
-  if (!INPUT_KEYS.some(key => hasOwn(values, key)) && span.input_tokens !== null) values["gen_ai.usage.input_tokens"] = span.input_tokens;
-  if (!OUTPUT_KEYS.some(key => hasOwn(values, key)) && span.output_tokens !== null) values["gen_ai.usage.output_tokens"] = span.output_tokens;
+  const values = statedUsage(span, captured.values, elsewhere.highest.get(span.id));
   if (captured.unavailable) values["runphantom.usage.unit"] = "unavailable";
   const usage = normalizeUsage(values, span.provider);
   const model = usage.model ?? span.model;
@@ -459,9 +457,9 @@ function evaluateGeneration(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, h
   return { model, provider, durationMs, inputTokens, outputTokens, costUsd: cost.usd, costSource: cost.source === "reported" ? "reported" : cost.source === "list-price" ? "estimated" : "unknown" };
 }
 
-function ancestry(span: SpanRow, byId: ReadonlyMap<string, SpanRow>, hasRoot: boolean, elsewhere: CountedElsewhere): "root" | "nested" | "unavailable" {
+function ancestry(span: CallSpan, byId: ReadonlyMap<string, CallSpan>, hasRoot: boolean, elsewhere: CountedElsewhere): "root" | "nested" | "unavailable" {
   const seen = new Set<string>();
-  let current: SpanRow | undefined = span;
+  let current: CallSpan | undefined = span;
   const above: { id: string; kind: string | null }[] = [], ends = () => isPartOf(above, elsewhere) ? "nested" as const : "root" as const;
   while (current) {
     if (seen.size >= RUN_FACT_LIMITS.ancestryDepth || seen.has(current.id)) return "unavailable";
@@ -521,6 +519,8 @@ function payloadPrompt(raw: string): string | null {
 }
 
 function inputPreview(generation: SpanRow | null, root: SpanRow | null): string | null {
+  // Its model call begins with the filled prompt, which is the same for every case.
+  if (root?.input_payload && root.attributes?.includes(`"${PROMPT_RUN_ATTRIBUTE}"`)) return clip(root.input_payload, RUN_FACT_LIMITS.previewChars);
   if (generation) {
     try {
       const normalized = normalizeStoredSpan({ name: generation.name, span_type: generation.span_type, input_payload: generation.input_payload, output_payload: null, attributes: generation.attributes }).normalized;

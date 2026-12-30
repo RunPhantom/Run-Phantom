@@ -116,7 +116,7 @@ const TOOLS = [
   },
   {
     name: "ask_agent",
-    description: "Ask the captured agent context to explain or debug a Run Phantom trace. This continues the recorded agent conversation when Run Phantom can reconstruct it. Use when the user explicitly wants the captured agent's perspective or a continuation. Pass run_id when available; otherwise the active run is used.",
+    description: "Ask the captured agent context to explain or debug a Run Phantom trace. This continues the recorded agent conversation when Run Phantom can reconstruct it. Use when the user explicitly wants the captured agent's perspective or a continuation. With an OpenAI or Anthropic API key, this sends content of the run to OpenAI or Anthropic and is a paid call, even if the agent used a local or another server. Without that key, nothing is sent. Pass run_id when available; otherwise the active run is used.",
     inputSchema: {
       type: "object",
       required: ["question"],
@@ -128,7 +128,7 @@ const TOOLS = [
   },
   {
     name: "replay_run",
-    description: "Replay a Run Phantom run against the registered local agent. Required: run_id. Checks health, scans replay ports, starts the stored command when needed, prefills context, sends /replay, and waits for completion.",
+    description: "Replay a Run Phantom run against the registered local agent. Required: run_id. Checks health, scans replay ports, starts the stored command when needed, prefills context, sends /replay, and waits for completion. The agent really runs: it can make paid model calls, and its tools can change things.",
     inputSchema: {
       type: "object",
       required: ["run_id"],

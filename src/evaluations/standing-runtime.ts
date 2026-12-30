@@ -1,6 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { StandingPreview } from "./protocol";
+import type { Judge } from "./judge-consent";
+import type { SpendLedger } from "./spend";
 import { evaluateStanding, readRunEvidence } from "./standing-evaluate";
+import { StandingJudge } from "./standing-judge";
 import { STANDING_LIMITS as S, type StandingTrendDetail } from "./standing-protocol";
 import { covers, parseStandingDraft, StandingStore } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
@@ -30,6 +33,7 @@ const RETRY_MS = 5_000, MAX_FAILURES = 3;
 
 export class StandingRuntime {
   readonly store: StandingStore;
+  readonly #judge: StandingJudge;
   #queue = new Map<string, Queued>();
   #cancelTimer: (() => void) | undefined;
   #timerAt = Infinity;
@@ -38,8 +42,9 @@ export class StandingRuntime {
   #stopped = false;
   #generation = 0;
   #preview: Promise<unknown> | null = null;
-  constructor(private readonly db: Database, private readonly clock: StandingClock = CLOCK) {
+  constructor(private readonly db: Database, spend: SpendLedger, private readonly clock: StandingClock = CLOCK, judge?: Judge) {
     this.store = new StandingStore(db, clock.now);
+    this.#judge = new StandingJudge(db, this.store, spend, clock.now, judge);
     // After the daemon answers its first requests. Nothing is evaluated before that.
     setImmediate(() => { this.#guard(() => { this.recover(); }); });
   }
@@ -65,6 +70,7 @@ export class StandingRuntime {
     if (this.#stopped) return;
     const now = this.clock.now();
     for (const run of this.store.outdated().slice(0, S.MAX_RECOVERED)) if (!this.#queue.has(run.id)) this.#queue.set(run.id, { seenAt: Math.min(now, run.arrivedAt), dueAt: now });
+    for (const { check, run } of this.store.unasked(new Date(now).setHours(0, 0, 0, 0))) if (!this.#queue.has(run.id)) this.#judge.add(check, run);
     this.#schedule();
   }
 
@@ -110,14 +116,21 @@ export class StandingRuntime {
       return;
     }
     const checks = this.store.enabled().filter(check => covers(check, run)), evidence = checks.length ? readRunEvidence(this.db, run) : null;
-    this.store.save(run, new Map(evidence ? checks.map(check => [check.id, evaluateStanding(check.rules, evidence)]) : []));
+    const outcomes = new Map(evidence ? checks.map(check => [check.id, evaluateStanding(check.rules, evidence)]) : []), asking = new Set<string>();
+    for (const [checkId, { asks }] of outcomes) if (asks) { outcomes.delete(checkId); asking.add(checkId); }
+    this.store.save(run, outcomes, asking);
+    for (const check of checks) if (asking.has(check.id)) this.#judge.add(check, run);
   }
 
-  trend(id: string, days: number, timeZone: string): StandingTrendDetail { return this.store.trend(id, days, timeZone, this.queued()); }
+  trend(id: string, days: number, timeZone: string): StandingTrendDetail {
+    const judging = this.#judge.today(this.store.get(id));
+    return { ...this.store.trend(id, days, timeZone, this.queued(), this.#judge.waiting(id)), ...(judging ? { judging } : {}) };
+  }
 
   /** What the rules say about the newest runs. Lets other work in between two runs, and keeps nothing. */
   async preview(body: unknown, signal: AbortSignal): Promise<StandingPreview> {
-    const draft = parseStandingDraft(body);
+    const parsed = parseStandingDraft(body), draft = { ...parsed, rules: parsed.rules.filter(rule => rule.kind !== "rubric") };
+    if (!draft.rules.length) throw new EvaluationError("Trying it asks no model, and this check has nothing else to try.");
     this.assertOpen();
     if (this.#preview) throw new EvaluationError("Another preview is still running. Try again in a moment.", 409);
     const generation = this.#generation, work = this.#runPreview(draft, () => signal.aborted || this.#generation !== generation);
@@ -133,7 +146,7 @@ export class StandingRuntime {
       await breathe();
       halt();
     }
-    const preview: StandingPreview = { scanned: 0, pass: 0, fail: 0, inconclusive: 0, notFinished: 0, failingRunIds: [] };
+    const preview: StandingPreview = { scanned: 0, pass: 0, fail: 0, inconclusive: 0, notFinished: 0, failingRunIds: [], ...(draft.judging ? { withoutJudge: true as const } : {}) };
     for (const id of runs.slice(0, S.MAX_PREVIEW)) {
       await breathe();
       halt();
@@ -154,7 +167,7 @@ export class StandingRuntime {
     this.#cancelTimer?.();
     this.#cancelTimer = undefined;
     this.#queue.clear();
-    await this.#preview?.catch(() => undefined);
+    await Promise.all([this.#judge.stop(), this.#preview?.catch(() => undefined)]);
   }
   finishClear(): void {
     this.store.forgetRuns();

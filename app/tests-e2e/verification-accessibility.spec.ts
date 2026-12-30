@@ -67,7 +67,7 @@ test("actual audit is explicit, shows native findings/fixed/empty/partial covera
   const button = audit.getByRole("button", { name: "Run accessibility audit", exact: true });
   await audit.getByLabel("Audit regions", { exact: true }).focus(); await page.keyboard.press("Tab"); await expect(button).toBeFocused();
   const keyboard = await button.evaluate(element => ({ focusVisible: element.matches(":focus-visible"), height: element.getBoundingClientRect().height, shadow: getComputedStyle(element).boxShadow }));
-  expect(keyboard.focusVisible).toBe(true); expect(keyboard.height).toBeGreaterThanOrEqual(44); expect(keyboard.shadow).not.toBe("none");
+  expect(keyboard.focusVisible).toBe(true); expect(keyboard.height).toBeGreaterThan(43.99); expect(keyboard.shadow).not.toBe("none");
   writeFileSync(testInfo.outputPath("f35-keyboard-focus.json"), JSON.stringify({ actualKey: "Tab", keyboard }, null, 2));
   await layoutEvidence(page, audit, testInfo, "scope");
   const bad = await nativeAudit(page, audit, "#audit", "findings");

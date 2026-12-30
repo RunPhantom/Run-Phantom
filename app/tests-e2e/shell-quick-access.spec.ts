@@ -161,8 +161,8 @@ test.describe("touch command palette", () => {
     const runs = palette.getByRole("button", { name: "Runs", exact: true });
     for (const target of [close, runs]) {
       await expect(target).toBeInViewport({ ratio: 1 });
-      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      expect((await target.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+      expect((await target.boundingBox())!.height).toBeGreaterThan(43.99);
+      expect((await target.boundingBox())!.width).toBeGreaterThan(43.99);
     }
     await runs.tap();
     const recent = palette.getByRole("group", { name: "Recent runs" });

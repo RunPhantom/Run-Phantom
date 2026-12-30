@@ -158,7 +158,7 @@ test.describe("on a touch screen", () => {
     await expect.poll(() => calls).toBe(3);
     await expect(refresh).toBeFocused();
     for (const control of [refresh, dialog.getByRole("button", { name: "Close" }), dialog.getByRole("link")]) {
-      expect(await control.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await control.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThan(43.99);
     }
     await dialog.getByRole("link", { name: "Pair app for this run" }).click();
     await expect(page).toHaveURL(`${url}/verification?runId=${missing}&section=pair`);

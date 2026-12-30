@@ -50,13 +50,14 @@ function getConfiguredBindHost(): string {
 }
 
 function printRunPhantomAccess(port: number, opts: { pid?: number | null; logs?: boolean } = {}): void {
+  const style = (code: number, text: string) => process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
   console.log("");
-  console.log(`\x1b[36mRun Phantom:\x1b[0m \x1b[4mhttp://localhost:${port}\x1b[0m`);
-  if (opts.pid) console.log("\x1b[2mStop: runphantom stop\x1b[0m");
-  if (opts.logs) console.log("\x1b[2mLogs: " + LOG_PATH + "\x1b[0m");
+  console.log(`${style(36, "Run Phantom:")} ${style(4, `http://localhost:${port}`)}`);
+  if (opts.pid) console.log(style(2, "Stop: runphantom stop"));
+  if (opts.logs) console.log(style(2, `Logs: ${LOG_PATH}`));
   console.log("");
   console.log("env");
-  console.log("  \x1b[2mOTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:" + port + "/v1/traces\x1b[0m");
+  console.log("  " + style(2, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:${port}/v1/traces`));
   console.log("");
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
-import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
+import { COMPARISON_MODELS, newestFirst } from "../../../../../src/prompts/comparison-types";
 import { CONVERSATION_LIMITS, pressureProblem } from "../../../../../src/evaluations/conversation-protocol";
 import { getSecretStatuses } from "../../../api/secrets";
 import { conversationsApi, type ConversationRecord } from "../../../api/evaluations-e";
@@ -117,8 +117,8 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
       </section>
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-play`}><h2 id={`${id}-play`}>Limits and permission</h2>
         <Field label="Model that plays the user" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} disabled={busy} onChange={event => { set({ model: event.target.value }); setAllowed(false); }}>
-          {COMPARISON_MODELS.map(item => <option key={item.model} value={`${item.provider}:${item.model}`}>{item.model} · {PROVIDER[item.provider]}</option>)}</Select></Field>
-        {keys.data && !keys.data[provider].configured && <p className="evaluation-meta">No {PROVIDER[provider]} key is saved. <Link to="/settings#settings-providers" target="_blank" rel="noreferrer">Add one in Settings</Link></p>}
+          {newestFirst(COMPARISON_MODELS).map(item => <option key={item.model} value={`${item.provider}:${item.model}`}>{item.model} · {PROVIDER[item.provider]}</option>)}</Select></Field>
+        {keys.data && !keys.data[provider].configured && <p className="evaluation-meta">No {PROVIDER[provider]} key is saved. <Link to="/settings#providers" target="_blank" rel="noreferrer">Add one in Settings</Link></p>}
         <div className="conversation-limits">
           <Field label="Most turns" htmlFor={`${id}-turns`}><Select id={`${id}-turns`} value={form.maxTurns} disabled={busy} onChange={event => set({ maxTurns: Number(event.target.value) })}>{Array.from({ length: CONVERSATION_LIMITS.TURNS }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</Select></Field>
           <Field label="Cost limit in USD" htmlFor={`${id}-cost`}><Input id={`${id}-cost`} inputMode="decimal" value={form.cost} disabled={busy} aria-invalid={!costValid} onChange={event => { set({ cost: event.target.value }); setAllowed(false); }} /></Field>

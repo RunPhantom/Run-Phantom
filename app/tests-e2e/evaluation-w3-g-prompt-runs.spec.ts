@@ -268,7 +268,7 @@ test("a prompt run whose answers all passed is not shown as unchecked", async ({
   const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
   await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt"); await page.getByRole("link", { name: "Open results" }).click();
   await expect(page.getByText("All cases passed", { exact: true })).toBeVisible(); await expect(page.getByText("Could not check", { exact: true })).toHaveCount(0); await expect(page.getByText("Prompt run", { exact: true })).toBeVisible(); await look(page, "all-passed");
-  await page.goto(`${url}/evaluations/experiments`); await expect(page.getByRole("row", { name: /Refund reply · revision 1/ })).toContainText("All cases passed");
+  await page.goto(`${url}/evaluations/experiments`); await expect(page.getByRole("row", { name: /Refund reply · revision 1 · gpt-4\.1/ })).toContainText("All cases passed");
 });
 
 test("watching agents is not disturbed by a prompt run over many cases", async ({ page, local: { url } }) => {

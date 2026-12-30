@@ -9,7 +9,7 @@ import { comparisonCapabilities, comparisonPage, comparisonReceipt, comparisonRe
 import "./comparison.css";
 import { ComparisonBreadcrumb } from "./ComparisonBreadcrumb";
 import { ComparisonAccounting } from "./ComparisonAccounting";
-import { COMPARISON_OUTPUT_TOKEN_LIMIT, COMPARISON_TARGET_LIMIT, comparisonModelSettings } from "../../../../src/prompts/comparison-types";
+import { COMPARISON_OUTPUT_TOKEN_LIMIT, COMPARISON_TARGET_LIMIT, comparisonModelSettings, newestFirst } from "../../../../src/prompts/comparison-types";
 
 interface View { key: string; capabilities: ComparisonCapabilities; page: ComparisonPage; selected: ComparisonReceipt | null }
 const pending = (receipt: ComparisonReceipt | null) => !!receipt?.attempts.some(attempt => ["queued", "running"].includes(attempt.status));
@@ -137,7 +137,7 @@ export function Comparison({ client, source, variables, canEdit, canDelete, scop
     {!current && <p className="prompt-muted">{busy ? "Loading current comparison access…" : "Model comparisons are unavailable for this native owner."}</p>}
     {current && <div className="comparison-layout"><div className="comparison-settings">
       <p className="comparison-source">{source ? `Saved revision ${source.revision} · ${source.name}` : "Select a saved prompt revision to compare it."}<span>Unsaved template changes are excluded.</span></p>
-      <fieldset disabled={!canEdit || busy || unresolved}><legend>Models <span>Choose up to four</span></legend><div className="comparison-models">{current.capabilities.models.map(model => {
+      <fieldset disabled={!canEdit || busy || unresolved}><legend>Models <span>Choose up to four</span></legend><div className="comparison-models">{newestFirst(current.capabilities.models).map(model => {
         const modelKey = `${model.provider}:${model.model}`;
         return <label key={modelKey} className={chosen.includes(modelKey) ? "comparison-model chosen" : chosen.length >= COMPARISON_TARGET_LIMIT ? "comparison-model limited" : "comparison-model"}><input type="checkbox" checked={chosen.includes(modelKey)} disabled={!chosen.includes(modelKey) && chosen.length >= COMPARISON_TARGET_LIMIT} onChange={() => setChosen(previous => previous.includes(modelKey) ? previous.filter(value => value !== modelKey) : [...previous, modelKey])} /><span><strong>{model.model}</strong><small>{model.provider} · {settingsLabel(model)}</small><small>Reservation ceiling {usd(model.reservationCeilingMicrousd)} at maximum input/output</small>{model.admissionReason && <small className="comparison-access">{reasons[model.admissionReason]}</small>}</span></label>;
       })}</div></fieldset>

@@ -47,9 +47,26 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Results in a spreadsheet
+
+Open an experiment, then **Reports and CI**, **Download table (CSV)**. It is a plain CSV file for a spreadsheet. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
+
+- An empty number means that the value is not known. It is never a zero. **Cost source** says whether the model calls reported the cost or whether it was worked out from list prices. **Response status** tells an empty response from one that is missing or cut.
+- Text that starts like a formula, such as `=1+1` or `-5`, gets an apostrophe in front, so a spreadsheet does not run what an agent wrote.
+- The columns are separated by commas. A spreadsheet set to a language that writes `1,5` for one and a half may expect semicolons. Import the file there, as text with commas, instead of opening it.
+- The table holds inputs and responses. The JSON and JUnit reports do not, so use those in CI.
+
+## Can you trust the judge?
+
+Rate cases yourself with **Pass** or **Fail**, then open **How well each judge agrees with you** below the results. For each judge model it shows how many of your ratings it shares, how many of the cases you failed it found, and how many of the cases you passed it failed.
+
+- Only cases count where every other check passed and no second judge was asked, because your rating is about the whole case. Cases that the judge could not decide are named, and are not part of the numbers.
+- **Agreement beyond chance** is Cohen's kappa. 1 is full agreement and 0 is what guessing gives. It is missing until both you and the judge have given a pass and a fail.
+- Rate at least 20 cases, good and bad ones, before you rely on it.
+
 ## Time, tokens and cost
 
-The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.
+The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and cost of a case on both sides.
 
 - A number needs every run of a case on both sides. The page says how many cases lack one, how many use the same captured run on both sides and how many are new.
 - A case that ran several times counts once, with the average of its runs.
@@ -71,6 +88,7 @@ All paths start with `/api/evaluations`.
 | `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
 | `DELETE /datasets/:id/baselines/current` | End the approval |
 | `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
+| `GET /experiments/:id/passes` | `{ id, status }` of every saved run of the same batch, in order |
 | `GET /datasets/:id/history?limit=10` | One verdict per case for the last full results |
 | `GET /datasets/:id/cases/:caseId/history` | Every saved result of a case, with changes marked |
 | `POST /datasets/:id/restore` | Bring back an older revision, or only some of its cases: `{ version, expectedVersion, caseIds? }` |

@@ -30,6 +30,15 @@ test("says what will happen before it runs anything, and sends exactly that", as
   expect(starts(sent)).toEqual([{ method: "POST", path: "/fix-checks", body: { source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, runs: 3, operationKey: expect.any(String), allowSideEffects: true } }]);
 });
 
+test("a list price is not called a reported cost", async ({ page }) => {
+  for (const [changes, text] of [[{}, "$0.0042 reported"], [{ costEstimated: true }, "$0.0042 at list prices"], [{ costUsd: null }, "Cost not known"]] as const) {
+    const [first, second] = states.fixed.repeats;
+    await open(page, ran({ ...states.fixed, repeats: [first, { ...second, ...changes }] }));
+    await page.getByRole("button", { name: states.fixed.result.headline }).click();
+    await expect(panel(page)).toContainText(text);
+  }
+});
+
 for (const own of [true, false]) test(`an agent that Run Phantom cannot start gets a command for the terminal, ${own ? "for the person's own command" : "without a registered agent"}`, async ({ page, context }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const command = "runphantom eval prove --experiment experiment-1 --case case-1 -- YOUR_COMMAND", problem = own ? "Your own command (bun agent.ts) made this run, so only you can start it again. Run it from your terminal." : "Run Phantom does not know how to run support-agent. In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again. Or run your agent from your terminal.";

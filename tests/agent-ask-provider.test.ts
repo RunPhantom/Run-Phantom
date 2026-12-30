@@ -37,12 +37,12 @@ afterAll(async () => {
   for (const [key, value] of originalEnv) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   rmSync(directory, { recursive: true, force: true });
 });
-function seed(provider: string, model: string, messages: unknown[] = [{ role: "user", content: "Captured question" }]) {
+function seed(provider: string, model: string, messages: unknown[] = [{ role: "user", content: "Captured question" }], payload: unknown = { system: "Captured system", messages }, attributes: Record<string, unknown> = {}) {
   const db = getDrizzleDb().$client;
   db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('source','Captured source',1,2)").run();
-  db.query(`INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,model,provider,start_time_ms,end_time_ms)
-    VALUES('source','generation','Captured generation','LLM_GENERATION','OK',?,'Captured answer',?,?,1,2)`)
-    .run(JSON.stringify({ system: "Captured system", messages }), model, provider);
+  db.query(`INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,model,provider,start_time_ms,end_time_ms,attributes)
+    VALUES('source','generation','Captured generation','LLM_GENERATION','OK',?,'Captured answer',?,?,1,2,?)`)
+    .run(JSON.stringify(payload), model, provider, JSON.stringify(attributes));
 }
 async function ask(model?: string) {
   const response = await realFetch(`${base}/api/agents/ask`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -69,6 +69,35 @@ describe("ask-agent model override provider routing", () => {
     expect(calls[0].headers.get("x-api-key")).toBe("synthetic-anthropic-ask-key"); expect(calls[0].headers.has("authorization")).toBe(false);
     expect(calls[0].body).toMatchObject({ system: "Captured system", max_tokens: 4096 }); expect(calls[0].body).not.toHaveProperty("max_completion_tokens");
     expect(calls[0].body.messages[0]).toEqual({ role: "user", content: "Captured question" });
+  });
+  test.each([["openai", "gpt-4.1-mini"], ["anthropic", "claude-haiku-4-5"]])("OpenTelemetry messages reach %s with their text", async (provider, model) => {
+    const text = (content: string) => [{ type: "text", content }];
+    seed(provider, model, [], [{ role: "system", parts: text("Captured system") }, { role: "user", parts: text("Captured question") },
+      { role: "assistant", parts: [...text("Looking"), { type: "tool_call", id: "c1", name: "lookup", arguments: { id: 7 } }] }, { role: "tool", parts: [{ type: "tool_call_response", id: "c1", response: "Order 7 is lost" }] }]);
+    expect((await ask()).body.status).toBe("answered");
+    const { system, messages } = calls[0].body, [first, ...rest] = provider === "openai" ? messages : [{ content: system }, ...messages];
+    expect(first.content).toBe("Captured system");
+    expect(rest[0]).toEqual({ role: "user", content: "Captured question" });
+    expect(rest[1].content[0]).toEqual({ type: "text", text: "Looking" });
+    expect(rest[1].content[1]).toMatchObject({ type: "text", text: expect.stringContaining("lookup") });
+    expect(rest[2]).toMatchObject({ role: "user", content: [{ type: "text", text: expect.stringContaining("Order 7 is lost") }] });
+  });
+  test.each([
+    ["in the attribute that OpenTelemetry names", [{ role: "user", content: "Hi" }], { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Only refund twice." }]) }],
+    ["as plain text in that attribute", [{ role: "user", content: "Hi" }], { "gen_ai.system_instructions": "Only refund twice." }],
+    ["in both places, once", [{ role: "system", content: "Only refund twice." }, { role: "user", content: "Hi" }], { "gen_ai.system_instructions": "Only refund twice." }],
+    ["in the list of messages", { messages: [{ role: "developer", content: [{ type: "text", text: "Only refund twice." }] }, { role: "user", content: "Hi" }] }, {}],
+  ])("the agent answers under its own instructions: %s", async (_name, payload, attributes) => {
+    seed("anthropic", "claude-haiku-4-5", [], payload, attributes);
+    expect((await ask()).body.status).toBe("answered");
+    expect(calls[0].body.system).toBe("Only refund twice.");
+    expect(calls[0].body.messages[0]).toEqual({ role: "user", content: "Hi" });
+  });
+  test("odd parts never make a request that a provider refuses", async () => {
+    seed("anthropic", "claude-haiku-4-5", [], [{ role: "user", content: null, parts: ["Plain", { type: "text", content: "text" }] }, { role: "assistant", parts: [] },
+      { role: "assistant", parts: [{ type: "text", content: "" }, { type: "constructor", id: 1 }] }, { role: "user", content: ["Listed"] }]);
+    expect((await ask()).body.status).toBe("answered");
+    expect(calls[0].body.messages.slice(0, -2)).toEqual([{ role: "user", content: "Plain\ntext" }, { role: "assistant", content: [{ type: "text", text: '{"type":"constructor","id":1}' }] }, { role: "user", content: [{ type: "text", text: "Listed" }] }]);
   });
   test("no override preserves captured provider provenance and existing same-provider block cleaning", async () => {
     const blocks = [{ type: "tool_use", id: "call-1", name: "read_file", input: { path: "README.md" }, cache_control: { type: "ephemeral" } }];

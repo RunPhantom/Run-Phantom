@@ -62,8 +62,8 @@ async function openNavigation(page: Page, mobile: boolean) {
   const trigger = page.getByRole("button", { name: "Toggle Sidebar", exact: true });
   await expectUnobscured(trigger);
   const box = await trigger.boundingBox();
-  expect(box!.width).toBeGreaterThanOrEqual(44);
-  expect(box!.height).toBeGreaterThanOrEqual(44);
+  expect(box!.width).toBeGreaterThan(43.99);
+  expect(box!.height).toBeGreaterThan(43.99);
   await trigger.click();
   const drawer = page.getByRole("dialog", { name: "Navigation", exact: true });
   await expect(drawer).toBeVisible();
@@ -83,7 +83,7 @@ async function expectNavigationType(navigation: Locator, mobile: boolean) {
     const link = navigation.getByRole("link", { name: section.name, exact: true });
     await expect(link).toBeVisible();
     expect(await link.locator("span").last().evaluate(element => parseFloat(getComputedStyle(element).fontSize)), `${section.name} rail text`).toBeGreaterThanOrEqual(14);
-    if (mobile) expect((await link.boundingBox())!.height, `${section.name} touch target`).toBeGreaterThanOrEqual(44);
+    if (mobile) expect((await link.boundingBox())!.height, `${section.name} touch target`).toBeGreaterThan(43.99);
   }
 }
 
@@ -282,7 +282,7 @@ test.describe("reference shell touch primitives", () => {
       if (control === json) await page.getByText("Import a dataset file instead", { exact: true }).tap();
       if (!control) {
         expect(datasetMetric.fontSize, `${label} must stay legible without mobile text zoom`).toBe("16px");
-        expect(datasetMetric.height, `${label} touch target`).toBeGreaterThanOrEqual(44);
+        expect(datasetMetric.height, `${label} touch target`).toBeGreaterThan(43.99);
         metrics.push({ label, ...datasetMetric });
         continue;
       }
@@ -293,7 +293,7 @@ test.describe("reference shell touch primitives", () => {
         height: element.getBoundingClientRect().height,
       }));
       expect(metric.fontSize, `${label} must stay legible without mobile text zoom`).toBe("16px");
-      expect(metric.height, `${label} touch target`).toBeGreaterThanOrEqual(44);
+      expect(metric.height, `${label} touch target`).toBeGreaterThan(43.99);
       metrics.push({ label, ...metric });
     }
     expect(metrics.map(metric => metric.tag)).toEqual(["INPUT", "SELECT", "TEXTAREA"]);

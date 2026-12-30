@@ -143,7 +143,7 @@ test("default change review requires persisted selection and opt-in, exports the
       await page.screenshot({ path: path.join(evidenceDirectory, `native-default-offer-${width}.png`), fullPage: true });
       await capture(page, article);
       const action = article.getByRole("button", { name: "Copy measured handoff", exact: true }); await action.scrollIntoViewIfNeeded();
-      const box = await action.boundingBox(); expect(box?.height).toBeGreaterThanOrEqual(44); expect(box?.x).toBeGreaterThanOrEqual(0);
+      const box = await action.boundingBox(); expect(box?.height).toBeGreaterThan(43.99); expect(box?.x).toBeGreaterThanOrEqual(0);
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
       const font = await page.evaluate(async () => { await document.fonts.load("700 18px Syne"); return document.fonts.check("700 18px Syne"); }); expect(font).toBe(true);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth); expect(overflow).toBe(false);

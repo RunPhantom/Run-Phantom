@@ -359,7 +359,7 @@ test("release audit: settings tabs, secrets, agents, and 320px reflow work end t
   await expect(keysTab).toHaveAttribute("aria-selected", "true");
 
   const keysPanel = page.getByRole("tabpanel", { name: "API keys" });
-  await expect(keysPanel.getByRole("note")).toContainText("content of that run goes to the provider of the model that the run used");
+  await expect(keysPanel.getByRole("note")).toContainText("content of that run goes to OpenAI or Anthropic, even if the run used a local or another server");
   const openAiKey = keysPanel.getByLabel("OpenAI", { exact: true });
   await openAiKey.fill("test-key-stored-only-in-the-isolated-playwright-home");
   await keysPanel.getByRole("button", { name: "Save OpenAI key" }).click();

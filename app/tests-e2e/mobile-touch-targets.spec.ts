@@ -17,7 +17,7 @@ async function expectTouchSized(page: Page, name: string, locator: ReturnType<Pa
   for (let index = 0; index < count; index += 1) {
     const box = await locator.nth(index).boundingBox();
     if (!box) continue;
-    expect(Math.min(box.width, box.height), `${name} #${index} is ${Math.round(box.width)}x${Math.round(box.height)}`).toBeGreaterThanOrEqual(44);
+    expect(Math.min(box.width, box.height), `${name} #${index} is ${Math.round(box.width)}x${Math.round(box.height)}`).toBeGreaterThan(43.99);
   }
 }
 

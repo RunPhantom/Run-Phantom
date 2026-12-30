@@ -186,7 +186,7 @@ export async function evaluateRubric(
       return finish("inconclusive", "Model judge input contains a provider credential");
     }
     const controller = new AbortController();
-    let timedOut = false, answered = false, settle: SettleCall | undefined;
+    let timedOut = false, answered = false, refused = false, settle: SettleCall | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = (): void => controller.abort();
     options.signal?.addEventListener("abort", cancel, { once: true });
@@ -211,6 +211,7 @@ export async function evaluateRubric(
         });
         if (!response.ok) {
           void response.body?.cancel().catch(() => undefined);
+          refused = NOT_BILLED.has(response.status);
           usage = unavailableJudgeUsage(rule.provider, rule.model, `Provider returned HTTP ${response.status}`);
           throw new JudgeFailure(`Model judge provider returned HTTP ${response.status}`);
         }
@@ -226,7 +227,7 @@ export async function evaluateRubric(
     } catch (error) {
       return finish("inconclusive", error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : unexplained(answered));
     } finally {
-      settle?.(usage ? { sent: true, costUsd: usage.costUsd } : { sent: false });
+      settle?.(usage && !refused ? { sent: true, costUsd: usage.costUsd } : { sent: false });
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
       controller.abort();
@@ -235,6 +236,9 @@ export async function evaluateRubric(
     return finish("inconclusive", "Model judge could not access valid configuration or evidence");
   }
 }
+
+/** A wrong key, a missing right or a full quota is refused before a model runs, so nothing was used. */
+const NOT_BILLED: ReadonlySet<number> = new Set([401, 403, 429]);
 
 type Answer = NonNullable<RuleResult["requirements"]>[number];
 const MAX_NAMED = 2, MAX_NAMED_TEXT = 90, MAX_NAMED_BYTES = 480;
@@ -301,7 +305,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     return result!;
   };
   const unknown = (reason: string) => finish({ status: "inconclusive", score: null, reason });
-  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false, answered = false;
+  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false, answered = false, refused = false;
   const controller = new AbortController(), cancel = () => controller.abort();
   try {
     if (options.signal?.aborted) return unknown("Model judge was cancelled");
@@ -341,6 +345,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
       });
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
+        refused = NOT_BILLED.has(response.status);
         usage = unavailableJudgeUsage(provider, rule.model, `Provider returned HTTP ${response.status}`);
         throw new JudgeFailure(`Model judge provider returned HTTP ${response.status}`);
       }
@@ -358,7 +363,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", cancel);
-    settle?.(sent ? { sent: true, costUsd: usage?.costUsd ?? null } : { sent: false });
+    settle?.(sent && !refused ? { sent: true, costUsd: usage?.costUsd ?? null } : { sent: false });
     controller.abort();
   }
 }

@@ -42,7 +42,6 @@
 .evaluation-next-step { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
 .evaluation-workspace .evaluation-next-step button { min-height: 28px; }
 .evaluation-workspace :is(section, #new-case, article) { scroll-margin-top: 24px; }
-.evaluation-page h1[tabindex="-1"]:focus-visible { outline-offset: 4px !important; }
 .evaluation-result:focus-visible { outline-offset: 6px !important; }
 .evaluation-workspace section[tabindex="-1"]:focus-visible,
 .evaluation-workspace :is(.evaluation-experiment-name, .evaluation-table-scroll):focus-visible {

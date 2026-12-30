@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { CellBar, Sparkline } from "../charts";
 import type { Dataset, ExperimentSummary, Status } from "../../api/evaluations";
 import type { DatasetOverview } from "../../api/evaluations-c";
-import { ago, plural, runDisplayName, runStatus } from "../../utils/helpers";
+import { ago, plural, runDisplayName, runQuestion, runStatus } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { COMPARE_PATH, datasetPath, experimentPath, withQuery } from "../../pages/evaluations/legacy-path";
 import { batchName, datasetRows, EXPERIMENT_LIST_LIMIT, percent } from "./overview-model";
@@ -16,9 +16,9 @@ export function runOutcome(run: Run): string {
   return label.startsWith("Run ") ? label.charAt(4).toUpperCase() + label.slice(5) : label;
 }
 
-/** A run picker label that tells otherwise identical runs apart: name, model, outcome, age and id prefix. */
+/** A run picker label that tells otherwise identical runs apart: name, question, model, outcome, age and id prefix. */
 export function runOptionLabel(run: Run): string {
-  return [runDisplayName(run), run.model, runOutcome(run), ago(run.started_at), run.id.slice(0, 8)].filter(Boolean).join(" · ");
+  return [runDisplayName(run), runQuestion(run), run.model, runOutcome(run), ago(run.started_at), run.id.slice(0, 8)].filter(Boolean).join(" · ");
 }
 
 export function PassRate({ experiment, latestRevision }: { experiment: ExperimentSummary | null; latestRevision?: number }) {

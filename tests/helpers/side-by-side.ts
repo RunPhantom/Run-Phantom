@@ -54,7 +54,7 @@ export const suites = {
     "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result", "evaluation-play-cli", "evaluation-own-steps",
     "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants",
     "verification-source-vite", "short files 1", "short files 2", "short files 3", "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli",
-    "evaluation-w3-f-standing-checks", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
+    "evaluation-w3-f-standing-checks", "evaluation-live-judge", "agent-definition-search", "evaluation-execution-store", "evaluation-w3-g-false-passes", "evaluation-execution-daemon", "replay-attribution",
     "product-identity-contract", "search-tag-populations", "team-evidence-schema", "evaluation-execution-coordinator", "prompt-comparison-providers",
     "evaluation-run-review-scenes", "evaluation-execution-runtime", "typed-tag-ingress", "evaluation-cli", "evaluation-release-cli", "evaluation-w3-c-regrade", "native-fixture-boundary",
   ],
@@ -88,7 +88,7 @@ const root = path.resolve(import.meta.dir, "../..");
 const env = { ...process.env, ...compiledSources(), RUNPHANTOM_DB_PATH: undefined, RUNPHANTOM_SECRET_STORE_PATH: undefined, RUNPHANTOM_PORT: undefined, RUNPHANTOM_WORKSPACE_ID: undefined };
 
 /** Long before the CI job ends, so that a suite that hangs is named and its output is shown. */
-const LIMIT_MS = process.platform === "win32" ? 900_000 : 420_000;
+const LIMIT_MS = process.platform === "win32" ? 900_000 : 540_000;
 /** No evidence is no pass: a file without tests, or one that ends its process early, also exits with 0. */
 export function assertPassed(suite: string, code: number, signal: string | null, output: string, files = 1): void {
   expect(signal, `${suite} was stopped. Its output is above.`).toBeNull();

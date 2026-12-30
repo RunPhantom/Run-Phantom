@@ -160,9 +160,10 @@ test("team mobile search filters, pagination, errors and selected deep links rem
 test("team ignores late results after project and principal changes", async ({ page, team }) => {
   const projectA = await setup(page, team, "Project A"); const projectB = await mutate<{ id: string }>(page.request, team.url, "/projects", { name: "Project B" }); const keyA = await mutate<{ token: string }>(page.request, team.url, `/projects/${projectA}/keys`, { label: "A" }); await seed(page.request, team, keyA.token); await page.reload();
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route(`**/api/team/projects/${projectA}/runs?*`, async route => { const response = await route.fetch(); await gate; await route.fulfill({ response }).catch(() => {}); });
+  let arrived!: () => void; const late = new Promise<void>(resolve => { arrived = resolve; });
+  await page.route(`**/api/team/projects/${projectA}/runs?*`, async route => { const response = await route.fetch(); await gate; await route.fulfill({ response }).catch(() => {}); arrived(); });
   const requested = page.waitForRequest(request => request.url().includes(`/projects/${projectA}/runs?`)); await page.getByRole("link", { name: "Traces", exact: true }).click(); await requested;
-  await page.getByLabel("Project", { exact: true }).selectOption(projectB.id); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toBeVisible(); release(); await expect(page.getByText("Team capture 1", { exact: true })).toHaveCount(0);
+  await page.getByLabel("Project", { exact: true }).selectOption(projectB.id); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toBeVisible(); release(); await late; await expect(page.getByText("Team capture 1", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Sign out", exact: true }).click(); await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });

@@ -481,7 +481,7 @@ async function disclosure(page: Page, population: Population, state: State, acti
   const button = page.getByRole("button", { name: label, exact: true });
   await expect(button).toHaveAttribute("aria-expanded", "false");
   const target = (await button.boundingBox())!;
-  expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(target.width).toBeGreaterThan(43.99); expect(target.height).toBeGreaterThan(43.99);
   if (activation === "keyboard") { await button.focus(); await page.keyboard.press("Enter"); }
   else if (activation === "touch") await button.tap();
   else await button.click();

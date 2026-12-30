@@ -17,11 +17,8 @@ export interface LiveCheckRulesHandle {
   /** The finished checks. Throws with what is missing, and opens the check that it is about. */
   read(): Rule[];
 }
-/** A live check runs on every run, so a model never decides one. */
-const NO_MODEL = ["judge"];
-
 /** What must be true for a run to pass. Tools and fields of the agent's latest run are offered, so nobody has to remember names. */
-export function LiveCheckRules({ initial, agent, disabled, onChange, ref }: { initial: readonly Rule[]; agent: string; disabled: boolean; onChange: () => void; ref: Ref<LiveCheckRulesHandle> }) {
+export function LiveCheckRules({ initial, agent, disabled, onChange, ref }: { initial: readonly Rule[]; agent: string; disabled: boolean; onChange: (rules: readonly Rule[]) => void; ref: Ref<LiveCheckRulesHandle> }) {
   const [items, setItems] = useState<Item[]>(() => initial.length ? initial.map((rule, index) => ({ id: `saved-${index}`, rule, saved: rule })) : [{ id: "first", rule: { kind: "errors", max: 0 } }]);
   const [editing, setEditing] = useState<string | null>(null), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false), [announcement, setAnnouncement] = useState("");
   const root = useRef<HTMLDivElement>(null), addButton = useRef<HTMLButtonElement>(null), next = useRef(0), picked = useRef(false);
@@ -31,7 +28,7 @@ export function LiveCheckRules({ initial, agent, disabled, onChange, ref }: { in
     return run ? evaluationsApi.snapshot(run.id, undefined, signal) : null;
   } });
   const facts = { ...runFacts(latest.data), snapshot: null }, reads = items.map(item => readCheck(item.rule, item.saved)), full = items.length >= L.MAX_RULES;
-  const update = (list: Item[]) => { setItems(list); onChange(); };
+  const update = (list: Item[]) => { setItems(list); onChange(list.map(item => item.rule)); };
   useImperativeHandle(ref, () => ({
     read() {
       setAsked(true);
@@ -50,7 +47,7 @@ export function LiveCheckRules({ initial, agent, disabled, onChange, ref }: { in
     <Button ref={addButton} type="button" variant="outline" size="sm" disabled={disabled || full} onClick={() => { picked.current = false; focus.capture(); setPicking(true); }}><Plus aria-hidden="true" />Add a check</Button>
     {full && <p className="evaluation-hint">{L.MAX_RULES} of {L.MAX_RULES} used. Remove one to add another.</p>}
     <p role="status" className="sr-only">{announcement}</p>
-    <CheckPicker open={picking} onOpenChange={setPicking} without={NO_MODEL} description="Choose what must be true for a run to pass." onPick={option => {
+    <CheckPicker open={picking} onOpenChange={setPicking} description="Choose what must be true for a run to pass." onPick={option => {
       const rule = option.create(facts), read = readCheck(rule), id = `added-${next.current++}`;
       picked.current = true;
       setPicking(false);

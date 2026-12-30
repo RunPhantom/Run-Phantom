@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { caseAfterReview, judgeCalibration, previewThreshold, reviewBreakdown } from "../app/src/components/evaluations/review-model";
-import type { Review, Status } from "../src/evaluations/protocol";
+import { beyondChance, caseAfterReview, judgeAgreement, judgeCalibration, previewThreshold, reviewBreakdown } from "../app/src/components/evaluations/review-model";
+import type { Review, Rule, Status } from "../src/evaluations/protocol";
 
 function result(caseId: string, status: Status = "pass") {
   return { caseId, status, inputMatch: "match" as const, checks: [{ status }, { status }],
@@ -76,4 +76,31 @@ test("a threshold preview compares only single, resolved rubric judgments with a
   expect(previewThreshold(buckets[0].pairs, 0.4)).toEqual({ agree: 2, falsePass: 1, falseFail: 0 });
   expect(rows[1].status).toEqual("pass");
   expect(rubric.threshold).toEqual(0.8);
+});
+
+test("agreement counts only cases that one judge decided", () => {
+  const judge = (text: string, model = "gpt-6-luna"): Rule => ({ kind: "rubric", provider: "openai", model, rubric: "Requirements", threshold: 1, requirements: [{ id: "r1", text }] });
+  const row = (caseId: string, status: Status, rules: Rule[], statuses: Status[], inputMatch: "match" | "mismatch" = "match") => ({ caseId, status, inputMatch, case: { rules },
+    checks: rules.map((rule, index) => ({ source: rule.kind === "rubric" ? "llm" as const : "code" as const, status: statuses[index], score: null, evaluatorVersion: rule.kind === "rubric" ? "rubric:3" : "code:2" })) });
+  const json: Rule = { kind: "json" };
+  const rows = [
+    row("both-pass", "pass", [json, judge("a")], ["pass", "pass"]), row("both-fail", "fail", [judge("b")], ["fail"]),
+    row("missed", "pass", [judge("a")], ["pass"]), row("too-strict", "fail", [json, judge("a")], ["pass", "fail"]),
+    row("other-model", "pass", [judge("a", "gpt-5.4-nano")], ["pass"]),
+    row("code-failed", "fail", [json, judge("a")], ["fail", "fail"]), row("two-judges", "pass", [judge("a"), judge("b")], ["pass", "pass"]),
+    row("no-answer", "inconclusive", [judge("a")], ["inconclusive"]), row("changed", "pass", [judge("a")], ["pass"], "mismatch"),
+    row("not-rated", "pass", [judge("a")], ["pass"]), row("no-judge", "pass", [json], ["pass"]),
+  ];
+  const latest = new Map(rows.filter(item => item.caseId !== "not-rated").map(item => [item.caseId, review(item.caseId, ["both-fail", "missed", "code-failed"].includes(item.caseId) ? "fail" : "pass", 1)]));
+  const [luna, nano, ...others] = judgeAgreement(rows, latest);
+  expect(others).toEqual([]);
+  expect(luna).toMatchObject({ bothPass: 1, bothFail: 1, falsePass: 1, falseFail: 1, undecided: 1, instructions: new Set(["a", "b"]) });
+  expect(nano).toMatchObject({ bothPass: 1, bothFail: 0, falsePass: 0, falseFail: 0 });
+  expect(beyondChance(luna)).toBe(0);
+  expect(beyondChance(nano)).toBeNull();
+  // The same model with another passing score, or with more to read, is another judge.
+  const variants = [judge("a"), { ...judge("a"), threshold: 0.3 }, { ...judge("a"), evidence: { expectedAnswer: true } }] as Rule[];
+  expect(judgeAgreement(variants.map((rule, index) => row(`s${index}`, "pass", [rule], ["pass"])), new Map(variants.map((_, index) => [`s${index}`, review(`s${index}`, "pass", 1)])))).toHaveLength(3);
+  // Worked example: 20 + 15 of 50 agree, chance alone gives half.
+  expect(beyondChance({ ...luna, bothPass: 20, bothFail: 15, falsePass: 5, falseFail: 10 })).toBeCloseTo(0.4, 10);
 });

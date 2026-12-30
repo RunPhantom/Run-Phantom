@@ -58,7 +58,7 @@ function EmptyChecks({ onCreate, button }: { onCreate: () => void; button: React
       <li>“No step fails”</li><li>“issue_refund is called at most once”</li><li>“A run uses at most 20,000 tokens”</li>
     </ul>
     <Button ref={button} onClick={onCreate}><Plus aria-hidden="true" />New live check</Button>
-    <p className="evaluation-meta">Everything stays on this machine. No model is called, so it costs nothing.</p>
+    <p className="evaluation-meta">Everything stays on this machine and costs nothing, unless you add a check that asks a model.</p>
   </section>;
 }
 

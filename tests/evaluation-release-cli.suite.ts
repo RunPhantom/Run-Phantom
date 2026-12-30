@@ -53,7 +53,7 @@ test("a Markdown gate counts paired observations and never interpolates untruste
   expect(result.stdout).toContain("| 0 | 1 | 1 | 0 |");
   expect(result.stdout).toContain("| Duration (ms) | 2/2 | -7.5 | +15 |");
   expect(result.stdout).toContain("| Tokens | 2/2 | -7.5 | +5 |");
-  expect(result.stdout).toContain("| Reported cost (USD) | 1/2 | +0.002 | +0.002 |");
+  expect(result.stdout).toContain("| Cost (USD) | 1/2 | +0.002 | +0.002 |");
   expect(result.stdout).toContain("| Improved cases | 2 |");
   expect(result.stdout + result.stderr).not.toMatch(/private-|@team|::error::|example\.test|alpha|beta/);
 });
@@ -64,7 +64,7 @@ test("a compact mean never rounds down the maximum used by the gate", async () =
   Object.assign(report.comparison.metrics[1].deltas, { costUsd: 0 });
   const result = await cli(report, ["--format", "markdown", "--max-cost-increase-usd", "0.002"]);
   expect(result.code).toBe(1);
-  expect(result.stdout).toContain("| Reported cost (USD) | 2/2 | +0.001 | +0.00200000001 | 0.002 | Fail |");
+  expect(result.stdout).toContain("| Cost (USD) | 2/2 | +0.001 | +0.00200000001 | 0.002 | Fail |");
 });
 
 test("a single over-budget case blocks even when the average improved", async () => {
@@ -105,7 +105,7 @@ test("an evaluation without a baseline still has a safe Markdown summary", async
   const result = await cli({ ...fixture(), comparison: null }, ["--format", "markdown"], false);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("**PASS**");
-  expect(result.stdout).not.toMatch(/private-|@team|::error::|Regressions|Reported cost/);
+  expect(result.stdout).not.toMatch(/private-|@team|::error::|Regressions|Cost \(USD\)/);
 });
 
 test.each([

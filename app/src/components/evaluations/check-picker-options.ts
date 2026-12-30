@@ -14,6 +14,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "not-contains", label: "Response does not contain some text", hint: "Words the agent must never write, also not before a tool call.", words: "excludes avoids output", create: () => ({ kind: "output", operation: "notContains", value: "" }) },
     { id: "equals", label: "Response is exactly some text", hint: "Only for replies that never vary.", words: "same equal output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "equals", value: undefined } }) },
     { id: "pattern", label: "Response matches a pattern", hint: "Text with slots, for example {any}${number}{any}.", words: "regex format slot output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "pattern", pattern: "" } }) },
+    { id: "similar", label: "Response is similar to some text", hint: "Common words in the same order, in percent. No model is asked.", words: "close alike fuzzy rouge bleu levenshtein distance reference output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "similar", text: "", min: 80 } }) },
     { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: jsonSource(facts, facts.responseFields[0]), test: { is: "equals", value: undefined } }) },
     { id: "shape", label: "Response JSON has the right shape", hint: "List the fields and their types.", words: "schema structure fields types", create: facts => ({ kind: "shape", from: jsonSource(facts), shape: { type: "object", fields: {} } }) },
     { id: "json-in-text", label: "Response contains JSON", hint: "In a code block or between other text.", words: "extract markdown fence parse valid", create: () => ({ kind: "value", from: { in: "responseJson", path: "", inText: true }, test: { is: "exists" } }) },
@@ -29,17 +30,18 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "order", label: "Tools are called in this order", hint: "Other calls may happen in between.", words: "sequence before after", create: () => ({ kind: "tools", operation: "sequence", names: [] }) },
     { id: "path", label: "The run uses an exact tool path", hint: "Every call, with the arguments you choose.", words: "trajectory calls exact", create: () => ({ kind: "calls", order: "same", extra: "forbid", calls: [] }) },
     { id: "argument", label: "A tool is given the right value", hint: "Compare one argument of the call.", words: "argument input parameter", create: facts => ({ kind: "value", from: { in: "toolArgument", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
+    { id: "declared", label: "Tool calls fit what the tool declares", hint: "Finds missing fields and wrong types without a model, and invented fields if the tool forbids extra ones.", words: "schema valid arguments parameters input json types hallucinated", create: () => ({ kind: "toolInput" }) },
     { id: "result", label: "A tool returns the right value", hint: "Compare one field of the result.", words: "result output response returned", create: facts => ({ kind: "value", from: { in: "toolResult", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
   ] },
   { title: "Limits", options: [
     { id: "errors", label: "No step fails", hint: "Or allow a fixed number of failed steps.", words: "errors failure", create: () => ({ kind: "errors", max: 0 }) },
     { id: "tokens", label: "Uses at most a number of tokens", hint: "Input, output or both.", words: "budget usage", create: () => ({ kind: "budget", metric: "totalTokens", max: undefined as unknown as number }) },
     { id: "duration", label: "Finishes within a time", hint: "The whole run, or its tool calls.", words: "latency slow speed ms duration", create: () => ({ kind: "budget", metric: "durationMs", max: undefined as unknown as number }) },
-    { id: "cost", label: "Costs at most an amount", hint: "Uses the cost that the run reported.", words: "price usd money budget", create: () => ({ kind: "budget", metric: "costUsd", max: undefined as unknown as number }) },
+    { id: "cost", label: "Costs at most an amount", hint: "Uses the cost that each model call reported, or else its list price.", words: "price usd money budget", create: () => ({ kind: "budget", metric: "costUsd", max: undefined as unknown as number }) },
     { id: "model-calls", label: "Makes at most a number of model calls", hint: "Catches agents that loop.", words: "llm steps loop", create: () => ({ kind: "limit", measure: "modelCalls" }) },
   ] },
   { title: "Judge", options: [
-    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider. An experiment asks first.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
+    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider, inside a limit that you set.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
   ] },
   { title: "Your code", options: [
     { id: "reported", label: "A check from your own code passes", hint: "Your agent reports it as a span event.", words: "reported custom event runphantom.check", create: facts => ({ kind: "reported", name: only(facts.reported) }) },

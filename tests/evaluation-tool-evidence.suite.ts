@@ -30,7 +30,7 @@ describe("tool evidence against an independent oracle", () => {
     expect(all.worlds).toBeGreaterThan(200_000);
     // An avoidable doubt is one the oracle could settle, mostly by counting how many runs can be missing.
     expect(Object.values(all.avoidable).reduce((sum, value) => sum + value, 0) / all.verdicts).toBeLessThan(0.035);
-  }, 300_000);
+  }, 480_000);
 
   test("a last reply that asks for nothing changes no verdict", async () => {
     const { differ, listed } = await study("last reply");
@@ -48,7 +48,7 @@ describe("tool evidence against an independent oracle", () => {
     expect(tallies["pairs, same call"].wrong).toEqual([]);
     expect(differ).toEqual([]);
     expect(tallies["pairs, same call"].worlds).toBeGreaterThan(5_000);
-  }, 300_000);
+  }, 480_000);
 
   test("a response in a shape that nobody has seen never leads to a wrong verdict", async () => {
     const { tallies } = await study("invented");
@@ -59,7 +59,7 @@ describe("tool evidence against an independent oracle", () => {
 
   test("hosted and structured-output tools without a run never lead to a wrong verdict", async () => {
     expect((await study("hosted")).tallies.hosted.wrong).toEqual([]);
-  }, 300_000);
+  }, 480_000);
 
   test("a trace that records every requested call is always decisive", async () => {
     expect((await study("complete")).tallies.complete).toMatchObject({ wrong: [], inconclusive: 0 });

@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { DatasetHistory } from "../../api/evaluations-c";
-import type { Status } from "../../../../src/evaluations/protocol";
+import type { SnapshotMetrics, Status } from "../../../../src/evaluations/protocol";
+import { fmtCost } from "../../utils/costs";
 import { measurement } from "./SnapshotPreview";
 import { day, Outcome } from "./outcome";
 import { cellText, CHECK_GROUPS, GROUP_LABELS, groupCell, type CaseRow, type CheckGroup, type Sort, type SortKey } from "./results-model";
@@ -28,7 +29,7 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
   return <div className="evaluation-table-scroll results-scroll" role="region" aria-label={names[view]} tabIndex={0}>
     <table className="results-table" data-view={view}><caption className="sr-only">{names[view]}. Open a case to see its checks.</caption>
       <thead><tr><th scope="col">Case</th>
-        {view === "checks" && <>{groups.map(group => <th key={group} scope="col" data-group-column>{GROUP_LABELS[group]}</th>)}{heading("tokens", "Tokens")}{heading("time", "Time")}<th scope="col" data-extra>Review</th></>}
+        {view === "checks" && <>{groups.map(group => <th key={group} scope="col" data-group-column>{GROUP_LABELS[group]}</th>)}{heading("tokens", "Tokens")}{heading("cost", "Cost")}{heading("time", "Time")}<th scope="col" data-extra>Review</th></>}
         {view === "repeats" && <>{Array.from({ length: passes }, (_, index) => <th key={index} scope="col">Run {index + 1}</th>)}<th scope="col">All runs</th></>}
         {view === "history" && columns.map((item, index) => <th key={item.id} scope="col" data-break={index + 1 < columns.length && columns[index + 1].version !== item.version || undefined} title={`${item.name}, revision ${item.version}`}>
           <span className="results-column-name">{item.name}</span><span className="evaluation-meta">{day(item.createdAt)} · r{item.version}</span></th>)}
@@ -43,7 +44,7 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
           {view === "checks" && <>{groups.map(group => { const cell = result && groupCell(result, group); return <td key={group} data-group-column>{pending ? <Outcome status={null} quiet /> : cell
             ? <button type="button" aria-label={`${caseName}, ${GROUP_LABELS[group]}: ${cellText(cell)}`} onClick={() => onOpen(caseId, group)}><Outcome status={cell.status} text={cellText(cell)} quiet={cell.status === "pass"} /></button>
             : <><span aria-hidden="true" className="text-rp-ink-subtle">–</span><span className="sr-only">No check</span></>}</td>; })}
-          <td className="results-number" data-extra>{short(result?.snapshot.metrics.totalTokens ?? null)}</td><td className="results-number" data-extra>{duration(result?.snapshot.metrics.durationMs ?? null)}</td>
+          <td className="results-number" data-extra>{short(result?.snapshot.metrics.totalTokens ?? null)}</td><td className="results-number" data-extra>{cost(result?.snapshot.metrics)}</td><td className="results-number" data-extra>{duration(result?.snapshot.metrics.durationMs ?? null)}</td>
           <td data-extra>{rating ? <Outcome status={rating} /> : result ? <span className="evaluation-meta">Not reviewed</span> : null}</td></>}
           {view === "repeats" && <>{Array.from({ length: passes }, (_, index) => <td key={index}><Outcome status={row.runs[index] ?? "inconclusive"} quiet /></td>)}
             <td className="whitespace-nowrap">{row.runs.filter(item => item === "pass").length} of {passes} passed, needs {row.needed}</td></>}
@@ -53,3 +54,5 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
 }
 const short = (value: number | null) => value === null ? <span className="text-rp-ink-subtle" title="Not reported">–<span className="sr-only">Not reported</span></span> : measurement(value);
 const duration = (value: number | null) => value === null ? short(null) : value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
+const cost = (metrics?: SnapshotMetrics) => metrics?.costUsd == null ? short(null) : metrics.costEstimated
+  ? <span title="Estimated from list prices"><span aria-hidden="true">~</span>{fmtCost(metrics.costUsd)}<span className="sr-only"> estimated from list prices</span></span> : fmtCost(metrics.costUsd);

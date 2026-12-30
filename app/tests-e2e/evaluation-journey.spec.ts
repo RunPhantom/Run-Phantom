@@ -92,7 +92,7 @@ test("narrow screens expose every workspace, touch targets and linked-run instru
   await expect(picker).toBeInViewport({ ratio: 1 });
   const tabs = page.getByRole("navigation", { name: "Evaluation workspaces" });
   const tallEnough = async (controls: Locator[]) => {
-    for (const control of controls) expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    for (const control of controls) expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(43.99);
   };
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });

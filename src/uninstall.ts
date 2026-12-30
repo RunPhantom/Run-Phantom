@@ -185,17 +185,25 @@ async function stopReplayAgents(homeDir: string, opts: { dryRun: boolean; remove
   for (const { eventName, pid } of running) opts.failures.push(`replay agent ${eventName} pid ${pid} did not stop. Stop it yourself, then run uninstall again`);
 }
 
+/** Also true for a link whose target is gone. */
+const present = (file: string): boolean => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+
+/** Agents share skill folders, so the same path can come up more than once. */
+function announce(label: string, target: string, opts: { removed: string[] }): void {
+  if (present(target) && !opts.removed.some(item => item.endsWith(`: ${target}`))) opts.removed.push(`would remove ${label}: ${target}`);
+}
+
 function removeFile(
   file: string,
   label: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
 ): void {
   if (opts.dryRun) {
-    opts.removed.push(`would remove ${label}: ${file}`);
+    announce(label, file, opts);
     return;
   }
   try {
-    if (!fs.existsSync(file)) return;
+    if (!present(file)) return;
     fs.rmSync(file, { force: true });
     opts.removed.push(`removed ${label}: ${file}`);
   } catch (err) {
@@ -209,11 +217,11 @@ async function removePath(
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
 ): Promise<void> {
   if (opts.dryRun) {
-    opts.removed.push(`would remove ${label}: ${target}`);
+    announce(label, target, opts);
     return;
   }
   try {
-    if (!fs.existsSync(target)) return;
+    if (!present(target)) return;
     await removeReleased(target);
     opts.removed.push(`removed ${label}: ${target}`);
   } catch (err) {
@@ -227,6 +235,19 @@ function removeEmptyDir(target: string): void {
   } catch {
     // Directory absence and non-empty directories are both safe no-ops here.
   }
+}
+
+/** Deletes folders that hold nothing but folders. */
+function removeEmptyTree(target: string): void {
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const entry of fs.readdirSync(target, { withFileTypes: true })) if (entry.isDirectory()) removeEmptyTree(path.join(target, entry.name));
+  removeEmptyDir(target);
+}
+
+/** Hooks can only be removed with the database that lists them. Without it, their entries stay and call a program that is gone. */
+function leftoverHooks(folders: Iterable<string>): string[] {
+  const files = [...new Set(folders)].flatMap(folder => [[".claude", "settings.json"], [".claude", "settings.local.json"], [".cursor", "hooks.json"], [".codex", "hooks.json"]].map(parts => path.join(folder, ...parts)));
+  return files.filter(file => { try { return /\bhooks\W+handle\W+(claude|cursor|codex)\b/.test(fs.readFileSync(file, "utf8")); } catch { return false; } });
 }
 
 function fallbackEntries(homeDir: string, cwd: string): InstallRegistryEntry[] {
@@ -445,10 +466,10 @@ async function wipeState(
   // Replay command logs use the project basename in the filename, and each owner of the database has a lock file, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
-      // This command holds the lock of the daemon, and removes that file when it lets go.
-      if (!opts.dryRun && entry === "runphantom.db.hook-owner.lock") continue;
+      // This command holds the lock of the daemon, and removes these files when it lets go.
+      if (!opts.dryRun && /^runphantom\.db\.hook-owner\.lock(-journal)?$/.test(entry)) continue;
       // A crash while a key is saved can leave the temporary file with it.
-      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
+      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock(-journal)?$/.test(entry)) {
         await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }
@@ -461,34 +482,43 @@ async function wipeState(
 function keptData(homeDir: string, wiped: boolean): string[] {
   const root = stateDir(homeDir), kept: string[] = [], own = path.join(root, "secrets.json");
   const custom = process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV]?.trim() ? secretStorePath() : null;
+  const database = path.join(root, "runphantom.db");
+  if (!wiped && fs.existsSync(database)) kept.push(`kept your runs and test cases in ${database}. Run uninstall with --wipe to delete them as well`);
+  const chosen = process.env.RUNPHANTOM_DB_PATH?.trim();
+  if (chosen && fs.existsSync(chosen) && realPath(chosen) !== realPath(database)) kept.push(`kept your runs and test cases in ${path.resolve(chosen)}, which RUNPHANTOM_DB_PATH names. Delete that file to remove them`);
   if (!wiped && fs.existsSync(own)) kept.push(`kept your saved provider keys in ${own}. Delete that file, or run uninstall with --wipe, to remove them`);
   if (custom && custom !== own && fs.existsSync(custom)) kept.push(`kept your saved provider keys in ${custom}, which ${RUNPHANTOM_SECRET_STORE_PATH_ENV} names. Delete that file to remove them`);
   if (wiped && fs.existsSync(path.join(root, "team"))) kept.push(`kept the data of the team service in ${path.join(root, "team")}. Delete that folder if nobody uses it any more`);
   return kept;
 }
 
-function isSafeBinaryPath(execPath: string, homeDir: string): boolean {
-  const base = path.basename(execPath).toLowerCase();
-  if (base !== "runphantom" && base !== "runphantom.exe") return false;
-  if (execPath.includes(`${path.sep}Cellar${path.sep}`)) return false;
-  const expected = path.join(homeDir, ".runphantom", "bin", path.basename(execPath));
-  return path.resolve(execPath) === path.resolve(expected);
-}
+const realPath = (file: string): string => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
 
+/** Deletes the running program only from the folders that the installer and the README use. A link there may lead to the program of a package manager, so only the link goes. */
 function removeBinary(
   execPath: string,
   homeDir: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[]; warnings: string[] },
 ): void {
-  if (!isSafeBinaryPath(execPath, homeDir)) {
-    opts.warnings.push(`skipped binary removal for non-standard path: ${execPath}`);
-    return;
-  }
-  removeFile(execPath, "Run Phantom binary", opts);
-  removeFile(`${execPath}.prev`, "previous Run Phantom binary", opts);
+  const running = realPath(execPath);
+  // From a source checkout, the running program is Bun. A build has the name of its platform, such as runphantom-bun-darwin-arm64.
+  if (!/^runphantom/i.test(path.basename(execPath))) return;
+  const name = /\.exe$/i.test(execPath) ? "runphantom.exe" : "runphantom";
+  const folders = new Map([[".runphantom", "bin"], [".local", "bin"]].map(parts => path.join(homeDir, ...parts)).reverse().map(folder => [realPath(folder), folder]));
+  // Read before anything is deleted, because a link leads nowhere once its target is gone.
+  const entries = [...folders.values()].map(folder => path.join(folder, name)).filter(present)
+    .map(file => ({ file, link: fs.lstatSync(file).isSymbolicLink(), own: realPath(file) === running }));
+  for (const { file } of entries.filter(entry => entry.own && entry.link)) removeFile(file, "link to the Run Phantom binary", opts);
+  const program = entries.find(entry => entry.own && !entry.link);
+  if (program) {
+    removeFile(program.file, "Run Phantom binary", opts);
+    removeFile(`${program.file}.prev`, "previous Run Phantom binary", opts);
+  } else opts.warnings.push(`kept the program ${running}, because it is not in a folder that Run Phantom installs to. Delete that file to remove it`);
+  for (const { file } of entries.filter(entry => !entry.own)) opts.warnings.push(`kept ${file}, because it is not the program that runs now. Delete that file to remove it`);
 }
 
 function cleanupEmptyStateDirs(homeDir: string): void {
+  for (const hooks of ["coding-hooks", "codex-hooks"]) removeEmptyTree(path.join(homeDir, ".runphantom", hooks));
   removeEmptyDir(path.join(homeDir, ".runphantom", "bin"));
   removeEmptyDir(path.join(homeDir, ".runphantom"));
 }
@@ -515,10 +545,17 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   let daemonStopFailed = failures.length > 0;
   if (!daemonStopFailed) await stopReplayAgents(homeDir, { dryRun, removed, failures });
   let hookCleanupFailed = false;
+  const hookDatabase = process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db");
+  if (dryRun) {
+    for (const [vendor, count] of [["Codex", () => removeConfiguredCodexHooks(homeDir, true)], ["Claude", () => removeConfiguredClaudeHooks(hookDatabase, true)]] as const) {
+      try { const found = await count(); if (found) removed.push(`would remove ${found} owned ${vendor} hook installations`); }
+      catch { warnings.push(`could not read which ${vendor} hooks are installed`); }
+    }
+  }
   if (!dryRun && !daemonStopFailed) {
     try { const count = await removeConfiguredCodexHooks(homeDir); if (count) removed.push(`removed ${count} owned Codex hook installations`); }
     catch { hookCleanupFailed = true; failures.push("failed to remove owned Codex hooks; preserving installation state for retry"); }
-    try { const count = await whenDatabaseReleased(() => removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db"))); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
+    try { const count = await whenDatabaseReleased(() => removeConfiguredClaudeHooks(hookDatabase)); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
     catch (error) { hookCleanupFailed = true; failures.push(`failed to revoke owned Claude hook installations${databaseReason(error)}; preserving installation state for retry`); }
   }
 
@@ -554,11 +591,14 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }
 
-  if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
-  else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
+  if (failures.length === 0) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
+  else warnings.push("kept the Run Phantom binary, so that you can run uninstall again");
   } finally { hold?.release(wiped || undefined); }
 
-  if (!dryRun) cleanupEmptyStateDirs(homeDir);
+  if (!dryRun) {
+    cleanupEmptyStateDirs(homeDir);
+    for (const file of leftoverHooks([homeDir, cwd, ...entries.flatMap(entry => entry.cwd ?? [])])) warnings.push(`${file} still has hooks that call Run Phantom, because the data that lists them is gone. Delete the entries with "hooks handle" in that file`);
+  }
   warnings.push(...keptData(homeDir, wipe && !daemonStopFailed && !hookCleanupFailed));
 
   return { ok: failures.length === 0, dryRun, removed, warnings, failures };

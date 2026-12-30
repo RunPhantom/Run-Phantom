@@ -76,6 +76,8 @@ export interface FixCheckRepeat {
   runId: string | null; status: Status; failure: FixCheck["repeats"][number]["failure"]; problem: string | null;
   checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "requirements">>;
   durationMs: number | null; totalTokens: number | null; costUsd: number | null;
+  /** Set when the cost holds list prices. */
+  costEstimated?: true;
 }
 export interface FixCheckView {
   id: string; status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
-import { previewThreshold, type judgeCalibration, type reviewBreakdown, type SamplePercent } from "./review-model";
+import { plural } from "../../utils/helpers";
+import { beyondChance, previewThreshold, type JudgeAgreement, type judgeCalibration, type reviewBreakdown, type SamplePercent } from "./review-model";
 
 type Breakdown = ReturnType<typeof reviewBreakdown>;
 type Calibration = ReturnType<typeof judgeCalibration>[number];
@@ -14,7 +15,7 @@ function ThresholdPreview({ group }: { group: Calibration }) {
   const valid = value.trim() !== "" && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1;
   const preview = valid ? previewThreshold(pairs, threshold) : null;
   return <div className="space-y-3 border-t border-rp-line-muted py-3">
-    <p className="break-words font-medium">{rule.provider === "openai" ? "OpenAI" : "Anthropic"} · {rule.model}
+    <p className="break-words font-medium">{PROVIDERS[rule.provider]} · {rule.model}
       <span className="rp-meta ml-2">{version}</span></p>
     <p className="max-w-prose whitespace-pre-wrap break-words text-rp-ink-muted">{rule.rubric}</p>
     <div className="flex flex-wrap items-end gap-3">
@@ -30,8 +31,30 @@ function ThresholdPreview({ group }: { group: Calibration }) {
   </div>;
 }
 
-export function ReviewFilters({ summary, calibration, total, sample, filter, onFilter, onSample, disabled }: {
-  summary: Breakdown; calibration: Calibration[]; total: number; sample: SamplePercent; filter: string;
+/** With fewer rated cases, one more rating can turn the picture around. */
+const ENOUGH_RATINGS = 20;
+const PROVIDERS = { openai: "OpenAI", anthropic: "Anthropic", local: "Local model" } as const;
+
+/** What sets this judge apart from another one with the same model. */
+const setup = ({ threshold, requirements, evidence, reasoning }: JudgeAgreement["rule"]): string => [
+  !requirements && threshold < 1 && `passes from ${threshold}`, reasoning === "low" && "low reasoning", evidence?.toolPath && "sees tool calls",
+  evidence?.toolResults && "sees tool results", evidence?.expectedAnswer && "sees the expected answer"].filter(Boolean).join(", ");
+
+function Agreement({ judge }: { judge: JudgeAgreement }) {
+  const { rule, instructions, undecided, bothPass, bothFail, falsePass, falseFail } = judge, wrong = bothFail + falsePass, right = bothPass + falseFail, total = wrong + right, kappa = beyondChance(judge);
+  return <li className="space-y-1 border-t border-rp-line-muted py-3">
+    <p className="break-words font-medium">{PROVIDERS[rule.provider]} · {rule.model}{setup(rule) && <span className="rp-meta ml-2">{setup(rule)}</span>}</p>
+    <p className="max-w-prose whitespace-pre-wrap break-words text-rp-ink-muted">{instructions.size === 1 ? [...instructions][0] : `${instructions.size} different instructions`}</p>
+    <p className="tabular-nums">{total ? `Agrees with you on ${bothPass + bothFail} of ${plural(total, "case")}.` : "It has not decided any case that you rated."}
+      {!!wrong && ` Found ${bothFail} of ${wrong} that you failed.`}{!!right && ` Failed ${falseFail} of ${right} that you passed.`}
+      {kappa !== null && ` Agreement beyond chance (kappa): ${kappa.toFixed(2)}.`}{!!undecided && !!total && ` It could not decide ${plural(undecided, "more case")} that you rated.`}</p>
+    {!!total && (total < ENOUGH_RATINGS || !wrong || !right) && <p className="evaluation-meta">{!wrong ? "Rate some cases that should fail. Without them, nobody knows what this judge misses."
+      : !right ? "Rate some cases that should pass. Without them, nobody knows what this judge fails by mistake." : `Rate at least ${ENOUGH_RATINGS} cases before you rely on these numbers.`}</p>}
+  </li>;
+}
+
+export function ReviewFilters({ summary, agreement, calibration, total, sample, filter, onFilter, onSample, disabled }: {
+  summary: Breakdown; agreement: JudgeAgreement[]; calibration: Calibration[]; total: number; sample: SamplePercent; filter: string;
   onFilter: (value: string) => void; onSample: (value: SamplePercent) => void; disabled: boolean;
 }) {
   const { groups, agreements, compared, falsePasses, falseFailures } = summary;
@@ -64,6 +87,11 @@ export function ReviewFilters({ summary, calibration, total, sample, filter, onF
       </label>
     </div>
     <p className="evaluation-meta">The sample stays fixed as you rate cases. Groups can overlap. Only the latest rating counts.</p>
+    {agreement.length > 0 && <details>
+      <summary>How well each judge agrees with you</summary>
+      <p className="evaluation-meta max-w-prose pb-3">Counts the cases you rated where every other check passed, so the result depended on this judge.</p>
+      <ul>{agreement.map(judge => <Agreement key={judge.key} judge={judge} />)}</ul>
+    </details>}
     {calibration.length > 0 && <details>
       <summary>Compare model scores with human ratings</summary>
       <p className="evaluation-meta max-w-prose pb-3">Compare cases scored by the same single rubric. Preview a different passing score locally. Saved results stay the same.</p>

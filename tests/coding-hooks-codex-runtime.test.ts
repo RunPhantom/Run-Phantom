@@ -61,6 +61,7 @@ filesystemTest("install twice and uninstall preserve unrelated hooks and config.
   expect(await manageCodexHooks("install", options())).toMatchObject({ configuration: "installed", changed: false, captureVerified: false });
   expect(readFileSync(settings, "utf8")).toBe(installed);
   expect(await manageCodexHooks("doctor", options())).toMatchObject({ configuration: "installed", enabled: true, captureVerified: false, vendorTrust: "review_in_codex_hooks", transport: "not_probed" });
+  expect(await removeConfiguredCodexHooks(home, true)).toBe(1);
   expect(await removeConfiguredCodexHooks(home)).toBe(1);
   expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual(unrelated);
   expect(readFileSync(toml, "utf8")).toBe('model = "unrelated"\n');

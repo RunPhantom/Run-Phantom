@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Ban, CircleHelp, ShieldCheck } from "lucide-react";
 import { changeDetails, changeStrength } from "../../../../src/evaluations/change-strength";
-import { decideGate, noDecision, removedSentence, type GateLimits } from "../../../../src/evaluations/gate";
+import { costNote, decideGate, noDecision, removedSentence, type GateLimits } from "../../../../src/evaluations/gate";
 import type { ReleaseView } from "../../api/evaluations-c";
 import { Input } from "../ui/input";
 import { Field } from "./field";
@@ -30,13 +30,14 @@ export function GateLine({ view, running, baseline, onOpenCase }: { view: Releas
   const [text, setText] = useState<LimitText>({}), { limits, invalid } = readLimits(text), { evidence, waiting } = view;
   const blockedByBaseline = waiting && baseline, result = blockedByBaseline ? noDecision(waiting.message) : invalid.length ? noDecision(`${invalid[0]} is not a valid limit. Use a plain number of 0 or more${invalid[0] === LIMITS[1].label ? ", without decimals" : ""}.`) : decideGate(evidence, limits);
   const Icon = ICONS[result.decision], names = new Map(evidence.cases.map(item => [item.caseId, item.caseName])), worse = result.requirements.find(item => item.id === "noRegressions")?.caseIds.length ?? 0;
-  const strength = view.comparison && changeStrength(view.comparison.summary, worse - result.counts.regressions - result.counts.newFailures);
+  const twoWays = costNote(evidence.cases), strength = view.comparison && changeStrength(view.comparison.summary, worse - result.counts.regressions - result.counts.newFailures);
   return <section aria-label="Release gate" className="gate-line" data-decision={result.decision}>
     <div className="gate-head"><p className="gate-verdict"><Icon aria-hidden="true" /><span>Release gate</span><strong>{running ? "Waiting" : evidence.problems.includes("outdated") ? "Out of date" : LABELS[result.decision]}</strong></p>
       <p role="status" className="gate-summary">{running ? "This experiment is still running." : result.summary}</p>
       <CopyText label="Copy CI command" text={gateCommand(view.candidateId, baseline, limits)} disabled={invalid.length > 0} /></div>
     {!!result.removedCases.length && <p className="[overflow-wrap:anywhere]">{removedSentence(result.removedCases.length)}: {result.removedCases.join(", ")}</p>}
     {strength && <p>{strength.sentence}</p>}
+    {twoWays && <p>{twoWays}</p>}
     {!running && <details><summary>Details</summary><div className="space-y-4">
       {strength && <p>{changeDetails(strength)}</p>}
       {!!result.requirements.length && <ul aria-label="Requirements" className="gate-requirements">{result.requirements.map(({ id, label, state, caseIds }) => <li key={id} data-state={state}><span className="gate-state">{STATES[state]}</span><span>{label}</span>

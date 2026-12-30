@@ -15,6 +15,7 @@ export interface HighestUsage { readonly inputTokens: number | null; readonly ou
 
 export const REPORTED_COST_KEYS = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"];
 export const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
+export const MODEL_KEYS = ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name"];
 export const INPUT_KEYS = ["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
 export const OUTPUT_KEYS = ["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
 /** Some libraries state the ID only inside the recorded response, which starts with it. */
@@ -33,6 +34,13 @@ export function withHighest(values: Record<string, unknown>, highest: HighestUsa
   if (!highest) return values;
   const rest = Object.fromEntries(Object.entries(values).filter(([key]) => !INPUT_KEYS.includes(key) && !OUTPUT_KEYS.includes(key)));
   return { ...rest, ...(highest.inputTokens === null ? {} : { [INPUT_KEYS[0]]: highest.inputTokens }), ...(highest.outputTokens === null ? {} : { [OUTPUT_KEYS[0]]: highest.outputTokens }) };
+}
+const COLUMNS = [["gen_ai.response.model", MODEL_KEYS, "model"], [INPUT_KEYS[0], INPUT_KEYS, "input_tokens"], [OUTPUT_KEYS[0], OUTPUT_KEYS, "output_tokens"]] as const;
+/** What a call says about its use: the attributes of the kept record, and the stored columns for what they leave out. */
+export function statedUsage(span: { model?: string | null; input_tokens?: number | null; output_tokens?: number | null }, attributes: Record<string, unknown>, highest?: HighestUsage): Record<string, unknown> {
+  const values = { ...withHighest(attributes, highest) };
+  for (const [name, keys, column] of COLUMNS) if (span[column] != null && !keys.some(key => Object.hasOwn(values, key))) values[name] = span[column];
+  return values;
 }
 /** Some local servers use short numbers, such as `chatcmpl-123`, and give them out again. */
 export const isUniqueResponseId = (id: string) => id.length >= 20 || /[A-Za-z0-9]{8}$/.test(id);

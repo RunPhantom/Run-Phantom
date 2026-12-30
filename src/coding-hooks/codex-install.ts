@@ -81,7 +81,7 @@ export async function manageCodexHooks(action: "install" | "uninstall" | "doctor
   } finally { releaseLock(); }
 }
 
-export async function removeConfiguredCodexHooks(home = os.homedir()): Promise<number> {
+export async function removeConfiguredCodexHooks(home = os.homedir(), countOnly = false): Promise<number> {
   let resolved: string;
   try { resolved = await realpath(home); } catch (e) { if (missing(e)) return 0; throw e; }
   const root = stateRoot(resolved);
@@ -89,6 +89,7 @@ export async function removeConfiguredCodexHooks(home = os.homedir()): Promise<n
   try { await lstat(root); await privateDirectory(root); } catch (e) { if (missing(e)) return 0; throw e; }
   const names = (await readdir(root)).filter(n => /^[a-f0-9]{32}\.json$/.test(n));
   if (names.length > 64) fail("registration_limit");
+  if (countOnly) return names.length;
   for (const name of names) {
     const reg = decodeRegistration(await readRegular(path.join(root, name), 16384, true));
     await manageCodexHooks("uninstall", { workspace: reg.workspace, home });

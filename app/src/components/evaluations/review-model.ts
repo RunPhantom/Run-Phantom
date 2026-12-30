@@ -116,3 +116,33 @@ export function previewThreshold(pairs: Judgment[], threshold: number) {
   }
   return { agree, falsePass, falseFail };
 }
+
+/** `instructions` holds each different text this judge was given. `undecided` counts rated cases without a verdict from it. */
+export interface JudgeAgreement { key: string; rule: Rubric; instructions: Set<string>; undecided: number; bothPass: number; bothFail: number; falsePass: number; falseFail: number }
+/**
+ * How often each judge and the latest human rating say the same. A rating describes a whole case, so a case counts only when
+ * one judge decided it: every other check passed, and no second judge was asked.
+ */
+export function judgeAgreement(cases: JudgedCase[], latest: ReadonlyMap<string, Review>): JudgeAgreement[] {
+  const judges = new Map<string, JudgeAgreement>();
+  for (const { caseId, inputMatch, case: { rules }, checks } of cases) {
+    const rating = latest.get(caseId)?.rating, at = rules.findIndex(rule => rule.kind === "rubric"), rule = rules[at], check = checks[at];
+    if (!rating || inputMatch !== "match" || rule?.kind !== "rubric" || checks.length !== rules.length
+      || check.source !== "llm" || checks.some((other, index) => index !== at && (rules[index].kind === "rubric" || other.status !== "pass"))) continue;
+    const key = JSON.stringify([rule.provider, rule.model, rule.threshold, rule.reasoning, rule.evidence, check.evaluatorVersion]);
+    const judge = judges.get(key) ?? { key, rule, instructions: new Set<string>(), undecided: 0, bothPass: 0, bothFail: 0, falsePass: 0, falseFail: 0 };
+    if (check.status === "inconclusive") judge.undecided++;
+    else judge[check.status === rating ? check.status === "pass" ? "bothPass" : "bothFail" : check.status === "pass" ? "falsePass" : "falseFail"]++;
+    judge.instructions.add(rule.requirements?.map(item => item.text).join("\n") ?? rule.rubric);
+    judges.set(key, judge);
+  }
+  return [...judges.values()];
+}
+
+/** Cohen's kappa: 1 is full agreement, 0 is what chance gives. Null while one side has only given one kind of answer. */
+export function beyondChance({ bothPass, bothFail, falsePass, falseFail }: JudgeAgreement): number | null {
+  const total = bothPass + bothFail + falsePass + falseFail, judgePass = bothPass + falsePass, humanPass = bothPass + falseFail;
+  if (!judgePass || judgePass === total || !humanPass || humanPass === total) return null;
+  const chance = (judgePass * humanPass + (total - judgePass) * (total - humanPass)) / total ** 2;
+  return ((bothPass + bothFail) / total - chance) / (1 - chance);
+}

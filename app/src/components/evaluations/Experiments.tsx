@@ -20,8 +20,9 @@ import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
 import { JudgeSpendSummary } from "./JudgeCost";
+import { resultsCsv } from "./results-csv";
 import { ReviewFilters } from "./ReviewFilters";
-import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
+import { caseAfterReview, judgeAgreement, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
 import { allPromptsPassed, percent, savedRuns } from "./overview-model";
@@ -166,6 +167,13 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
         downloadReport(blob, `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`);
         setNotice("Report downloaded. It fails unless every case passed. Check the names of the cases before you share it, because a name can hold text of an input or a reply.");
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
+        <Button size="sm" variant="outline" disabled={busy || active || unfinishedBatch?.state === "running"} title="One row for each case and run, with inputs, responses, reasons and your reviews. Opens in Excel, Numbers and Google Sheets." onClick={() => void perform(async () => {
+          const passes = await evaluationsApi.passes(data.id), ids = passes.map(item => item.id), expected = data.batch?.passes ?? 1;
+          if (passes.some(item => isActive(item.status))) throw new Error("Some runs of this experiment are not finished. Download the table when they are.");
+          const [runs, notes] = await Promise.all([Promise.all(ids.map(id => evaluationsApi.experiment(id))), Promise.all(ids.map(id => evaluationsApi.reviews(id)))]);
+          downloadReport(new Blob([resultsCsv(runs, new Map(ids.map((id, index) => [id, notes[index]])))], { type: "text/csv;charset=utf-8" }), `results-${data.id}.csv`);
+          setNotice(`Table downloaded${ids.length < expected ? ` with ${ids.length} of ${expected} runs, because the others were never saved` : ""}. It holds the inputs and responses of the cases, so check it before you share it.`);
+        })}>Download table (CSV)</Button>
         <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
       </div></details>
       {!active && <TagSummary cases={rows} mustPass={evidence?.policy.mustPassTags ?? data.gate?.mustPassTags ?? []} selected={query.tag} onSelect={tag => onQuery({ tag }, true)} />}
@@ -205,7 +213,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
       </CasePanel>}
     </div>
     {!open && !!drafts.size && <p className="evaluation-meta">{plural(drafts.size, "unsaved review")}. <Button variant="link" size="sm" onClick={() => show(drafts.has(remembered) ? remembered : [...drafts.keys()][0])}>Continue the review</Button></p>}
-    {ready && <ReviewFilters summary={summary} calibration={judgeCalibration(data.results, summary.latest)}
+    {ready && <ReviewFilters summary={summary} agreement={judgeAgreement(data.results, summary.latest)} calibration={judgeCalibration(data.results, summary.latest)}
       total={data.results.length} filter={group ? filter : "All cases"} onFilter={setFilter}
       sample={sample} disabled={busy} onSample={next => { setSample(next); setFilter(`${next}% sample`); }} />}
     {regrade && <RegradeDialog experiment={data} mode={regrade} onClose={() => setRegrade(null)} onStarted={next => { setRegrade(null); void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); onStarted(next); }} />}

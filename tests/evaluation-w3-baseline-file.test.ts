@@ -70,6 +70,15 @@ describe("the baseline file", () => {
     expect(readBaselineFile(`\uFEFF${text.replaceAll("\n", "\r\n")}`)).toEqual(file);
     expect(readBaselineFile(JSON.stringify(JSON.parse(text)))).toEqual(file);
   });
+  test("says when a cost holds list prices, and a changed mark is refused", () => {
+    const priced = (costEstimated?: true) => save(PASSED, items, result => ({ ...result, snapshot: { ...result.snapshot, metrics: { ...result.snapshot.metrics, costUsd: .0123, ...(costEstimated ? { costEstimated } : {}) } } }));
+    const file = priced(true), text = formatBaselineFile(file);
+    expect(text).toContain('"costUsd": 0.0123, "costEstimated": true }');
+    expect(formatBaselineFile(priced())).not.toContain("costEstimated");
+    expect(readBaselineFile(text)).toEqual(file);
+    expect(baselineSide(file, revisionOf(items), side(graded("now", items, PASSED))).passes[0].results[0].snapshot.metrics).toMatchObject({ costUsd: .0123, costEstimated: true });
+    for (const edit of [text.replace(', "costEstimated": true', ""), text.replace('"costEstimated": true', '"costEstimated": false')]) expect(() => readBaselineFile(edit)).toThrow("The baseline file was edited or is damaged");
+  });
   test("neither the order nor the name of a case changes the file, and one changed verdict changes few lines", () => {
     const moved = [{ ...items[1], name: "Other" }, items[0]], ownRun = (result: CaseResult) => ({ ...result, runId: `run of ${result.caseId}` });
     expect(formatBaselineFile(save(PASSED, moved, ownRun))).toBe(formatBaselineFile(save(PASSED, items, ownRun)));

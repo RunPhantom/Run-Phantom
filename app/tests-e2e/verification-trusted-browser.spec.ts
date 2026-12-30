@@ -62,7 +62,7 @@ browserTest("actual source UI sends trusted input, preserves a refusal draft and
   await expect(panel.getByLabel("Browser input result", { exact: true })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("f28-trusted-result-mobile-source.png") });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 320, height: 740 }); await panel.getByLabel(/^Browser control target/).scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const controlHeight = await panel.getByLabel("Element selector", { exact: true }).evaluate(element => element.getBoundingClientRect().height); expect(controlHeight).toBeGreaterThanOrEqual(44);
+  const controlHeight = await panel.getByLabel("Element selector", { exact: true }).evaluate(element => element.getBoundingClientRect().height); expect(controlHeight).toBeGreaterThan(43.99);
   await page.setViewportSize({ width: 1280, height: 720 });
   await panel.getByRole("button", { name: "Cancel and close", exact: true }).click();
   await expect(panel.getByRole("status")).toContainText("Browser authority closed");

@@ -65,11 +65,11 @@ const shaped = (value: unknown, shape: RegExp, max = 64): string | null => typeo
 const whole = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const date = (value: unknown): string | null => typeof value === "number" && value >= 0 && value <= 8.64e15 ? new Date(value).toISOString() : null;
 
-const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, reported: true };
+const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, toolInput: true, reported: true };
 /** Every word that a check can use to say how it works. */
 const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow", "must work",
   "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "sameCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
-  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists", "inText", "ignoreCase", "wholeWords", "ignoreTypography"]);
+  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "similar", "atLeast", "atMost", "between", "length", "type", "exists", "inText", "ignoreCase", "wholeWords", "ignoreTypography"]);
 const EVIDENCE: ReadonlySet<unknown> = new Set(["available", "missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"]);
 
 const inText = ({ from }: Extract<Rule, { kind: "value" | "shape" }>) => from?.in === "responseJson" && from.inText ? ["inText"] : [];
@@ -203,7 +203,7 @@ export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT
     ...(unmet.length ? [`${unmet.length === 1 ? "Requirement" : "Requirements"} ${list(unmet)} of ${wanted.length} ${unmet.length === 1 ? "was" : "were"} not met.`] : []),
     ...(others.length ? [`${checks(others)} also failed.`] : []), "",
     ...(captured ? [`- Captured: ${captured}`] : []), `- Case: ${caseId ?? "ID not shown"}`, `- Run: ${run ?? "ID not shown"}`,
-    ...(experiment ? [`- Open what was expected and what was found: ${origin}/evaluations/experiments/${experiment}${caseId ? `?case=${caseId}` : ""}`, `- MCP: eval_run {"action":"get","experimentId":"${experiment}"}`] : []),
+    ...(experiment ? [`- Open what was expected and what was found: ${origin}/evaluations/experiments/${experiment}${caseId ? `?case=${caseId}` : ""}`, `- MCP: eval_run {"action":"get","experimentId":"${experiment}"${caseId ? `,"caseId":"${caseId}"` : ""}}`] : []),
     ...(run ? [`- Open the run: ${origin}/runs/${run}`, `- MCP: get_run_outline {"run_id":"${run}"}`] : []), "",
     "## First wrong step", "", text, ...(step ? ["", ...describeStep(`Tool step ${stepNumber(snapshot, step)}`, step, failed.runId, origin)] : []), "",
     "## Matching step from a good run", "",

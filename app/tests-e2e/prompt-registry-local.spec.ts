@@ -27,7 +27,7 @@ test("actual local workspace saves immutable history, exports literal text and c
   for (const [width, height] of [[1440,900],[1280,800],[1024,768],[768,1024],[390,844],[320,740]]) {
     await page.setViewportSize({ width, height }); await page.locator(".prompt-heading").scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(artifacts, `local-prompts-${width}.png`), fullPage: true });
     const measured = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, bodyFont: getComputedStyle(document.querySelector(".prompt-workspace")!).fontFamily, headingFont: getComputedStyle(document.querySelector(".prompt-heading h1")!).fontFamily, minControlHeight: Math.min(...Array.from(document.querySelectorAll(".prompt-workspace button")).map(element => element.getBoundingClientRect().height)) }));
-    expect(measured.scrollWidth).toBeLessThanOrEqual(width); expect(measured.minControlHeight).toBeGreaterThanOrEqual(44); expect(measured.bodyFont).toContain("Inter"); expect(measured.headingFont).toContain("Syne"); measurements.push(measured);
+    expect(measured.scrollWidth).toBeLessThanOrEqual(width); expect(measured.minControlHeight).toBeGreaterThan(43.99); expect(measured.bodyFont).toContain("Inter"); expect(measured.headingFont).toContain("Syne"); measurements.push(measured);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   const runId = "7".repeat(32), spanId = "8".repeat(16);

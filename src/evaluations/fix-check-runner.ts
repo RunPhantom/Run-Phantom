@@ -246,7 +246,7 @@ export class FixCheckRunner {
     return this.#chosenStep(result, outputSpanId);
   }
   #chosenStep(result: CaseResult, outputSpanId: string | null): string | null {
-    if (outputSpanId !== null && result.case.rules.some(rule => !["tools", "toolCount", "toolArgument", "budget", "errors", "calls", "limit", "reported"].includes(rule.kind))) {
+    if (outputSpanId !== null && result.case.rules.some(rule => !["tools", "toolCount", "toolArgument", "budget", "errors", "calls", "limit", "toolInput", "reported"].includes(rule.kind))) {
       let own: string | null = null;
       try { own = loadSnapshot(result.runId).output.spanId; } catch { /* Then it is not the same step either. */ }
       if (own !== outputSpanId) return "The response of this run was chosen by hand. Run Phantom cannot find the same step in a new run.";
@@ -532,9 +532,9 @@ export class FixCheckRunner {
     return this.#read(result, original, code, unproven ?? this.#brokenOff(snapshot), state);
   }
   #read(result: CaseResult, original: Original, code: CodeVersion | null, unproven: string | null, state: string | null): Graded {
-    const { runId } = result, { durationMs, totalTokens, costUsd } = result.snapshot.metrics;
+    const { runId } = result, { durationMs, totalTokens, costUsd, costEstimated } = result.snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
-      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
+      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, ...(costEstimated ? { costEstimated } : {}), checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
   }
 
   /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */

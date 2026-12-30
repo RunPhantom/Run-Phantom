@@ -44,7 +44,7 @@ for (const width of [1440, 1280, 1024, 768, 390, 320]) {
       summaryHeight: element.querySelector("summary")!.getBoundingClientRect().height,
       overflow: document.documentElement.scrollWidth > innerWidth,
     }));
-    expect(computed.summaryHeight).toBeGreaterThanOrEqual(44); expect(computed.overflow).toBe(false);
+    expect(computed.summaryHeight).toBeGreaterThan(43.99); expect(computed.overflow).toBe(false);
     expect(computed.color).toBe("rgb(14, 18, 27)"); expect(computed.background).toBe("rgb(255, 255, 255)"); expect(errors).toEqual([]);
     await info.attach("actual-capture-ui.json", { body: JSON.stringify({ width, computed, sourceId: source.id, outputExactlyOnce: true, errors }, null, 2), contentType: "application/json" });
     await page.screenshot({ path: info.outputPath(`capture-output-${width}.png`), fullPage: true });

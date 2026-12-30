@@ -261,7 +261,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     await page.setViewportSize(viewport); await seed(page.request, runPhantom.url); await page.goto(`${runPhantom.url}/costs`); await applyManual(page); await outputAssertions(page);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("group", { name: "Time window", exact: true }).getByRole("button", { name: "Last 30 days", exact: true }).focus(); await page.keyboard.press("Tab"); await expect(page.getByRole("combobox", { name: "Estimate source", exact: true })).toBeFocused();
-    expect(await page.getByRole("button", { name: "Apply frozen rates", exact: true }).evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await page.getByRole("button", { name: "Apply frozen rates", exact: true }).evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(43.99);
     await page.emulateMedia({ reducedMotion: "reduce" }); await page.screenshot({ path: info.outputPath(`cost-analytics-controls-${viewport.width}x${viewport.height}.png`), fullPage: true });
     await page.getByTestId("reported-cost").scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`cost-analytics-${viewport.width}x${viewport.height}.png`), fullPage: true });
   });

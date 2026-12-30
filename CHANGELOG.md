@@ -7,12 +7,25 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Results as a table.** **Reports and CI** in an experiment now downloads a
+  CSV file with one row for each case and run: input, response, the checks that
+  did not pass and why, time, tokens, cost and your review.
+- **How well a judge agrees with you.** After you rate cases, an experiment
+  shows for each judge model how often it agrees, which failures it missed and
+  what it failed by mistake. Before, judges that answer yes or no had no such
+  numbers.
 - **The approved baseline in your repository.** **Approve as baseline** and
   `runphantom eval baseline` save the approved verdicts in a small file beside
   the dataset file. With `--baseline file`, `eval run` and `eval exec` give the
   same decision in CI and on every machine. A file that is missing, edited or
   out of date leaves no decision.
   ([#320](https://github.com/RunPhantom/Run-Phantom/pull/320))
+- **A check for wrong tool input.** One check compares what the model asked of
+  each tool with the fields, types and limits that it was told about. It finds
+  missing fields and wrong types without a model and without an expected value,
+  and invented fields if the tool forbids extra ones.
+- **A check for similar text.** The response, a field or a tool value can be
+  compared with a text by its common words, in percent.
 - **A check for loops.** One check now finds an agent that repeats a call with
   the same input, whichever tool it is.
   ([#275](https://github.com/RunPhantom/Run-Phantom/pull/275))
@@ -236,6 +249,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **Judges answer four at a time.** An experiment asks a hosted model about up
+  to four cases at once, so its results are there in about a third of the
+  time. The call and cost limits hold as before. A local model still gets one
+  question at a time.
+- **The model is in the name of a prompt run,** so the experiments of one prompt
+  with several models can be told apart.
 - **Workspace layout.** A header holds the palette, the theme toggle and the
   Ask button (Cmd/Ctrl+J). The sidebar is grouped into Debug, Improve and Ship,
   with counts for runs, saved runs and review drafts, and Home comes first.
@@ -309,6 +328,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Lists where you choose a run now show what each run was asked. Runs of the same
+  agent used to differ only by their ID. For a prompt run, the runs table and the
+  search show the question of the case instead of the start of the prompt.
+  ([#340](https://github.com/RunPhantom/Run-Phantom/pull/340))
 - Runs of LangChain and LangGraph agents that are traced with OpenInference can be
   checked. The question and the reply are read from the model calls. Before, the
   whole state of the graph stood in for both and was often shown as redacted. If

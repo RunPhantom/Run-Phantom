@@ -64,8 +64,11 @@ await run({
     assert.deepEqual(revision.cases.map(({ name, input, rules: list, sourceRunId }) => ({ name, input, list, sourceRunId })), [{ name: "Asks first", input: INPUT, list: [ASKS], sourceRunId: runId }]);
     await request(`${base}/${view.id}/case`, 409, { name: "Again", datasetId: revision.datasetId });
     assert.deepEqual((await overview(runId)).sources.map(item => item.kind), ["case"]);
+    behave({ ...passing, names: { "ai.model.id": "gpt-5.4-nano", "ai.model.provider": "openai", "ai.usage.inputTokens": "9310", "ai.usage.outputTokens": "760" } });
     const again = await check({ kind: "case", runId, datasetId: revision.datasetId, caseId: revision.cases[0].id }, 1);
     assert.deepEqual(summary(again), ["fixed", "Fixed 1 of 1"]);
+    assert.deepEqual([again.repeats[0].costUsd, again.repeats[0].costEstimated], [0.002812, true], "a list price is never shown as a reported cost");
+    behave(passing);
     // A second case must not disturb the first.
     const other = await check(rules(runId, [ASKS, REFUND_ONCE]), 1);
     await request(`${base}/${other.id}/case`, 201, { name: "Second", datasetId: revision.datasetId });
@@ -244,7 +247,7 @@ await run({
     assert.ok(!stored().includes("PRIVATEWORD"));
     const view = await finished(started.id);
     assert.ok(!stored().includes("PRIVATEWORD"), "the end of the check does not write it again");
-    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length], [[], 1]);
+    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length, view.repeats[1].problem], [[], 1, null]);
     assert.match(view.repeats[0].problem!, /was deleted/);
     // The original goes while its check runs.
     const other = await request<FixCheckView>(base, 202, ask(rules(runId), 1));

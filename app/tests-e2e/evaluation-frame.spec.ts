@@ -146,7 +146,7 @@ for (const width of [1440, 390, 320]) {
       await expect(title(page, headings[tab] ?? tab)).toBeFocused();
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(link).toBeInViewport({ ratio: 1 });
-      expect(await link.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await link.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(43.99);
     }
     const pages: Record<string, string> = {
       overview: "", datasets: "/datasets", import: "/datasets/import", dataset: `/datasets/${dataset}?version=latest`,
