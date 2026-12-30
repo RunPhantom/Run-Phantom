@@ -1,7 +1,7 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport } from "../verification/serialization";
-import { dropContext } from "./agent-context";
+import { CONTEXT_MARK_BYTES, dropContext } from "./agent-context";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
@@ -73,7 +73,7 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
     }
     found.push({ tool, result: readResult(span, clean) });
   }
-  const short = areShort(found.map(({ result }) => result), room - (L.MAX_SNAPSHOT_WITH_RESULTS - L.MAX_SNAPSHOT));
+  const short = keptBefore(found.map(({ result }) => result), room - (L.MAX_SNAPSHOT_WITH_RESULTS - L.MAX_SNAPSHOT)).map(kept => kept === "whole");
   let total = 0;
   for (const { tool, result: read } of [...found.filter((_, index) => short[index]), ...found.filter((_, index) => !short[index])]) {
     const bytes = read.status === "available" ? size(read.value) : 0, fits = total + bytes <= L.MAX_TOOL_RESULT_TOTAL_BYTES && cost(read) <= room, result = fits ? read : shed(read);
@@ -267,32 +267,36 @@ function plain(value: EvidenceValue): unknown {
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
 export const sizeWithoutResults = (snapshot: Snapshot) => size({ ...snapshot, tools: snapshot.tools.map(({ result: _result, ...tool }) => tool) });
 const SHORT = { one: 4 * 1024, together: 16 * 1024 };
+type Kept = "whole" | "mark" | "nothing";
 /**
- * Which results a run could keep before results could be longer. They come first wherever room is short, so a long page
- * never costs a run its short results. Counts as it was done then, in the order of the calls.
+ * What a run kept of each result before results could be longer. Whole ones come first wherever room is short, so a
+ * long page never costs a run its short results. Counts as it was done then, in the order of the calls.
  */
-function areShort(results: ReadonlyArray<ToolResultEvidence | undefined>, room: number): boolean[] {
+function keptBefore(results: ReadonlyArray<ToolResultEvidence | undefined>, room: number): Kept[] {
   let total = 0;
   return results.map(result => {
-    if (!result) return true;
+    if (!result) return "nothing";
     const bytes = result.status === "available" ? size(result.value) : 0;
-    const fits = bytes <= SHORT.one && total + bytes <= SHORT.together && cost(result) <= room && (!bytes || !sanitizeWithReport(result.value).truncation);
-    if (fits) total += bytes;
-    room -= cost(fits ? result : shed(result));
-    return fits;
+    const whole = bytes <= SHORT.one && total + bytes <= SHORT.together && cost(result) <= room && (!bytes || !sanitizeWithReport(result.value).truncation);
+    const used = cost(whole ? result : shed(result));
+    if (used > room) return "nothing";
+    if (whole) total += bytes;
+    room -= used;
+    return whole ? "whole" : "mark";
   });
 }
-function longResults(snapshot: Snapshot): Array<{ tool: Snapshot["tools"][number]; bytes: number }> {
-  // Results come before the context and the definitions.
-  const short = areShort(snapshot.tools.map(({ result }) => result), L.MAX_SNAPSHOT - sizeWithoutResults({ ...snapshot, context: undefined, agentDefinitions: undefined }));
-  return snapshot.tools.flatMap((tool, index) => short[index] ? [] : [{ tool, bytes: size(tool.result!.value ?? "") }]);
+/** Results came before the definitions, the context and what was compared with the declared inputs. */
+function surplusResults(snapshot: Snapshot): Array<{ tool: Snapshot["tools"][number]; bytes: number; kept: Kept }> {
+  const others = { ...snapshot, context: undefined, agentDefinitions: undefined, otherRequests: undefined, tools: snapshot.tools.map(({ declared: _declared, ...tool }) => tool) };
+  const kept = keptBefore(snapshot.tools.map(({ result }) => result), L.MAX_SNAPSHOT - (snapshot.context ? CONTEXT_MARK_BYTES : 0) - sizeWithoutResults(others));
+  return snapshot.tools.flatMap((tool, index) => tool.result && kept[index] !== "whole" ? [{ tool, bytes: size(tool.result.value ?? ""), kept: kept[index] }] : []);
 }
 const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
- * tool results lose them first. Then everything but the `SHORT` ones goes, the largest result first, context that
- * needs the wider limit of a run, and definitions, which no check reads. A dataset that fitted before these fields existed always fits.
+ * tool results lose them first. Then each run goes back to what fitted before results could be longer: the largest
+ * result first, then definitions, context and declared inputs. Then the definitions of all go, which no check reads. A dataset that fitted before these fields existed always fits.
  */
 export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number): void {
   let total = size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
@@ -309,8 +313,12 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
   const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   give(unread, shedResults);
-  if (total > limit) for (const { item, tool } of read.flatMap(item => longResults(item.snapshot).map(long => ({ item, ...long }))).sort((a, b) => b.bytes - a.bytes)) give([item], () => { tool.result = shed(tool.result!); });
-  give(cases.filter(({ snapshot }) => snapshot.context && size({ ...snapshot, agentDefinitions: undefined }) > L.MAX_SNAPSHOT), dropContext);
+  if (total > limit) for (const { item, tool, kept } of cases.flatMap(item => surplusResults(item.snapshot).map(result => ({ item, ...result }))).sort((a, b) => b.bytes - a.bytes)) give([item], () => { if (kept === "mark") tool.result = shed(tool.result!); else delete tool.result; });
+  give(cases, snapshot => {
+    if (size({ ...snapshot, context: undefined }) > L.MAX_SNAPSHOT - (snapshot.context ? CONTEXT_MARK_BYTES : 0)) delete snapshot.agentDefinitions;
+    if (size(snapshot) > L.MAX_SNAPSHOT) dropContext(snapshot);
+    if (size(snapshot) > L.MAX_SNAPSHOT) dropDeclared(snapshot);
+  });
   give(cases, snapshot => { delete snapshot.agentDefinitions; });
   give(read, shedResults); give(unread, dropResults); give(read, dropResults);
   // The mark stays, because nothing may take a missing text for one that nobody wrote.

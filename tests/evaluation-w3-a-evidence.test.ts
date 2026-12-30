@@ -573,6 +573,26 @@ describe("an experiment at its limit", () => {
     expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
     expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(["shed", "shed", "available", "available"]);
   });
+  test("a run with very many calls does not pay for marks that it had no room for before", () => {
+    const crowded = snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => call(`w${index}`, "write", `${"word ".repeat(1600)}end`, 100 + index, JSON.stringify({ text: "y".repeat(index < 4 ? 3900 : 10) }))));
+    crowded.warnings = ["w".repeat(L.MAX_SNAPSHOT - sizeWithoutResults(crowded) - 1000)];
+    const cases = [...many(3, [readsLookup], crowded), ...many(3, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)))];
+    const least = structuredClone(cases);
+    for (const { snapshot: run } of least) if (run.tools.length > 1) run.tools.forEach((tool, index) => { if (index < 12) tool.result = { ...tool.result!, status: "shed", format: null, value: null }; else delete tool.result; });
+    fitSnapshotExtras(cases, total(least) + 1000);
+    expect(states(cases, "lookup")).toEqual(Array(3).fill("available"));
+    expect(states(cases, "write")).toContain("shed"); expect(states(cases, "write")).toContain(undefined);
+  });
+  test("context that only fitted next to definitions within the wider limit goes before a short result", () => {
+    const cases = many(4, [readsLookup, { kind: "rubric", evidence: { toolPath: true } }], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
+    for (const { snapshot: run } of cases) {
+      run.agentDefinitions = { note: "x".repeat(6000) } as unknown as Snapshot["agentDefinitions"];
+      run.context = { systemPrompt: { status: "available", values: ["x".repeat(60_000)] }, messages: { status: "available", earlier: [], later: [] } } as unknown as Snapshot["context"];
+    }
+    fitSnapshotExtras(cases, total(cases) - 4 * 59_000);
+    expect(states(cases, "lookup")).toEqual(Array(4).fill("available"));
+    expect(cases.map(({ snapshot: run }) => run.context!.systemPrompt.status as string)).toEqual(Array(4).fill("shed"));
+  });
   test("definitions of the agent, which no check reads, go before a result that a check reads", () => {
     const cases = many(4, [readsLookup], snapshot(agent(), call("a", "lookup", '{"status":"ok"}', 2)));
     for (const { snapshot: run } of cases) run.agentDefinitions = { note: "x".repeat(600) } as unknown as Snapshot["agentDefinitions"];
