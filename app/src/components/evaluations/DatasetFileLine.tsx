@@ -8,6 +8,7 @@ import type { DatasetFileV2, DatasetRevision, GatePolicy, SyncResult } from "../
 import { evaluationsApi } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { ApiError } from "../../api/request";
+import { useMounted } from "../../hooks/use-mounted";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { OwnCommand } from "./OwnCommand";
@@ -27,7 +28,7 @@ function changedFields(before: FileCase | undefined, after: FileCase | undefined
 
 /** Keeps a dataset and a file in the owner's repository the same. The page never reads or writes that repository itself. */
 export function DatasetFileLine({ datasetId }: { datasetId: string }) {
-  const queryClient = useQueryClient(), navigate = useNavigate(), inputId = useId();
+  const queryClient = useQueryClient(), navigate = useNavigate(), mounted = useMounted(), inputId = useId();
   const [compared, setCompared] = useState<Compared | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const saved = useQuery({ queryKey: ["evaluations", "dataset-file", datasetId], queryFn: ({ signal }) => executionApi.exportFileIfPrepared(datasetId, signal), retry: false, staleTime: 0 });
   const unprepared = saved.data === null;
@@ -39,7 +40,7 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
   async function openLatest(message: string) {
     setCompared(null); setNotice(message);
     await queryClient.invalidateQueries({ queryKey: ["evaluations"] });
-    void navigate(`/evaluations/datasets/${encodeURIComponent(datasetId)}?version=latest`, { preventScrollReset: true, state: { keepControlFocus: true } });
+    if (mounted()) void navigate(`/evaluations/datasets/${encodeURIComponent(datasetId)}?version=latest`, { preventScrollReset: true, state: { keepControlFocus: true } });
   }
   const prepare = () => perform(async () => {
     const revision = await evaluationsApi.revision(datasetId), used: string[] = [];

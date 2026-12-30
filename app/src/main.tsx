@@ -19,7 +19,8 @@ const root = createRoot(document.getElementById("root")!);
 void createAppRouter().then(router => {
   root.render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* In a transition the address changes first, and the page it leaves stays mounted and can still change the new address. */}
+      <RouterProvider router={router} useTransitions={false} />
     </QueryClientProvider>
   );
 }).catch(() => {

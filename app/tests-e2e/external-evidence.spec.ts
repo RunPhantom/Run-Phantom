@@ -197,11 +197,14 @@ test("evidence workspace: real stale edits, admission refusal and lost anchors s
 test("evidence workspace: actual streaming cancellation is durable and a later JSONL control remains unknown", async ({ page, request, runPhantom }) => {
   await seedEvaluationRuns(request, runPhantom.url);
   const capabilityResponse = await request.get(`${runPhantom.url}/api/evaluations/evidence/capabilities`), capabilities = await capabilityResponse.json();
-  const operationKey = "ui-stream-cancellation", input = { ...capabilities.reader, operationKey, attachment: { kind: "run", id: EVALUATION_RUNS.baseline }, target: null, inventory: null, retention: "raw_and_normalized", sources: [{ sourceId: "unit", kind: "junit", dialect: "junit-xml/v1", shardId: "unit", artifactSha256: createHash("sha256").update(raw).digest("hex"), byteLength: raw.length }] };
+  const operationKey = "ui-stream-cancellation", input = { ...capabilities.reader, operationKey, attachment: { kind: "run", id: EVALUATION_RUNS.baseline }, target: null, inventory: null, retention: "raw_and_normalized", sources: Array.from({ length: capabilities.limits.MAX_REPORTS }, (_, index) => ({ sourceId: `unit-${index}`, kind: "junit", dialect: "junit-xml/v1", shardId: "unit", artifactSha256: createHash("sha256").update(raw).digest("hex"), byteLength: raw.length })) };
   const metadata = Buffer.from(JSON.stringify({ version: 1, request: input })), prefix = Buffer.alloc(4); prefix.writeUInt32BE(metadata.length);
   const live = httpRequest(`${runPhantom.url}/api/evaluations/evidence/imports`, { method: "POST", headers: { "Content-Type": capabilities.transport.contentType } }, response => response.resume()); live.on("error", () => {});
+  // Every source must arrive within two seconds, less than a slow machine needs to open the page. So the sources keep coming, and always one is unfinished.
+  let streaming: ReturnType<typeof setInterval> | undefined;
   try {
     live.write(Buffer.concat([prefix, metadata, raw.subarray(0, 1)]));
+    streaming = setInterval(() => live.write(Buffer.concat([raw.subarray(1), raw.subarray(0, 1)])), 500);
     let jobId = "";
     await expect.poll(async () => { const recovered = await request.get(`${runPhantom.url}/api/evaluations/evidence/imports?operationKey=${operationKey}`); if (recovered.status() !== 200) return recovered.status(); const receipt = await recovered.json(); jobId = receipt.job.id; return receipt.job.status; }).toBe("running");
     await page.goto(`${runPhantom.url}/evaluations?view=evidence&anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}&evidenceJob=${jobId}&evidenceOperation=${operationKey}`);
@@ -210,7 +213,7 @@ test("evidence workspace: actual streaming cancellation is durable and a later J
     await expect(operation).toContainText("Declared source metadata is not an executed-test result.");
     await operation.getByRole("button", { name: "Cancel operation", exact: true }).click();
     await expect(operation.getByRole("status")).toHaveText("cancelled · cancelled");
-    live.end(raw.subarray(1));
+    clearInterval(streaming); live.end(raw.subarray(1));
     const ended = await (await request.get(`${runPhantom.url}/api/evaluations/evidence/imports/${jobId}`)).json(); expect(ended.job).toMatchObject({ status: "cancelled", setId: null }); expect(ended.observationsAvailable).toBe(false);
     await page.reload(); await expect(operation.getByRole("status")).toHaveText("cancelled · cancelled");
     await workspace.getByRole("button", { name: "Recover operation", exact: true }).click(); await expect(workspace.getByRole("status").filter({ hasText: "Recovered the original durable operation." })).toBeVisible();
@@ -223,7 +226,7 @@ test("evidence workspace: actual streaming cancellation is durable and a later J
     await expect(report).toContainText("unsupported schema");
     await expect(report.getByRole("article").locator("dt").filter({ hasText: /^executed$/ }).locator("..").locator("dd")).toHaveText("Unavailable");
     expect((await (await request.get(`${runPhantom.url}/api/evaluations/evidence/imports/${jobId}`)).json()).job).toMatchObject({ status: "cancelled", setId: null });
-  } finally { live.destroy(); }
+  } finally { clearInterval(streaming); live.destroy(); }
 });
 
 test.describe("touch evidence workspace", () => {

@@ -19,6 +19,8 @@ export interface ChangeContextOptions {
   report(id: string): VerificationReport | undefined;
   /** Host configuration only; native tests use an owned wrapper around the real git executable. */
   gitExecutable?: string;
+  /** Tests only. */
+  deadlineMs?: number;
 }
 interface Lease { view: ChangeWorkspaceOffer; workspace: ChangeWorkspace; directory: string; owner: ChangeAuthority }
 let activeReads = 0;
@@ -152,7 +154,7 @@ export class ChangeContextReader {
     activeReads++; this.aborts.add(controller);
     externalSignal?.addEventListener("abort", abort, { once: true });
     if (externalSignal?.aborted) controller.abort();
-    const deadline = performance.now() + CHANGE_CONTEXT_LIMITS.deadlineMs;
+    const deadline = performance.now() + (this.options.deadlineMs ?? CHANGE_CONTEXT_LIMITS.deadlineMs);
     let commands = 0;
     let privateDirectory: string | undefined;
     let gitDirectory: string | undefined;

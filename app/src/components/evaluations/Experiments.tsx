@@ -16,6 +16,7 @@ import { tagKey } from "../../../../src/evaluations/tag-results";
 import { evaluationsApi, type Experiment, type ExperimentSummary, type Status } from "../../api/evaluations";
 import { experimentsApi } from "../../api/evaluations-c";
 import { ApiError } from "../../api/request";
+import { useMounted } from "../../hooks/use-mounted";
 import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
@@ -62,7 +63,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   /** `replace` keeps Back from stepping through every case. */
   onQuery: (patch: Partial<ResultsQuery>, replace?: boolean) => void; onStarted: (experiment: Experiment) => void;
 }) {
-  const queryClient = useQueryClient();
+  const queryClient = useQueryClient(), mounted = useMounted();
   const experiment = useQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
     retry: (failures, cause) => failures < 1 && !deleted(cause),
@@ -216,6 +217,6 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     {ready && <ReviewFilters summary={summary} agreement={judgeAgreement(data.results, summary.latest)} calibration={judgeCalibration(data.results, summary.latest)}
       total={data.results.length} filter={group ? filter : "All cases"} onFilter={setFilter}
       sample={sample} disabled={busy} onSample={next => { setSample(next); setFilter(`${next}% sample`); }} />}
-    {regrade && <RegradeDialog experiment={data} mode={regrade} onClose={() => setRegrade(null)} onStarted={next => { setRegrade(null); void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); onStarted(next); }} />}
+    {regrade && <RegradeDialog experiment={data} mode={regrade} onClose={() => setRegrade(null)} onStarted={next => { setRegrade(null); void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); if (mounted()) onStarted(next); }} />}
   </section>;
 }

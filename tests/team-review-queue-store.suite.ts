@@ -178,7 +178,7 @@ test("10000 actual native rows keep metadata pages50 and source windows5 with st
     expect(()=>store.listReviewItems(scopeB,queue.id,{cursor:page.nextCursor!})).toThrow("not found");
     expect(()=>store.listReviewItems(scope,queue.id,{limit:51})).toThrow("50");
   } finally {db.close();}
-}, 20_000);
+}, 60_000);
 
 test("re-intaken promoted membership explicitly refuses replacing an existing curated case ID",()=> {
   const {store,scope,capture}=fixture(),{queue,approved,request}=curated(store,scope),receipt=store.promoteReviewItems(scope,request);

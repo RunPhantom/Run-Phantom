@@ -240,6 +240,20 @@ test("without a saved key the start says that nothing will be sent", async ({ pa
   await expect(page.getByText("Model judge provider key is not configured. Add a key in Settings.")).toBeVisible(); await expect(page.getByRole("button", { name: "Judge 1 case" })).toBeDisabled();
 });
 
+test("a trial that starts late does not pull back a reader who has gone on", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom; await ingest(request, url, TRACES.good);
+  const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [{ ...localRule(["Polite."]), provider: "openai", model: "gpt-6-luna" }] }]);
+  const { id, results: [{ caseId }] } = await graded(request, url, revision, [runId(TRACES.good)], "Library desk 1.0");
+  expect((await request.post(`${url}/api/evaluations/experiments/${id}/reviews`, { data: { caseId, rating: "pass" } })).status()).toBe(201); await secret(request, url, "put");
+  const reply = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  // Answered here, so that no judge is called.
+  await page.route("**/api/evaluations/judge-trials", async route => { if (route.request().method() !== "POST") return route.fallback(); asked.resolve(); await reply.promise; await route.fulfill({ status: 202, json: { id: "late-trial" } }); });
+  await page.goto(`${url}/evaluations/judge-trials?experiments=${id}`); await page.getByRole("checkbox", { name: /OpenAI/ }).check(); await page.getByRole("button", { name: "Judge 1 case" }).click(); await asked.promise;
+  await page.getByRole("link", { name: "Datasets", exact: true }).click(); await expect(page).toHaveURL(/\/evaluations\/datasets$/); const address = page.url();
+  const seen = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/judge-trials")); reply.resolve(); await (await seen).finished(); await page.waitForTimeout(500);
+  expect(page.url()).toBe(address);
+});
+
 test("new words for a requirement get a new name", async ({ page, request, runPhantom }) => {
   const { url } = runPhantom; await ingest(request, url, TRACES.good);
   const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [{ ...localRule(["Polite.", "Short."]), provider: "openai", model: "gpt-6-luna" }] }]);
