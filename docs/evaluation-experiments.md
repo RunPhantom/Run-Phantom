@@ -51,7 +51,7 @@ The sentence about chance is an exact two-sided sign test on the cases that chan
 
 Open an experiment, then **Reports and CI**, **Download table (CSV)**. It is a plain CSV file for a spreadsheet. It has one row for each case and run, with the input, the response, every check that did not pass and why, time, tokens, cost, and your latest review.
 
-- An empty number means that nobody reported the value. It is never a zero. **Response status** tells an empty response from one that is missing or cut.
+- An empty number means that the value is not known. It is never a zero. **Cost source** says whether the model calls reported the cost or whether it was worked out from list prices. **Response status** tells an empty response from one that is missing or cut.
 - Text that starts like a formula, such as `=1+1` or `-5`, gets an apostrophe in front, so a spreadsheet does not run what an agent wrote.
 - The columns are separated by commas. A spreadsheet set to a language that writes `1,5` for one and a half may expect semicolons. Import the file there, as text with commas, instead of opening it.
 - The table holds inputs and responses. The JSON and JUnit reports do not, so use those in CI.

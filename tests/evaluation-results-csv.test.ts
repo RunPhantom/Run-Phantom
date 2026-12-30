@@ -18,11 +18,13 @@ test("a table holds text, numbers and reasons as they were saved", () => {
   const csv = resultsCsv([experiment("one", [failed, caseResult("b", "pass", { tokens: null })], { partial: { missing: [missing("c", "noRun")] } })], new Map());
   expect(csv.startsWith('\uFEFF"Case","Tags","Result",')).toBe(true);
   const [first, second, third] = read(csv);
-  expect(first).toMatchObject({ Case: 'Refund "late", twice', Tags: "billing, vip", Result: "Failed", Input: "First line\nSecond, line", "Expected answer": "No", Response: "Größe: 5 €", "Response status": "Complete", "Time (ms)": "10", Tokens: "0", "Cost (USD)": "0.00012", Run: "1", "Case ID": "a", "Run ID": "run-a" });
+  expect(first).toMatchObject({ Case: 'Refund "late", twice', Tags: "billing, vip", Result: "Failed", Input: "First line\nSecond, line", "Expected answer": "No", Response: "Größe: 5 €", "Response status": "Complete", "Time (ms)": "10", Tokens: "0", "Cost (USD)": "0.00012", "Cost source": "Reported", Run: "1", "Case ID": "a", "Run ID": "run-a" });
   expect(first["Not passed"]).toContain("Checked");
-  // A number nobody reported is empty, never zero.
-  expect(second).toMatchObject({ Result: "Passed", "Not passed": "", Tokens: "", "Cost (USD)": "" });
-  expect(third).toMatchObject({ Case: "Case c", Result: "Could not check", "Not passed": "No run was given for this case.", "Response status": "", "Run ID": "" });
+  // A number nobody knows is empty, never zero.
+  expect(second).toMatchObject({ Result: "Passed", "Not passed": "", Tokens: "", "Cost (USD)": "", "Cost source": "" });
+  failed.snapshot.metrics.costEstimated = true;
+  expect(read(resultsCsv([experiment("one", [failed])], new Map()))[0]).toMatchObject({ "Cost (USD)": "0.00012", "Cost source": "List prices" });
+  expect(third).toMatchObject({ Case: "Case c", Result: "Could not check", "Not passed": "No run was given for this case.", "Response status": "", "Cost source": "", Run: "1", "Case ID": "c", "Run ID": "" });
 });
 
 test("the table says when a response is empty, cut or missing, and why a case has no result", () => {

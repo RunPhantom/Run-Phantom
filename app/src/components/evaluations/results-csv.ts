@@ -1,7 +1,7 @@
 import type { CaseResult, Experiment, MissingReason, Review } from "../../../../src/evaluations/protocol";
 import { checkSentence, explainCheck, STATUS_WORDS } from "./check-text";
 
-const COLUMNS = ["Case", "Tags", "Result", "Not passed", "Input", "Expected answer", "Response", "Response status", "Time (ms)", "Tokens", "Cost (USD)", "Human review", "Review note", "Run", "Case ID", "Run ID"] as const;
+const COLUMNS = ["Case", "Tags", "Result", "Not passed", "Input", "Expected answer", "Response", "Response status", "Time (ms)", "Tokens", "Cost (USD)", "Cost source", "Human review", "Review note", "Run", "Case ID", "Run ID"] as const;
 type Cell = string | number | null | undefined;
 
 /** What a spreadsheet may take for the start of a formula, also behind white space and characters that nobody sees. */
@@ -25,11 +25,11 @@ export function resultsCsv(runs: readonly Experiment[], reviews: ReadonlyMap<str
           const rule = item.rules[index], notes = check.requirements?.flatMap(({ met, note }) => met !== "yes" && note ? [note] : []) ?? [];
           return [[rule ? `${checkSentence(rule)}: ${explainCheck(rule, check)}` : check.reason, ...notes].join(" ")];
         });
-        const { durationMs, totalTokens, costUsd } = snapshot.metrics, review = latest.get(caseId);
-        return [caseName, item.tags.join(", "), STATUS_WORDS[status], problems.join("\n"), item.input ?? snapshot.input, item.expectedAnswer, snapshot.output.value, responseStatus(snapshot), durationMs, totalTokens, costUsd,
+        const { durationMs, totalTokens, costUsd, costEstimated } = snapshot.metrics, review = latest.get(caseId);
+        return [caseName, item.tags.join(", "), STATUS_WORDS[status], problems.join("\n"), item.input ?? snapshot.input, item.expectedAnswer, snapshot.output.value, responseStatus(snapshot), durationMs, totalTokens, costUsd, costUsd === null ? "" : costEstimated ? "List prices" : "Reported",
           review && (review.rating === "pass" ? "Pass" : "Fail"), review?.note, number, caseId, runId];
       }),
-      ...(run.partial?.missing ?? []).map(({ caseId, caseName, reason, detail }): Cell[] => [caseName, "", STATUS_WORDS.inconclusive, detail ?? MISSING[reason], "", "", "", "", null, null, null, "", "", number, caseId, ""]),
+      ...(run.partial?.missing ?? []).map(({ caseId, caseName, reason, detail }): Cell[] => [caseName, "", STATUS_WORDS.inconclusive, detail ?? MISSING[reason], "", "", "", "", null, null, null, "", "", "", number, caseId, ""]),
     ];
   });
   // Excel reads UTF-8 only with this mark in front.
