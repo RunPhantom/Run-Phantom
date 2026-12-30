@@ -65,10 +65,14 @@ async function turnFor(db: Database, runId: string, signal: AbortSignal): Promis
   return done;
 }
 
+/** What the stored run looks like to the model, or null when it is gone. */
+export function fingerprintOf(runId: string, now?: number): string | null {
+  try { return prepareRun(loadReviewEvidence(runId, now)).fingerprint; } catch (error) { if (error instanceof EvaluationError) return null; throw error; }
+}
 interface AskOptions {
   db: Database; judge: ReviewJudge; now: () => number; signal: AbortSignal;
   /** Called once, when something is about to be sent, with the most that this run can cost. */
-  open: (ceilingUsd: number | null) => ReturnType<ReviewJudge["open"]>;
+  open: (ceilingUsd: number | null, fingerprint: string) => ReturnType<ReviewJudge["open"]>;
   /** The run that a person looked at. Another one is not sent. */
   agreed?: string;
   /** Asks although a current answer is stored. */
@@ -92,7 +96,7 @@ async function ask(runId: string, { db, judge, now, signal, open, agreed, again 
   if (plan.reason !== null) return { reason: plan.reason };
   const missing = judge.unavailable();
   if (missing !== null) return { reason: missing };
-  const send = open(plan.ceilingUsd), first = await send(plan.rule, run.view, signal);
+  const send = open(plan.ceilingUsd, run.fingerprint), first = await send(plan.rule, run.view, signal);
   if (signal.aborted) return { reason: STOPPED };
   const { result, unconfirmed } = reportsProblem(first) ? confirmed(first, await send(plan.rule, run.view, signal)) : { result: first, unconfirmed: false };
   // After a stop or a clear, nothing may be written.
@@ -103,8 +107,7 @@ async function ask(runId: string, { db, judge, now, signal, open, agreed, again 
   return readInTurn(() => {
     if (signal.aborted) return { reason: STOPPED };
     // Nothing else runs between this look and the write, so the answer always belongs to the run that is stored.
-    let current: string | null;
-    try { current = prepareRun(loadReviewEvidence(runId, now())).fingerprint; } catch (error) { if (!(error instanceof EvaluationError)) throw error; current = null; }
+    const current = fingerprintOf(runId, now());
     if (current === null) return { reason: "This run was deleted." };
     if (current !== run.fingerprint) return { reason: "This run changed while the model was reading it, so the answer was not kept." };
     return saveAiReview(db, review) ? { review } : { reason: "The answer was too long to keep." };

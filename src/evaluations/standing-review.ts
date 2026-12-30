@@ -14,14 +14,23 @@ const HAS_SOURCE = REVIEW_QUESTIONS.find(question => question.id === "supported-
 const answer = (status: RuleResult["status"], reason: string, source: RuleResult["source"] = "code"): RuleResult =>
   ({ status, source, evaluatorVersion: REVIEW_VERSION, score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false });
 function failed([first, ...more]: readonly ReviewFinding[], source: RuleResult["source"]): RuleResult {
-  return { ...answer("fail", `${first.title}. ${first.detail}${more.length ? ` And ${plural(more.length, "more problem")}.` : ""}`, source), actual: first.title, spanIds: first.steps.map(step => step.spanId) };
+  // The count differs from run to run, and Repeated errors groups by this.
+  const problem = first.title.replace(/ failed \d+ times/, " failed").replace(/\b\d+ times\b/, "several times").replace(/\bfor \d+ of \S+ items/, "for some items");
+  return { ...answer("fail", `${first.title}. ${first.detail}${more.length ? ` And ${plural(more.length, "more problem")}.` : ""}`, source), actual: problem, spanIds: first.steps.map(step => step.spanId) };
 }
 
+/** The review itself could not read the run, so a model is not asked either. */
+export const unread = (): RuleResult => ({ ...answer("inconclusive", "The steps of this run could not be read."), actual: UNREAD });
+export const UNREAD = "unread";
 /** What Review run finds without a model. */
 export function reviewByFacts(runId: string): RuleResult {
   let facts: ReturnType<typeof reviewFacts>;
   try { facts = reviewFacts(loadReviewEvidence(runId)); }
-  catch (error) { if (error instanceof EvaluationError) return answer("inconclusive", "The steps of this run could not be read."); throw error; }
+  catch (error) {
+    // Other checks look at the same run, and a trace that nobody can read must not take their results along.
+    if (!(error instanceof EvaluationError)) console.error("[runphantom] A run could not be reviewed.", error);
+    return unread();
+  }
   const problems = facts.findings.filter(finding => finding.level === "problem"), gaps = facts.areas.filter(area => area.state === "notChecked"), gap = gaps.find(area => area.area !== "claims") ?? gaps[0];
   if (problems.length) return failed(problems, "code");
   if (!facts.finished) return answer("inconclusive", "This run is still working.");

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { callCounter, consentedJudge, toMicrousd, CALL_LIMIT_REACHED, COST_LIMIT_REACHED, type CallCounter, type Judge } from "./judge-consent";
 import { judgeKeyFor } from "./judge-reuse";
 import type { LiveJudging, RuleResult, StandingCheck } from "./protocol";
-import { askAboutRun } from "./run-review/jobs";
+import { askAboutRun, fingerprintOf } from "./run-review/jobs";
 import { CALLS_PER_RUN, type ReviewJudge } from "./run-review/judge";
 import { connectJudge } from "./run-review/judge-link";
 import type { SpendLedger } from "./spend";
@@ -99,16 +99,16 @@ export class StandingJudge {
     keep(this.#reached, operationId, { limits: JSON.stringify(limits), by }, 2 * S.MAX_CHECKS);
   }
   /** Asks as Review run does, inside the limits of the day. A run whose second answer is stopped by a limit is left out, because one answer fails nothing. */
-  #review(checkId: string, runId: string, limits: () => LiveJudging | undefined, signal: AbortSignal): ReturnType<typeof askAboutRun> {
+  #review(checkId: string, runId: string, limits: (fingerprint: string) => LiveJudging | undefined, signal: AbortSignal): ReturnType<typeof askAboutRun> {
     const operationId = this.#operation(checkId), calls = this.#counter(checkId);
-    const now = () => { const judging = limits(); if (!judging) throw new LeftOut(); return judging; };
+    const now = (fingerprint: string) => { const judging = limits(fingerprint); if (!judging) throw new LeftOut(); return judging; };
     const reached = (judging: LiveJudging, by: "calls" | "cost"): never => { this.#stopAt(operationId, judging, by); throw new LeftOut(); };
-    return askAboutRun(runId, { db: this.db, judge: this.#reviews, now: this.now, signal, again: false, open: ceilingUsd => {
-      const judging = now(), { chargedMicrousd, heldMicrousd } = this.spend.operation(operationId);
+    return askAboutRun(runId, { db: this.db, judge: this.#reviews, now: this.now, signal, again: false, open: (ceilingUsd, fingerprint) => {
+      const judging = now(fingerprint), { chargedMicrousd, heldMicrousd } = this.spend.operation(operationId);
       if (calls.get(operationId) + CALLS_PER_RUN > judging.maxCallsPerDay) reached(judging, "calls");
       if (chargedMicrousd + heldMicrousd + toMicrousd(ceilingUsd ?? 0) > toMicrousd(judging.maxCostUsdPerDay)) reached(judging, "cost");
       return async (rule, view, signal) => {
-        const judging = now(), result = await this.#reviews.open(operationId, { maxCalls: judging.maxCallsPerDay, maxCostUsd: judging.maxCostUsdPerDay }, calls)(rule, view, signal);
+        const judging = now(fingerprint), result = await this.#reviews.open(operationId, { maxCalls: judging.maxCallsPerDay, maxCostUsd: judging.maxCostUsdPerDay }, calls)(rule, view, signal);
         if (result.reason === CALL_LIMIT_REACHED) reached(judging, "calls");
         if (result.reason === COST_LIMIT_REACHED) reached(judging, "cost");
         return result;
@@ -126,8 +126,9 @@ export class StandingJudge {
     if (!evidence) return;
     const outcome = evaluateStanding(check.rules, evidence);
     if (outcome.asks && item.review) {
-      // Steps that arrived meanwhile start this run over, so a second answer about the old ones would be paid for nothing.
-      const limits = () => this.store.runs.select("r.id=?", [runId])[0]?.writes === writes ? current()?.judging : undefined;
+      // Other steps that arrived meanwhile start this run over, so a second answer about the old ones would be paid for nothing.
+      const isSame = (fingerprint: string) => { const newest = this.store.runs.select("r.id=?", [runId])[0]; return newest?.writes === writes || !!newest && fingerprintOf(runId) === fingerprint; };
+      const limits = (fingerprint: string) => isSame(fingerprint) ? current()?.judging : undefined;
       try { outcome.checks = [reviewByModel(outcome.checks[0], await this.#review(checkId, runId, limits, signal))]; }
       catch (error) { if (error instanceof LeftOut) return; throw error; }
       if (signal.aborted) return;

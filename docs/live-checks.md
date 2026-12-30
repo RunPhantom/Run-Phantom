@@ -29,7 +29,7 @@ It cannot be mixed with other checks. Make a second live check for those. It wor
 - The model is asked only when no problem was found without it.
 - When the model reports a problem, it is asked once more. The run fails only if it reports the problem both times. Both calls count in the limits of the day.
 - A run is sent only while the limits have room for both calls. If a limit stops the second one all the same, the run counts as missed.
-- **Review run** and the live check share their answers. As long as the run has not changed, nobody pays for it twice.
+- **Review run** and the live check share their answers. As long as the run has not changed, an answer is paid for once. If no usable answer came back, the model can be asked again.
 - The model can also say whether the claims in a reply have a source. A run passes then, even if there was nothing to compare the reply with.
 
 **Try it on the last 100 runs** shows what it says about runs you already have. It stores nothing.

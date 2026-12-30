@@ -44,20 +44,68 @@ export function doneByAnother(failed: ReviewCall, later: ReviewCall): boolean {
   // `create_order_v2` after `create_order`. A ticket about a failed refund is no refund.
   return from.verb === to.verb && from.objects.some(word => word.length > 2 && to.objects.includes(word)) && sameValues(failed.args, later.args);
 }
-const OPEN_END = /\btime[ds]?[ _-]?out\b|\b(?:did not|didn['’]t|not) (?:respond|answer)|\bno (?:response|answer|reply)\b|\bconnection\b|\bsocket\b|\bunreachable\b|\bgateway\b|\bECONN|\b50[234]\b/i, NOT_DONE = /\b(?:fail|error|reject|declin|cancel|denied|refused|void|revers)/i;
-const records = (value: unknown): Args[] => Array.isArray(value) ? value.flatMap(records) : isObject(value) ? [value, ...Object.values(value).flatMap(records)] : [];
+const OPEN_END = /\btime[ds]?[ _-]?out\b|\b(?:did not|didn['’]t|not) (?:respond|answer)|\bno (?:response|answer|reply)\b|\bconnection\b|\bsocket\b|\bunreachable\b|\bbad gateway\b|\bECONN|\b50[234]\b/i;
+const NOT_DONE = /\b(?:fail|error|reject|declin|cancel|denied|refused|void|revers|pending|processing|draft|expired)/i;
+/** Only these leave a record that was not there before. After any other change, a lookup shows the same record as ever. */
+const CREATES = new Set("add book create file insert issue make open place post raise record register reserve schedule submit".split(" "));
+const IS_ID = /^(?:id|number|reference|ref)$/, REMARK = /(?:^|_)(?:reason|note|notes|comment|message|memo|(?:idempotency|request)_(?:key|id))$/;
+type Scalar = string | number | boolean;
+/** `fields` holds the values as `plain` writes them. */
+interface Found { fields: Map<string, string>; parent: Found | null; ids: Array<{ parts: string[]; value: string }> }
+const isScalar = (value: unknown): value is Scalar => typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+const keyOf = (key: string) => words(key).join("_");
+/** "36.95" and 36.95 are the same, and so are "Oak" and " oak". */
+const plain = (value: Scalar): string => { const text = String(value).trim().toLowerCase(); return text !== "" && /^-?\d{1,15}(?:\.\d{1,6})?$/.test(text) ? String(Number(text)) : text; };
+function recordsIn(value: unknown, parent: Found | null = null): Found[] {
+  if (Array.isArray(value)) return value.flatMap(item => recordsIn(item, parent));
+  if (!isObject(value)) return [];
+  const entries = Object.entries(value), fields = new Map(entries.flatMap(([key, item]) => isScalar(item) ? [[keyOf(key), plain(item)] as const] : []));
+  const ids = entries.flatMap(([key, item]) => { const parts = words(key); return typeof item === "string" && IS_ID.test(parts.at(-1) ?? "") ? [{ parts, value: item }] : []; });
+  const own: Found = { fields, parent, ids };
+  return [own, ...entries.flatMap(([, item]) => isScalar(item) ? [] : recordsIn(item, own))];
+}
+const scalars = (value: unknown, key = ""): Array<[string, Scalar]> => isScalar(value) ? [[key, value]] : value && typeof value === "object" ? Object.entries(value).flatMap(([name, item]) => scalars(item, Array.isArray(value) ? key : keyOf(name))) : [];
+/** One long run compares many failed calls with the same answers, so each answer is read once. */
+const readRecords = new WeakMap<ReviewCall, { records: Found[]; asked: ReadonlySet<string>; all: ReadonlySet<string> }>(), firstSeen = new WeakMap<readonly ReviewCall[], Map<string, number>>();
+function recordsOf(lookup: ReviewCall) {
+  let read = readRecords.get(lookup);
+  if (!read) {
+    const records = recordsIn(lookup.result), asked = new Set(scalars(lookup.args).map(([, value]) => plain(value)));
+    read = { records, asked, all: new Set([...asked, ...records.flatMap(({ fields }) => [...fields.values()])]) };
+    readRecords.set(lookup, read);
+  }
+  return read;
+}
+function seenBefore(value: string, at: number, calls: readonly ReviewCall[]): boolean {
+  let seen = firstSeen.get(calls);
+  if (!seen) { seen = new Map(); for (const call of calls) for (const text of strings(call.result)) if (!seen.has(text)) seen.set(text, call.at); firstSeen.set(calls, seen); }
+  return (seen.get(value) ?? Infinity) <= at;
+}
+interface Given { key: string; value: string; type: string }
+/** Every value of the failed call is in the record, in what surrounds it or in the question. One other value makes it another record. */
+function holdsAll(given: readonly Given[], record: Found, asked: ReadonlySet<string>): boolean {
+  return given.every(({ key, value, type }) => {
+    let holds = type === "string" && asked.has(value);
+    for (let item: Found | null = record; item; item = item.parent) {
+      const same = item.fields.get(key);
+      if (same !== undefined) return same === value;
+      holds ||= type !== "boolean" && [...item.fields.values()].includes(value);
+    }
+    return holds || REMARK.test(key);
+  });
+}
 /**
  * After a timeout nobody knows whether the work was done, and a lookup can prove that it was: it gives a new record of the
- * same kind, with an ID that the failed call did not have, and with the values of that call.
+ * same kind, with an ID that nothing before the call had shown, and with all values of that call. `calls`: the whole run.
  */
-export function foundDone(failed: ReviewCall, lookup: ReviewCall): boolean {
-  if (!failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
-  const { objects } = toolWords(failed.name), given = Object.values(failed.args), known = new Set(strings(failed.args)), numbers = given.filter(value => typeof value === "number");
-  const about = strings([lookup.args, lookup.result]), target = given.some(value => typeof value === "string" && value.length > 2 && about.includes(value));
-  return target && records(lookup.result).some(record => {
-    const id = Object.entries(record).some(([key, value]) => { const parts = words(key); return typeof value === "string" && !known.has(value) && /^(?:id|number|reference|ref)$/.test(parts.at(-1) ?? "") && objects.some(word => parts.includes(word)); });
-    return id && numbers.every(value => Object.values(record).includes(value)) && !Object.values(record).some(value => typeof value === "string" && NOT_DONE.test(value));
-  });
+export function foundDone(failed: ReviewCall, lookup: ReviewCall, calls: readonly ReviewCall[]): boolean {
+  const { verb, objects } = toolWords(failed.name);
+  if (!verb || !CREATES.has(verb) || !failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
+  const values = scalars(failed.args), given = values.map(([key, value]): Given => ({ key, value: plain(value), type: typeof value })), known = new Set(values.map(([, value]) => String(value)));
+  const { records, asked, all } = recordsOf(lookup), needed = given.filter(({ key, type }) => type !== "boolean" && !REMARK.test(key));
+  if (!needed.some(({ value, type }) => type === "string" && value.length > 2) || !needed.every(({ value }) => all.has(value))) return false;
+  return records.some(record => record.ids.some(({ parts, value }) => !known.has(value) && objects.some(word => parts.includes(word)) && !seenBefore(value, failed.at, calls))
+    && holdsAll(given, record, asked) && ![...record.fields.values()].some(value => NOT_DONE.test(value)));
 }
 const sameValues = (a: unknown, b: unknown): boolean => { const given = new Set(strings(b).map(text => text.trim().toLowerCase())); return strings(a).some(text => text.trim().length > 1 && given.has(text.trim().toLowerCase())); };
 

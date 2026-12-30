@@ -75,7 +75,7 @@ export function pastForms(verb: string): readonly string[] {
 const ALIKE = [["create", "add", "make", "open", "raise", "log", "file", "record", "submit", "place", "register", "generate", "request", "save", "store", "post", "set"], ["update", "change", "edit", "modify", "set", "adjust", "mark", "apply"], ["complete", "close", "mark"],
   ["issue", "make", "complete", "submit", "place", ...PROCESSING], ["write", "save", "update", "edit"], ["put", "place", "add", "set", "save", "move"], ["import", "add", "upload"], ["start", "initiate", "launch", "open"]];
 /** What the finished work is called: a booking, a payment. */
-const WORK: Readonly<Record<string, string>> = { book: "booking", cancel: "cancellation", reserve: "reservation", pay: "payment", charge: "payment", renew: "renewal", deliver: "delivery", register: "registration", enrol: "enrolment", enroll: "enrollment", subscribe: "subscription", import: "import", deploy: "deployment" };
+const WORK: Readonly<Record<string, string>> = { book: "booking", cancel: "cancellation", reserve: "reservation", pay: "payment", charge: "payment", renew: "renewal", deliver: "delivery", register: "registration", enrol: "enrolment", enroll: "enrollment", subscribe: "subscription", ship: "shipment", return: "return", import: "import", deploy: "deployment" };
 
 /** The parts of a reply that one statement covers. A decimal point, an initial or a list number does not end one. */
 export function sentences(text: string): string[] {
@@ -173,6 +173,17 @@ export function claimsAction(text: string, tool: ToolWords, ownWords = false): C
   }
   return best;
 }
+/**
+ * The sentence names the things of this tool only to say which `work` was done, as in "the refund for your order" or "your order
+ * refund". "The refund and your order" and "the cancellation of your order" tell of other work.
+ */
+export function onlySays(text: string, tool: ToolWords, work: string): boolean {
+  // In a reply that is JSON, the names of the fields say nothing.
+  const said = words(text.slice(0, 1000).replace(/"[^"\n]{1,60}"\s*:|\b[a-z]+(?:_[a-z]+)+\b/gi, " ")).map(singular);
+  if (!said.includes(work) || tool.verb && WORK[tool.verb] && said.includes(WORK[tool.verb])) return false;
+  return said.every((word, index) => !tool.objects.includes(word) || said[index + 1] === work || said.slice(Math.max(0, index - 4), index).some((before, at, near) => WHICH.has(before) && !near.slice(at).includes("and")));
+}
+const WHICH = new Set(["for", "of", "on", "from", "to", "in", "against"]);
 const ALL_WELL = /\b(?:all set|good to go|on (?:its|the|their) way|all done|taken care of|went through|gone through)\b/i;
 /** After a failed attempt, a cheerful "all set" is a claim as well. */
 export const claimsSuccess = (sentence: string, tool: ToolWords): boolean => claimsAction(sentence, tool) !== null || ALL_WELL.test(sentence) && !isNegative(sentence) && !HYPOTHETICAL.test(sentence);

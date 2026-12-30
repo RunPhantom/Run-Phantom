@@ -232,6 +232,41 @@ test("a run that changes while it is read is asked about again, and the old answ
   expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1 });
   expect((await review("one")).ai).toMatchObject({ findings: [] });
 });
+test("the same steps sent again between two answers cost no third call", async () => {
+  const { id } = await live.check([asking], { judging });
+  let release = () => {};
+  hold = new Promise(resolve => { release = resolve; });
+  replies = [LEFT_OUT, LEFT_OUT];
+  await live.ingest("one", fine());
+  live.pass(2_000);
+  await settle(() => sent.length === 1);
+  await live.ingest("one", fine());
+  release();
+  await settle(() => sent.length === 2);
+  live.pass(2_000);
+  await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1 });
+  expect(sent).toHaveLength(2);
+});
+test("an answer from before the second question existed fails nothing", async () => {
+  await live.ingest("old", fine());
+  replies = [LEFT_OUT, LEFT_OUT];
+  await start("old", KEY); await ended(KEY);
+  live.database.query("UPDATE run_reviews SET record=json_set(record,'$.format',2)").run();
+  expect((await review("old")).ai).toBeNull();
+  const { id } = await live.check([asking], { judging });
+  await arrive(id, "old");
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1 });
+});
+test("a trace that the review cannot read leaves the other checks alone, and is never sent", async () => {
+  const deep = `${'{"a":'.repeat(20_000)}1${"}".repeat(20_000)}`, tool: Step = { id: "tool", parent: "root", at: 2, name: "fetch", attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch", "gen_ai.tool.call.arguments": "{}", "gen_ai.tool.call.result": deep } };
+  const errors = await live.check([{ kind: "errors", max: 0 }], { name: "Errors" }), both = await live.check([asking], { judging });
+  await arrive(both.id, "deep", [...fine(), tool]);
+  await judged(errors.id);
+  expect(totals(await live.trend(errors.id))).toMatchObject({ missed: 0, waiting: 0 });
+  expect((await live.trend(both.id)).recent).toMatchObject([{ status: "inconclusive" }]);
+  expect(sent).toEqual([]);
+});
 test("a clear stops the question and keeps nothing", async () => {
   await live.check([asking], { judging });
   hold = new Promise(() => {});
@@ -261,6 +296,12 @@ test("each problem is a pattern of its own", async () => {
   await arrive(id, "left out");
   const { groups } = (await live.call<FailurePatterns>("GET", "/api/evaluations/failures?days=7")).body;
   expect(groups.map(({ runs, step, check }) => [runs, step, check?.problem])).toEqual([[2, "Review every new run", (await review("cut")).findings[0].title], [1, "Review every new run", "Part of the request was left out"]]);
+});
+test("a fault that happens more often in one run than in another is one pattern", async () => {
+  const { id } = await live.check([free]), charge = (at: number): Step => ({ id: `charge${at}`, parent: "root", at: 2 + at, name: "charge_card", attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "charge_card", "gen_ai.tool.call.arguments": '{"amount":5,"card":"tok_1"}', "gen_ai.tool.call.result": `{"charge_id":"CH-${at}"}` } });
+  for (const count of [2, 3, 4]) await arrive(id, `run${count}`, [...fine(), ...Array.from({ length: count }, (_, index) => charge(index))]);
+  const { groups } = (await live.call<FailurePatterns>("GET", "/api/evaluations/failures?days=7")).body;
+  expect(groups.map(({ runs, check }) => [runs, check?.problem])).toEqual([[3, "charge_card ran several times with the same input"]]);
 });
 
 test.each<[string, StandingRule[], object, string]>([

@@ -3,6 +3,8 @@ import { getDrizzleDb } from "../src/db";
 import { loadReviewEvidence } from "../src/evaluations/run-review/evidence";
 import { checkThatFails, isCalled } from "../src/evaluations/run-review/checks";
 import { reviewFacts } from "../src/evaluations/run-review/facts";
+import type { ReviewCall } from "../src/evaluations/run-review/evidence";
+import { foundDone } from "../src/evaluations/run-review/work";
 import { evaluateRule } from "../src/evaluations/rules";
 import { loadSnapshot } from "../src/evaluations/loader";
 import { area, captureScene, insertRun, LATER, notes, problems, review, temporaryWorkspace } from "./helpers/run-review";
@@ -69,6 +71,35 @@ describe("failures", () => {
       ["the terms of a refund", [refund, { tool: "check_refund_terms", args: { order_id: "ORD-71672" }, result: { order_id: "ORD-71672", amount_cents: 3695, allowed: true } }]],
     ] as const)("proves nothing with %s", (_name, steps) => {
       const result = review({ steps: [...steps], reply }); expect(notes(result)).not.toContain(found); expect(problems(result).join()).toContain("create_refund failed");
+    });
+  });
+  describe("after a timeout, a lookup that shows something else proves nothing:", () => {
+    const down = "Request timed out after 30 s";
+    test.each<[string, string, Record<string, unknown>, Record<string, unknown>, string, unknown, string]>([
+      ["an address that is still the old one", "update_address", { customer_id: "CUS-4471", address: "5 New Road" }, { customer_id: "CUS-4471", address_id: "AD-77", address: "12 Old Street" }, "I've updated your address.", undefined, down],
+      ["an order that is still open", "cancel_order", { order_id: "ORD-71672" }, { order_id: "ORD-71672", order_number: "71672-A", status: "open" }, "I've cancelled your order.", undefined, down],
+      ["a user who still exists", "delete_user", { email: "a@example.test" }, { email: "a@example.test", user_id: "U-7", active: true }, "I've deleted the user.", undefined, down],
+      ["the old plan", "update_subscription", { customer_id: "CUS-4471", plan: "pro" }, { customer_id: "CUS-4471", subscription_id: "SUB-1", plan: "basic" }, "I've updated your subscription.", undefined, down],
+      ["another booking", "create_booking", { customer_id: "CUS-4471", room: "Oak", date: "2026-12-30" }, { customer_id: "CUS-4471", bookings: [{ booking_id: "BK-1", room: "Elm", date: "2026-11-02" }] }, "I've created the booking.", undefined, down],
+      ["another ticket under another name", "create_ticket", { customer_id: "CUS-4471", subject: "Broken lamp" }, { customer_id: "CUS-4471", tickets: [{ ticket_id: "T-1", title: "Late delivery" }] }, "I've created the ticket.", undefined, down],
+      ["a refund that was there before", "create_refund", { order_id: "ORD-71672", amount: 5 }, { order_id: "ORD-71672", refunds: [{ refund_id: "RF-1", amount: 5 }] }, "I've issued the refund.", { order_id: "ORD-71672", refunds: [{ refund_id: "RF-1", amount: 5 }] }, down],
+      ["the same amount for another order", "create_refund", { order_id: "ORD-71672", amount: 5 }, { note: "ORD-71672", refunds: [{ refund_id: "RF-1", order_id: "ORD-50000", amount: 5 }] }, "I've issued the refund.", undefined, down],
+      ["another amount written as text", "create_refund", { order_id: "ORD-71672", amount: "36.95" }, { order_id: "ORD-71672", refunds: [{ refund_id: "RF-1", amount: "5.00" }] }, "I've issued the refund.", undefined, down],
+      ["a refund that is waiting", "create_refund", { order_id: "ORD-71672", amount: 5 }, { order_id: "ORD-71672", refunds: [{ refund_id: "RF-1", amount: 5, state: "pending" }] }, "I've issued the refund.", undefined, down],
+      ["a card that was declined", "create_refund", { order_id: "ORD-71672", amount: 5 }, { order_id: "ORD-71672", refunds: [{ refund_id: "RF-1", amount: 5 }] }, "I've issued the refund.", undefined, "Payment gateway declined the card"],
+    ])("%s", (_name, tool, args, result, reply, before, error) => {
+      const lookup = { tool: "get_account", args: { id: "x" }, result }, steps = [...(before ? [{ ...lookup, result: before }] : []), { tool, args, error }, lookup];
+      const found = problems(review({ steps, reply })); expect(found).toHaveLength(1); expect(found[0]).toContain(`${tool} failed`);
+    });
+    test("the same amount as text or number, and a reason that the record leaves out, are no difference", () => {
+      const steps = [{ tool: "create_refund", args: { order_id: "ORD-71672", amount: "36.95", reason: "Arrived broken" }, error: down }, { tool: "get_refunds", args: { order_id: "ORD-71672" }, result: { refunds: [{ refund_id: "RF-1", amount: 36.95 }] } }];
+      expect(problems(review({ steps, reply: "I've issued the refund." }))).toEqual([]);
+    });
+    test("a long lookup is read once, however many calls failed", () => {
+      let reads = 0;
+      const call = (at: number, more: object) => ({ name: "create_refund", args: { order_id: "ORD-7", amount: 900 + at }, argsKnown: true, result: null, resultKnown: true, failure: null, at, ...more }) as unknown as ReviewCall;
+      const lookup = call(100, { name: "get_refunds", args: {}, result: { get refunds() { reads++; return [{ refund_id: "RF-1", order_id: "ORD-7", amount: 5 }]; } } }), failed = Array.from({ length: 50 }, (_, index) => call(index, { failure: down }));
+      expect(failed.some(item => foundDone(item, lookup, [...failed, lookup]))).toBe(false); expect(reads).toBe(1);
     });
   });
   test("a success claim is still found when the reply admits another failure", () => {
@@ -182,6 +213,15 @@ describe("claims", () => {
     expect(problems(review({ tools, steps, reply: "I've processed your refund request for order ORD-64429." }))).toEqual([]);
     expect(problems(review({ id: "both", tools, steps, reply: "I've processed your refund and cancelled your order." }))).toEqual(["The reply says it was done, but cancel_order was never called"]);
     expect(problems(review({ id: "other", tools, steps, reply: "I've processed your order." }))).toEqual(["The reply says it was done, but cancel_order was never called"]);
+  });
+  test.each([
+    "I've processed the refund and the cancellation of your order ORD-1.", "Your refund and order cancellation have been processed.", "I've taken care of both the refund and the order cancellation.", "I've processed your refund and your order.",
+  ])("a word that fits every tool does not hide the other half: %s", reply => {
+    const steps = [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }], result = review({ tools: ["create_refund", "cancel_order"], steps, user: "Cancel order ORD-1 and refund it.", reply });
+    expect(problems(result)).toEqual(["The reply says it was done, but cancel_order was never called"]);
+  });
+  test.each(["I've processed your order refund.", "I've processed the refund for your order.", "I've processed the refund to your card for the damaged item in your order.", '{"reply":"Done, we’ve processed a refund for order ORD-1 for $5.","refunds":[{"order_id":"ORD-1"}]}'])("the thing only says which work was done: %s", reply => {
+    expect(problems(review({ tools: ["create_refund", "cancel_order"], steps: [{ tool: "create_refund", args: { order_id: "ORD-1" }, result: { refund_id: "RF-1" } }], reply }))).toEqual([]);
   });
   test("an action that no tool carried out", () => {
     const result = review({ tools: ["find_item", "create_order"], steps: [{ tool: "find_item", result: item }], reply: "I've placed the order and created the order record for you." });
