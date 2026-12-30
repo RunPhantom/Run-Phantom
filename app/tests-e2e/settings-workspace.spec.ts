@@ -383,8 +383,12 @@ test("each settings section keeps its address after a reload, and the keys come 
   await expect(page).toHaveURL(`${local.url}/settings#agents`);
   await page.reload();
   await expect(tab("Agent endpoints")).toHaveAttribute("aria-selected", "true");
-  await tab("Provider API keys").click();
+  await page.getByLabel("Agent name").fill("half-typed");
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(`${local.url}/settings`);
+  await expect(page.getByLabel("Agent name")).toHaveValue("half-typed");
+  await tab("Provider API keys").click();
+  await expect(page).toHaveURL(`${local.url}/settings#keys`);
   const note = page.getByRole("tabpanel", { name: "Provider API keys" }).getByRole("note");
   const [key, privacy] = [await page.getByPlaceholder("sk-...", { exact: true }).boundingBox(), await note.boundingBox()];
   expect(key!.y).toBeLessThan(privacy!.y);

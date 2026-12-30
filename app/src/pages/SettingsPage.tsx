@@ -51,9 +51,9 @@ const TABS: { id: Tab; label: string; eyebrow: string; description: string }[] =
   { id: "debug", label: "Data and debug", eyebrow: "Local data", description: "See where your runs are stored, take a copy, or start again." },
 ];
 
-const TAB_HASH: Record<Tab, string> = { keys: "", agents: "#agents", debug: "#debug" };
+const TAB_HASH: Record<Tab, string> = { keys: "#keys", agents: "#agents", debug: "#debug" };
 function hashTab(hash: string): Tab | null {
-  if (hash === "#pricing" || hash === "#providers") return "keys";
+  if (hash === "#pricing" || hash === "#providers" || hash === TAB_HASH.keys) return "keys";
   if (hash === "#data" || hash === TAB_HASH.debug) return "debug";
   if (hash === "#local-agent" || hash === TAB_HASH.agents) return "agents";
   return null;
@@ -99,7 +99,11 @@ function SectionBlock({
 export function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const tab = hashTab(location.hash) ?? "keys";
+  const named = hashTab(location.hash);
+  const [last, setLast] = useState<Tab>(named ?? "keys");
+  if (named && named !== last) setLast(named);
+  // The menu link names no section. Following it here must not close the open one, which would drop unsaved text.
+  const tab = named ?? last;
   const setTab = useCallback((id: Tab) => { void navigate({ hash: TAB_HASH[id] }, { replace: true }); }, [navigate]);
   const tablistLabelId = useId();
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({
