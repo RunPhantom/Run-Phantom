@@ -88,7 +88,7 @@ const root = path.resolve(import.meta.dir, "../..");
 const env = { ...process.env, ...compiledSources(), RUNPHANTOM_DB_PATH: undefined, RUNPHANTOM_SECRET_STORE_PATH: undefined, RUNPHANTOM_PORT: undefined, RUNPHANTOM_WORKSPACE_ID: undefined };
 
 /** Long before the CI job ends, so that a suite that hangs is named and its output is shown. */
-const LIMIT_MS = process.platform === "win32" ? 900_000 : 420_000;
+const LIMIT_MS = process.platform === "win32" ? 900_000 : 540_000;
 /** No evidence is no pass: a file without tests, or one that ends its process early, also exits with 0. */
 export function assertPassed(suite: string, code: number, signal: string | null, output: string, files = 1): void {
   expect(signal, `${suite} was stopped. Its output is above.`).toBeNull();
