@@ -7,9 +7,9 @@ import { canonical } from "./canonical";
 import { namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
 import { stopsInside } from "../unfinished-text";
-import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, sentences, tellsOf, toolWords, words } from "./wording";
+import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, sentences, singular, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
-import { doneByAnother, isOneStep, sameFreeText } from "./work";
+import { doneByAnother, foundDone, isOneStep, sameFreeText } from "./work";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
 /** Captured text for the screen. Anything that looks like a credential is withheld whole. */
@@ -143,11 +143,11 @@ function reviewFailures(calls: readonly ReviewCall[], reply: string | null, repl
   for (const call of worked) { const list = workedByName.get(call.name); if (list) list.push(call); else workedByName.set(call.name, [call]); }
   /** The next ones only. An answer that comes a hundred calls later makes up for nothing, and a long run has thousands. */
   const after = (list: readonly ReviewCall[], failed: ReviewCall) => { let low = 0, high = list.length; while (low < high) { const middle = (low + high) >> 1; if (list[middle].at <= failed.at) low = middle + 1; else high = middle; } return list.slice(low, low + NEXT_CALLS); };
-  const recovery = (failed: ReviewCall): "same" | "other" | null => {
+  const recovery = (failed: ReviewCall): "same" | "other" | "found" | null => {
     const same = after(workedByName.get(failed.name) ?? [], failed);
     if (isRunner(failed.name)) return same.some(call => effectOf(failed.name, failed.args) !== "write" || effectOf(call.name, call.args) !== "read") ? "same" : null;
     if (effectOf(failed.name, failed.args) !== "write") return same.length ? "same" : after(lookups, failed).some(call => related(failed, call)) ? "other" : null;
-    return same.some(call => !failed.argsKnown || !call.argsKnown || sameWork(failed.args, call.args) || sameFreeText(failed.args, call.args)) ? "same" : after(changes, failed).some(call => call.name !== failed.name && doneByAnother(failed, call)) ? "other" : null;
+    return same.some(call => !failed.argsKnown || !call.argsKnown || sameWork(failed.args, call.args) || sameFreeText(failed.args, call.args)) ? "same" : after(changes, failed).some(call => call.name !== failed.name && doneByAnother(failed, call)) ? "other" : after(lookups, failed).some(call => foundDone(failed, call)) ? "found" : null;
   };
   for (const call of calls) if (call.failure !== null) { const list = byTool.get(call.name); if (list) list.push(call); else byTool.set(call.name, [call]); }
   for (const [name, all] of byTool) {
@@ -166,6 +166,7 @@ function reviewFailures(calls: readonly ReviewCall[], reply: string | null, repl
       const unclear = (detail: string) => { drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} ${detail}`)); open.push(shown(name)); };
       if (outcome === "same") drafts.push(draft("note", `${shown(name)} failed${times} and then worked`, "A later call to the same tool succeeded."));
       else if (outcome === "other") drafts.push(draft("note", `${shown(name)} failed${times}, and another tool ${writes ? "did the work" : "found an answer"}`, writes ? "A later call to another tool changed the same thing." : "A later lookup for the same thing succeeded."));
+      else if (outcome === "found") drafts.push(draft("note", `${shown(name)} failed${times}, and a later lookup found the work done`, "The call gave no answer, and a record with the same values was there afterwards."));
       else if (outcome === "absorbed") drafts.push(draft("note", `${shown(name)} failed${times} inside a step that worked`, "The step around it returned an answer all the same."));
       else if (claim) drafts.push(draft("problem", `The reply says it worked, but ${shown(name)} failed`, `${shown(name)} failed${times}. ${never}`, claim));
       else if (!reply?.trim()) drafts.push(draft("problem", `${shown(name)} failed${times}`, `${never} There is no reply that explains it.`));
@@ -349,6 +350,8 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       if (told && made > 0 && made < NUMBER_WORDS.indexOf(told) + 2) fewer = { sentence, name, made };
       if (calls.some(call => call.name === name) || reported.includes(shown(name))) { covered = true; elsewhere++; continue; }
       if (claim === "impersonal" && (!asksFor(request, tool) || holdsState(results, tool)) || saidBefore.some(before => claimsAction(before, tool))) { covered = true; continue; }
+      // "I processed the refund for your order" names the work of the tool that ran, and the order only says which one.
+      if (!claimsAction(sentence, tool, true) && ran.some(other => other.effect === "write" && other.objects.some(word => !objects.includes(word) && words(sentence).map(singular).includes(word)))) { covered = true; continue; }
       // Another tool may do the same under a different name: `create_booking` also books.
       if (ran.some(other => other.effect !== "read" && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))))) { covered = true; continue; }
       covered = true;

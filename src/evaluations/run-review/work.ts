@@ -44,6 +44,21 @@ export function doneByAnother(failed: ReviewCall, later: ReviewCall): boolean {
   // `create_order_v2` after `create_order`. A ticket about a failed refund is no refund.
   return from.verb === to.verb && from.objects.some(word => word.length > 2 && to.objects.includes(word)) && sameValues(failed.args, later.args);
 }
+const OPEN_END = /\btime[ds]?[ _-]?out\b|\b(?:did not|didn['’]t|not) (?:respond|answer)|\bno (?:response|answer|reply)\b|\bconnection\b|\bsocket\b|\bunreachable\b|\bgateway\b|\bECONN|\b50[234]\b/i, NOT_DONE = /\b(?:fail|error|reject|declin|cancel|denied|refused|void|revers)/i;
+const records = (value: unknown): Args[] => Array.isArray(value) ? value.flatMap(records) : isObject(value) ? [value, ...Object.values(value).flatMap(records)] : [];
+/**
+ * After a timeout nobody knows whether the work was done, and a lookup can prove that it was: it gives a new record of the
+ * same kind, with an ID that the failed call did not have, and with the values of that call.
+ */
+export function foundDone(failed: ReviewCall, lookup: ReviewCall): boolean {
+  if (!failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
+  const { objects } = toolWords(failed.name), given = Object.values(failed.args), known = new Set(strings(failed.args)), numbers = given.filter(value => typeof value === "number");
+  const about = strings([lookup.args, lookup.result]), target = given.some(value => typeof value === "string" && value.length > 2 && about.includes(value));
+  return target && records(lookup.result).some(record => {
+    const id = Object.entries(record).some(([key, value]) => { const parts = words(key); return typeof value === "string" && !known.has(value) && /^(?:id|number|reference|ref)$/.test(parts.at(-1) ?? "") && objects.some(word => parts.includes(word)); });
+    return id && numbers.every(value => Object.values(record).includes(value)) && !Object.values(record).some(value => typeof value === "string" && NOT_DONE.test(value));
+  });
+}
 const sameValues = (a: unknown, b: unknown): boolean => { const given = new Set(strings(b).map(text => text.trim().toLowerCase())); return strings(a).some(text => text.trim().length > 1 && given.has(text.trim().toLowerCase())); };
 
 const FREE_TEXT = /^(?:patch|diff|code|script|command|cmd|input|sql|query|source|edits?|changes?)$/i;

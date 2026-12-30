@@ -155,14 +155,15 @@ export type Claim = "direct" | "impersonal";
 /**
  * The agent says that it did this in the present conversation. "I've renewed it" is direct. "It has been renewed" may also be
  * a report about work that somebody else did, so the caller decides whether it counts. "Was renewed on 3 March" is history.
+ * With `ownWords`, words such as "processed" that fit every tool do not count.
  */
-export function claimsAction(text: string, tool: ToolWords): Claim | null {
+export function claimsAction(text: string, tool: ToolWords, ownWords = false): Claim | null {
   const sentence = text.slice(0, 1000);
   if (/\?\s*$/.test(sentence)) return null;
   const said = new Set(words(sentence).map(singular));
   const written = IN_THE_REPLY.test(sentence) || /:(?:\s|$)/.test(sentence) && tool.objects.some(word => WRITTEN_THING.has(word));
   let best: Claim | null = null;
-  for (const { forms, objects } of claimForms(tool)) {
+  for (const { forms, objects } of ownWords ? claimForms(tool).slice(0, 1) : claimForms(tool)) {
     if (objects && (written || !objects.some(word => said.has(word)))) continue;
     const done = forms.map(escape).join("|");
     const direct = firstPerson(done).exec(sentence);

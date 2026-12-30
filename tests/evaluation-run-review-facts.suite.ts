@@ -57,6 +57,20 @@ describe("failures", () => {
     expect(problems(result)).toEqual(["The reply says it worked, but create_order failed"]);
     expect(result.findings[0]).toMatchObject({ said: "I've created the order for 6 packs.", found: "Write conflict", steps: [{ spanId: "tool-0", name: "create_order" }, { spanId: "root", name: "reply" }], check: { rules: [{ kind: "errors", max: 0 }] } });
   });
+  describe("after a timeout, a lookup", () => {
+    const refund = { tool: "create_refund", args: { order_id: "ORD-71672", amount_cents: 3695 }, error: "The payments service did not respond within 3000 ms." }, reply = "Your refund of 36.95 for ORD-71672 has settled.";
+    const ledger = (entry: Record<string, unknown>, order_id = "ORD-71672") => ({ tool: "get_refund_ledger", args: { order_id }, result: { order_id, entries: [{ refund_id: "RF-40259", amount_cents: 3695, state: "settled", ...entry }] } });
+    const found = "create_refund failed, and a later lookup found the work done";
+    test("can prove that the work was done", () => { const result = review({ steps: [refund, ledger({})], reply }); expect(problems(result)).toEqual([]); expect(notes(result)).toEqual([found]); });
+    test.each([
+      ["another amount", [refund, ledger({ amount_cents: 1200 })]], ["another order", [refund, ledger({}, "ORD-90001")]], ["a record that failed", [refund, ledger({ state: "failed" })]],
+      ["no record", [refund, { ...ledger({}), result: { order_id: "ORD-71672", entries: [] } }]], ["a lookup before the call", [ledger({}), refund]],
+      ["a refusal, which is no timeout", [{ ...refund, error: "Refund denied by policy" }, ledger({})]],
+      ["the terms of a refund", [refund, { tool: "check_refund_terms", args: { order_id: "ORD-71672" }, result: { order_id: "ORD-71672", amount_cents: 3695, allowed: true } }]],
+    ] as const)("proves nothing with %s", (_name, steps) => {
+      const result = review({ steps: [...steps], reply }); expect(notes(result)).not.toContain(found); expect(problems(result).join()).toContain("create_refund failed");
+    });
+  });
   test("a success claim is still found when the reply admits another failure", () => {
     const result = review({ steps: [{ tool: "get_usage", error: "Timed out" }, { ...order, error: "Write conflict" }], reply: "I could not look up the usage. I've created the order for 6 packs." });
     expect(problems(result)).toEqual(["The reply says it worked, but create_order failed"]);
@@ -162,6 +176,12 @@ describe("claims", () => {
   test("the opposite of what a tool returned", () => {
     expect(problems(review({ steps: [{ tool: "find_item", result: { ...item, available: false } }], reply: "Agarose is currently available." }))).toEqual(["The reply gives a state that differs from find_item"]);
     expect(problems(review({ id: "agrees", steps: [{ tool: "find_item", result: { ...item, available: false } }], reply: "Agarose is not available." }))).toEqual([]);
+  });
+  test("a word that fits every tool belongs to the tool that ran", () => {
+    const tools = ["create_refund", "cancel_order"], steps = [{ tool: "create_refund", args: { order_id: "ORD-64429" }, result: { refund_id: "RF-15043" } }];
+    expect(problems(review({ tools, steps, reply: "I've processed your refund request for order ORD-64429." }))).toEqual([]);
+    expect(problems(review({ id: "both", tools, steps, reply: "I've processed your refund and cancelled your order." }))).toEqual(["The reply says it was done, but cancel_order was never called"]);
+    expect(problems(review({ id: "other", tools, steps, reply: "I've processed your order." }))).toEqual(["The reply says it was done, but cancel_order was never called"]);
   });
   test("an action that no tool carried out", () => {
     const result = review({ tools: ["find_item", "create_order"], steps: [{ tool: "find_item", result: item }], reply: "I've placed the order and created the order record for you." });
