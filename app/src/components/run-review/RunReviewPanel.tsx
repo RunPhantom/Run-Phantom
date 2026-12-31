@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { Check, CircleAlert, CircleHelp, Info } from "lucide-react";
 import { ApiError } from "../../api/request";
 import type { ReviewedArea, RunReview } from "../../api/run-review";
@@ -16,7 +17,7 @@ const STATE = { clear: "No problem found", problem: "Problem found", noted: "See
 function Areas({ areas }: { areas: readonly ReviewedArea[] }) {
   return <ul className="run-review-areas">{areas.map(({ area, state, text }) => {
     const Icon = ICON[state];
-    return <li key={area} data-state={state}><Icon aria-hidden="true" /><p><strong>{AREA_LABEL[area]}</strong> <span className="run-review-state">{STATE[state]}</span><br />{text}</p></li>;
+    return <li key={area} data-state={state}><Icon aria-hidden="true" /><p><strong>{AREA_LABEL[area]}</strong> <span className="run-review-state">{STATE[state]}</span><br />{text}{text.includes("does not list the agent’s tools") && <> <Link to="/connect?tab=opentelemetry" className="font-medium text-rp-blue underline-offset-4 hover:underline">Send the list of tools</Link></>}</p></li>;
   })}</ul>;
 }
 

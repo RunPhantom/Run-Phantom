@@ -10,7 +10,7 @@ import { ClaudeHookManagement, installationIdForSettings } from "./management";
 import { CodingHookStore } from "./store";
 import { parseTransitionV2 } from "./context-v2";
 import { hookVendorForSettings } from "./shared";
-import { IS_PACKAGED_RUNTIME } from "../version";
+import { PROGRAM } from "../source-paths";
 import { HookRefusal, hookDigest, isHex } from "./protocol";
 
 const HOOKS_USAGE = "usage: runphantom hooks install|uninstall|doctor|unregister claude|cursor [--global|--local] [--cwd PATH] [--full --consent-full]\n       runphantom hooks install|doctor|uninstall codex --local --cwd PATH [--full --consent-full] [--port PORT]";
@@ -118,7 +118,7 @@ async function missingInstallation(argv: string[]): Promise<string | null> {
   if (installed && (!global || installed.registrations.some(value => value.registeredWorkspace === input.workspace))) return null;
   const absent = `No ${vendor} hooks are installed for this project.`;
   if (process.platform === "win32") return `${absent} Session capture is not available on Windows.`;
-  return `${absent} Add them with:\n  ${IS_PACKAGED_RUNTIME ? "runphantom" : "bun x runphantom-dev"} hooks install ${vendor} --${input.scope} --cwd '${input.workspace.replace(/'/g, "'\\''")}'`;
+  return `${absent} Add them with:\n  ${PROGRAM} hooks install ${vendor} --${input.scope} --cwd '${input.workspace.replace(/'/g, "'\\''")}'`;
 }
 export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter): Promise<number> {
   if (["-h", "--help", "help"].includes(argv[0])) { console.log(HOOKS_USAGE); return 0; }

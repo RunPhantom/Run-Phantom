@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { callsFromSnapshot, changingPaths } from "../../../../src/evaluations/calls-from-snapshot";
 import { EVALUATION_LIMITS as L, normalizeEvaluationInput, type Dataset, type DatasetCase, type DatasetCaseDraft, type DatasetRevision, type Rule, type Snapshot } from "../../../../src/evaluations/protocol";
+import { runReviewApi } from "../../api/run-review";
 import { suggestChecks } from "../../../../src/evaluations/suggest-checks";
 import { evaluationsApi } from "../../api/evaluations";
 import { checksApi } from "../../api/evaluations-a";
@@ -68,8 +69,17 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
 
   const linkedStep = linked?.toolSpanId && runId === linked.runId ? snapshot?.tools.filter(tool => tool.spanId === linked.toolSpanId) ?? null : null;
   const linkedTool = linkedStep?.length === 1 && linkedStep[0].name !== "Unavailable" ? linkedStep[0].name : null;
-  const suggestions = useMemo(() => snapshot ? suggestChecks(snapshot, compared, linkedTool) : [], [snapshot, compared, linkedTool]);
-  const settled = !runId || evidence.isError || !!snapshot && !goodRuns.isLoading && !goodSnapshot.isLoading;
+  // Where the trace alone suggests nothing, what a review found is the first check.
+  const reviewed = useQuery({ queryKey: ["run-review", "case-checks", runId], enabled: !saved && !!runId && !linked!.toolSpanId, retry: false, gcTime: 0, queryFn: ({ signal }) => runReviewApi.review(runId, signal) });
+  const suggestions = useMemo(() => {
+    if (!snapshot) return [];
+    const own = suggestChecks(snapshot, compared, linkedTool);
+    if (own.some(item => item.selected)) return own;
+    const found = (reviewed.data?.findings ?? []).flatMap(item => item.level === "problem" && item.check && !item.check.usesJudge ? item.check.rules.map(rule => ({ rule, selected: true, why: `${item.title}.` })) : []);
+    const isIn = (list: typeof own, rule: Rule) => list.some(other => JSON.stringify(other.rule) === JSON.stringify(rule));
+    return [...found.filter((item, index) => !isIn(found.slice(0, index), item.rule)), ...own.filter(item => !isIn(found, item.rule))];
+  }, [snapshot, compared, linkedTool, reviewed.data]);
+  const settled = !runId || evidence.isError || !!snapshot && !goodRuns.isLoading && !goodSnapshot.isLoading && !reviewed.isLoading;
   const automatic = useMemo(() => settled ? suggestions.filter(item => item.selected).slice(0, L.MAX_RULES).map((item, index): Check => ({ id: `auto-${index}-${item.rule.kind}`, rule: item.rule })) : [], [settled, suggestions]);
   const checks = edited ?? automatic, reads = checks.map(check => readCheck(check.rule, check.saved)), ready = reads.flatMap(read => read.ok ? [read.rule] : []);
   const facts = useMemo(() => ({ ...runFacts(snapshot, compared), expectedAnswer: answer }), [snapshot, compared, answer]);

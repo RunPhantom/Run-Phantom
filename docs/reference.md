@@ -47,9 +47,9 @@ runphantom --help       # All commands and settings
 runphantom serve        # Run in the foreground
 runphantom status       # Is it running?
 runphantom stop         # Stop it
-runphantom setup        # Set up supported coding agents
+runphantom setup        # Add skills, MCP tools and hooks to the coding agents on this computer
 runphantom connect --file=/path/to/agent/.env   # Write the trace address to a file
-runphantom runs         # List, read and compare captured runs
+runphantom runs         # List, read, review and compare captured runs
 runphantom eval --help  # Datasets, fixes and the release gate
 runphantom mcp          # MCP server over standard input and output
 ```

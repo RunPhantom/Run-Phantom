@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { manageCodexHooks } from "../src/coding-hooks/codex-install";
+import { PROGRAM } from "../src/source-paths";
 
 const entry = path.resolve(import.meta.dir, "../src/index.ts");
 let home: string;
@@ -54,7 +55,7 @@ test("doctor before any install says the hooks are not installed", async () => {
   expect(result.status).toBe(64);
   expect(result.error).toContain("No claude hooks are installed for this project.");
   expect(result.error).not.toContain("ENOENT");
-  expect(result.error).toContain(process.platform === "win32" ? "not available on Windows" : `bun x runphantom-dev hooks install claude --global --cwd '${home}'`);
+  expect(result.error).toContain(process.platform === "win32" ? "not available on Windows" : `${PROGRAM} hooks install claude --global --cwd '${home}'`);
 });
 
 test("doctor keeps the original error when the database cannot be opened", async () => {

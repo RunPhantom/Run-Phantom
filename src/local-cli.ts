@@ -11,7 +11,7 @@ import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
-import { SOURCE_ENTRY } from "./source-paths";
+import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
 import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
@@ -23,7 +23,7 @@ const MAX_PORT = 65535;
 const PORT_ENV = "RUNPHANTOM_PORT";
 const BIND_HOST_ENV = "RUNPHANTOM_BIND_HOST";
 const DEFAULT_BIND_HOST = RUNPHANTOM_BIND_HOST;
-const STOP_COMMAND = IS_PACKAGED_RUNTIME ? "runphantom stop" : "bun x runphantom-dev stop";
+const STOP_COMMAND = `${PROGRAM} stop`;
 
 /** An expected failure whose message is all the user needs, so it is printed without a stack. */
 class CliError extends Error {
@@ -53,7 +53,7 @@ function printRunPhantomAccess(port: number, opts: { pid?: number | null; logs?:
   const style = (code: number, text: string) => process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
   console.log("");
   console.log(`${style(36, "Run Phantom:")} ${style(4, `http://localhost:${port}`)}`);
-  if (opts.pid) console.log(style(2, "Stop: runphantom stop"));
+  if (opts.pid) console.log(style(2, `Stop: ${STOP_COMMAND}`));
   if (opts.logs) console.log(style(2, `Logs: ${LOG_PATH}`));
   console.log("");
   console.log("env");
@@ -185,7 +185,7 @@ async function requireChosenDatabase(port: number): Promise<void> {
   throw new Error(`Run Phantom is already running on :${port}, but it does not use ${database}. Stop it with \`${STOP_COMMAND}\` first. To run both, set ${PORT_ENV} to a free port as well.`);
 }
 
-async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
+async function ensureDaemonRunning(withoutKeys = false): Promise<EnsureDaemonResult> {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 
   const requestedPort = getConfiguredPort();
@@ -212,10 +212,12 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
   const childArgs = IS_PACKAGED_RUNTIME
     ? ["serve"]
     : [SOURCE_ENTRY, "serve"];
+  const env: NodeJS.ProcessEnv = { ...process.env, [PORT_ENV]: String(port), [LAUNCHED_ENV]: "1" };
+  if (withoutKeys) for (const { envVars } of Object.values((await import("./secret-store")).SECRET_DEFS)) for (const name of envVars) delete env[name];
   const child = spawn(process.execPath, childArgs, {
     detached: true,
     stdio: ["ignore", logFd, logFd],
-    env: { ...process.env, [PORT_ENV]: String(port), [LAUNCHED_ENV]: "1" },
+    env,
   });
   let failure: string | undefined, exitCode = 0, idle = 0;
   // Unhandled, the async 'error' event would abort the launcher with a bare stack.
@@ -269,11 +271,14 @@ function forgetDaemon(pid: number | undefined): void {
   try { fs.unlinkSync(PORT_PATH); } catch {}
 }
 
-async function cmdStart(): Promise<number> {
+async function cmdStart(args: string[]): Promise<number> {
+  const unknown = args.find(arg => arg !== "--without-keys");
+  if (unknown) { console.error(`unknown flag: ${unknown}`); return 64; }
   try {
-    const result = await ensureDaemonRunning();
+    const result = await ensureDaemonRunning(args.includes("--without-keys"));
     printPortFallback(result.requestedPort, result.port);
     printRunPhantomAccess(result.port, { pid: result.pid, logs: !result.alreadyRunning || Boolean(result.pid) });
+    if (result.alreadyRunning && args.length) console.log("It was running before, so --without-keys changed nothing: it keeps the API keys that it has.");
     return 0;
   } catch (err) {
     console.error((err as Error).message);
@@ -467,10 +472,12 @@ async function cmdConnect(args: string[]): Promise<number> {
   let force = false;
   let envFile: string | null = null;
   let printOnly = false;
+  let part: string | null = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--force") force = true;
     else if (a === "--print") printOnly = true;
+    else if (/^--print=(guide|typescript|python)$/.test(a)) part = a.slice("--print=".length);
     else if (a === "--file") envFile = args[++i] ?? null;
     else if (a.startsWith("--file=")) envFile = a.slice("--file=".length);
     else if (a === "--help" || a === "-h") {
@@ -478,6 +485,7 @@ async function cmdConnect(args: string[]): Promise<number> {
 
 USAGE
     runphantom connect [--file=PATH] [--force] [--print]
+    runphantom connect --print=guide|typescript|python
 
 WHAT IT DOES
     1. Writes OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:<port>/v1/traces into ./.env
@@ -491,12 +499,27 @@ FLAGS
                   points elsewhere. Without this, setup bails on a conflict.
     --print       Don't modify any file; just print the export line and
                   skip start/open. Useful for shells that don't read .env.
+    --print=guide Print the guide that a coding agent follows to connect a project.
+    --print=typescript, --print=python
+                  Print a helper without dependencies that sends the steps of an agent.
 `);
       return 0;
     } else {
       console.error(`unknown flag: ${a}`);
       return 64;
     }
+  }
+
+  if (part === "guide") {
+    const guide = (await (await import("./init-skills")).getSkillFiles()).find(file => file.sourceName === "instrument-agent")!.content;
+    const program = `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
+    console.log(guide.replaceAll("`runphantom ", () => `\`${program} `));
+    return 0;
+  }
+  if (part) {
+    const { pythonSnippet, typescriptSnippet } = await import("./connect-helper");
+    console.log(part === "python" ? pythonSnippet() : typescriptSnippet());
+    return 0;
   }
 
   let selection: RunPhantomPortSelection;
@@ -676,6 +699,7 @@ DAEMON
 RUNS
     runphantom runs                  List captured runs. Add --failed, --search TEXT or --since 12h.
     runphantom runs show last-failed Show the steps of a run and why it failed.
+    runphantom runs review RUN       Look for known problems in a run, without a model.
     runphantom runs compare RUN RUN  Show what differs between two runs.
 
 TEAM
@@ -781,7 +805,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
     case "connect":
       return cmdConnect(rest);
     case "start":
-      return cmdStart();
+      return cmdStart(rest);
     case "stop":
       return cmdStop();
     case "reset":

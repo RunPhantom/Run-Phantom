@@ -1,12 +1,14 @@
 import {
   cancel,
+  confirm,
   intro,
   isCancel,
   outro,
   select,
 } from "@clack/prompts";
 import type { Readable, Writable } from "node:stream";
-import { getSupportedInstallAgents } from "./detect";
+import { installedAgents } from "./detect";
+import { IS_PACKAGED_RUNTIME } from "../version";
 import { buildInstallPlan } from "./plan";
 import type {
   InstallPlan,
@@ -23,6 +25,7 @@ export interface InstallWizardResult {
   plan: InstallPlan;
   skipped?: boolean;
   scope: InstallScope;
+  startAtLogin?: boolean;
 }
 
 function promptOptions(opts: InstallWizardOptions): { input?: Readable; output?: Writable } {
@@ -52,7 +55,7 @@ export async function runInstallWizard(
       {
         value: "default",
         label: "Default",
-        hint: "installs skills and MCP globally",
+        hint: "adds skills, MCP tools and session hooks for all projects",
       },
       {
         value: "customise",
@@ -92,12 +95,9 @@ export async function runInstallWizard(
     scope = "local";
   }
 
-  const agents = getSupportedInstallAgents({
-    scope,
-    cwd: opts.cwd,
-  })
-    .filter((agent) => agent.supportsSkills && agent.supportsMcp)
-    .map((agent) => agent.agent);
+  const startAtLogin = IS_PACKAGED_RUNTIME && await confirm({ message: "Start Run Phantom each time you log in?", initialValue: false, ...io });
+  if (isCancel(startAtLogin)) abort(opts);
+  const agents = await installedAgents({ scope, cwd: opts.cwd });
 
   const plan = buildInstallPlan({
     agents,
@@ -105,5 +105,5 @@ export async function runInstallWizard(
     cwd: opts.cwd,
   });
   outro("Setting up Run Phantom.", io);
-  return { plan, scope };
+  return { plan, scope, startAtLogin };
 }

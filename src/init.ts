@@ -4,10 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import tty from "node:tty";
 import { applyInstallPlan, mcpCleanupWarnings } from "./install/apply";
-import { getSupportedInstallAgents } from "./install/detect";
+import { agentLabel, installedAgents } from "./install/detect";
 import { buildInstallPlan } from "./install/plan";
 import { runInstallWizard } from "./install/wizard";
-import type { InstallAgentId, InstallScope } from "./install/types";
+import type { InstallScope } from "./install/types";
 import { enableRunPhantomStartup, type RunPhantomStartupCommand } from "./runphantom-startup";
 import { SOURCE_ENTRY } from "./source-paths";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
@@ -21,6 +21,7 @@ interface ParsedArgs {
   explicit: boolean;
   hookCaptureMode: "metadata" | "full";
   hookFullConsent: boolean;
+  startAtLogin: boolean;
 }
 
 class UsageError extends Error {}
@@ -35,12 +36,14 @@ function parseArgs(argv: string[]): ParsedArgs {
     explicit: argv.length > 0,
     hookCaptureMode: "metadata",
     hookFullConsent: false,
+    startAtLogin: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--full") out.hookCaptureMode = "full";
     else if (arg === "--consent-full") out.hookFullConsent = true;
+    else if (arg === "--start-at-login") out.startAtLogin = true;
     else if (arg === "--global") out.scope = "global";
     else if (arg === "--local") out.scope = "local";
     else if (arg.startsWith("--scope=")) out.scope = parseScope(arg.slice("--scope=".length));
@@ -92,23 +95,19 @@ USAGE
     runphantom setup --local
 
 WHAT IT INSTALLS
-    Run Phantom commands, skills, and MCP server. These are installed
-    together; there is no partial setup mode.
+    Skills, an MCP server entry and, for Claude Code and Cursor, session hooks.
+    Only for the coding agents that it finds on this computer. It says what it
+    added for each of them.
 
 FLAGS
     --global          Install for every project on this machine (default)
     --local           Install only for --cwd / current project
     --scope=<scope>   global | local
     --cwd=<dir>       Project directory for local installs (default: cwd)
+    --start-at-login  Start Run Phantom each time you log in (default: no)
     --full --consent-full  Explicit local consent to retained redacted bodies
     --bin-path=<p>    Override the runphantom binary path used by MCP entries
 `);
-}
-
-function setupAgents(scope: InstallScope, cwd: string): InstallAgentId[] {
-  return getSupportedInstallAgents({ scope, cwd })
-    .filter((agent) => agent.supportsSkills && agent.supportsMcp)
-    .map((agent) => agent.agent);
 }
 
 function summarizeInstall(): string {
@@ -134,11 +133,12 @@ function runPhantomCommand(args: string[]): RunPhantomStartupCommand {
 }
 
 function configureStartup(args: ParsedArgs): void {
-  if (!shouldConfigureStartup(args)) return;
-  if (!IS_PACKAGED_RUNTIME) return;
+  if (!args.startAtLogin || !shouldConfigureStartup(args)) return;
+  if (!IS_PACKAGED_RUNTIME) { console.warn("setup: only the installed command can start at login. See Install in the README."); return; }
   try {
     const result = enableRunPhantomStartup({ command: runPhantomCommand(["serve"]) });
-    if (!result.ok) console.warn(`setup: ${result.message}`);
+    if (result.ok) console.log(`${result.message} ${result.file}`);
+    else console.warn(`setup: ${result.message}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn(`setup: failed to configure Run Phantom startup: ${message}`);
@@ -174,13 +174,14 @@ const hooksLine = (agent: string, args: ParsedArgs): string => `${agent}: its ne
 async function finishSetup(args: ParsedArgs, result: Awaited<ReturnType<typeof applyInstallPlan>>): Promise<number> {
   warnMcpCleanupFailures(result);
   const success = installSucceeded(result);
+  for (const { agent, mcp, skillsInstalled } of result.items) if (mcp.success) console.log(`${agentLabel(agent)}: ${skillsInstalled.length} skills, and the MCP server in ${mcp.path}`);
   if (success && shouldStartRunPhantom(args)) {
     configureStartup(args);
     const startCode = openRunPhantom();
     if (startCode !== 0) return startCode;
   }
   if (success && !args.registryFile && !args.bundleRoot) {
-    try {
+    if (result.items.some(item => item.agent === "claude-code")) try {
       await manageClaudeHooks({ action: "install", scope: args.scope ?? "global", workspace: fs.realpathSync(args.cwd), captureMode: args.hookCaptureMode, fullConsent: args.hookFullConsent });
       console.log(hooksLine("Claude Code", args));
     } catch (error) { console.error("setup: Claude hook configuration failed:", error instanceof Error ? error.message : "unavailable"); return 1; }
@@ -215,9 +216,10 @@ export async function cmdSetup(argv: string[]): Promise<number> {
 
   try {
     if (!args.explicit && interactive) {
-      const { plan, skipped } = await runInstallWizard({ cwd: args.cwd, input: ttyInput ?? undefined });
+      const { plan, skipped, startAtLogin } = await runInstallWizard({ cwd: args.cwd, input: ttyInput ?? undefined });
       if (skipped) return 0;
       args.scope = plan.items[0]?.scope ?? args.scope;
+      args.startAtLogin = startAtLogin === true;
       const result = await applyInstallPlan(plan, {
         binPath: args.binPath ?? undefined,
         registryFile: args.registryFile ?? undefined,
@@ -228,9 +230,9 @@ export async function cmdSetup(argv: string[]): Promise<number> {
     }
 
     const scope = args.scope ?? "global";
-    const agents = setupAgents(scope, args.cwd);
+    const agents = await installedAgents({ scope, cwd: args.cwd });
     if (agents.length === 0) {
-      console.error("setup: no approved coding agents support both skills and MCP for this scope.");
+      console.error("setup: none of the supported coding agents was found on this computer: Claude Code, Codex, Cursor, OpenCode or Windsurf.");
       return 64;
     }
 

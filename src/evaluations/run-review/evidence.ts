@@ -9,7 +9,7 @@ import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
-import { readExchange, unwrapResult, type Exchange } from "./conversation";
+import { readExchange, readTools, unwrapResult, type Exchange } from "./conversation";
 import { canonical } from "./canonical";
 import { partialFailure, reportedFailure, type Failure, type PartialFailure } from "./outcome";
 
@@ -163,6 +163,9 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     const seen = new Set([spanId]);
     for (let parent = byId.get(spanId)?.parent_span_id; parent && !seen.has(parent); parent = byId.get(parent)?.parent_span_id) { seen.add(parent); yield parent; }
   };
+  // Many SDKs record no tools with a model call. The agent step around it can list them.
+  const listed = new Map<string, ReturnType<typeof readTools>>(), listOf = (spanId: string) => listed.get(spanId) ?? listed.set(spanId, readTools(attributesOf(byId.get(spanId)!))).get(spanId)!;
+  for (const call of modelCalls) if (!call.exchange.tools.length) for (const parent of above(call.spanId)) if (byId.has(parent) && listOf(parent).length) { call.exchange.tools = listOf(parent); break; }
   const inner = new Set(modelCalls.flatMap(call => [...above(call.spanId)]));
   for (const call of modelCalls) if (inner.has(call.spanId)) call.outer = true;
   const unasked = unreadable.modelCalls ? [] : findUnasked(modelCalls, calls, ids);
@@ -218,8 +221,8 @@ function mergeSteps(steps: readonly ReviewCall[]): void {
   }
 }
 
-/** What the IDs of one model provider have in common, such as `call_` and 29 characters. */
-const kindOfId = (id: string) => `${/^[a-z]+(?:[_-][a-z]+)*[_-]/i.exec(id)?.[0] ?? ""} ${/^\D*\d{1,6}$/.test(id) ? "counted" : id.length}`;
+/** What the IDs of one model provider have in common, such as `call_` and 29 characters. Code makes UUIDs as well, so they say nothing. */
+const kindOfId = (id: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-/i.test(id) ? null : `${/^[a-z]+(?:[_-][a-z]+)*[_-]/i.exec(id)?.[0] ?? ""} ${/^\D*\d{1,6}$/.test(id) ? "counted" : id.length}`;
 /**
  * Tool steps that a model must have asked for, although no recorded model call did. A step that code started, or that a second
  * tracing library copied, has another kind of ID. Where a recorded output may have lost its requests, nothing is concluded. A
@@ -231,10 +234,18 @@ function findUnasked(modelCalls: readonly ModelCall[], calls: readonly ReviewCal
   if (modelCalls.some(({ exchange }) => !exchange.output.length)) return [];
   const asked = new Set(requests.flat().map(request => request.id)), matched = [...asked].filter(id => ran.has(id));
   // The tool did run for this request, under an ID that the output does not have.
-  const kinds = new Set(matched.map(kindOfId)), otherId = new Set(requests.flat().flatMap(request => ran.has(request.id) ? [] : [request.name]));
+  const kinds = new Set(matched.map(kindOfId)), beside = new Set<string>(), otherId = new Set(requests.flat().flatMap(request => ran.has(request.id) ? [] : [request.name]));
+  // A later input shows two requests side by side, of which the output kept only one.
+  for (const { exchange } of modelCalls) {
+    let group: string[] = [];
+    for (const part of [...exchange.input ?? [], null]) {
+      if (part?.type === "request") group.push(idOf(part.key));
+      else { if (group.some(id => asked.has(id))) for (const id of group) beside.add(id); group = []; }
+    }
+  }
   return own.filter(call => {
-    const id = ids.get(call)!, { startedAt } = call;
-    if (startedAt === null || asked.has(id) || !kinds.has(kindOfId(id)) || otherId.has(call.name)) return false;
+    const id = ids.get(call)!, kind = kindOfId(id), { startedAt } = call;
+    if (startedAt === null || kind === null || asked.has(id) || beside.has(id) || !kinds.has(kind) || otherId.has(call.name)) return false;
     const earlier = modelCalls.flatMap((model, index) => model.startedAt !== null && model.startedAt < startedAt ? [{ ...model, asks: requests[index].length > 0, at: model.startedAt }] : []);
     // Some libraries record the text of a streamed answer and not the request beside it.
     if (!earlier.reduce<(typeof earlier)[number] | null>((last, model) => last && last.at > model.at ? last : model, null)?.asks) return false;

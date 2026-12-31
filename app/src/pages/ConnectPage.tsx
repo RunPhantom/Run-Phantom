@@ -6,11 +6,11 @@ import { isConnectTab, type ConnectTabId } from "../components/connect/connect-s
 export function ConnectPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab: ConnectTabId = isConnectTab(requested) ? requested : "typescript";
+  const tab: ConnectTabId = isConnectTab(requested) ? requested : "agent";
   const setTab = (next: ConnectTabId) => {
     setParams(current => {
       const updated = new URLSearchParams(current);
-      if (next === "typescript") updated.delete("tab"); else updated.set("tab", next);
+      if (next === "agent") updated.delete("tab"); else updated.set("tab", next);
       return updated;
     }, { replace: true });
   };

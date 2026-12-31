@@ -127,7 +127,7 @@ import {
 } from "./claude-ask-user-question";
 import { createViewingRegistry } from "./viewing-registry";
 import { createLocalOriginGuard, isAllowedRunPhantomOrigin, parseAllowedOriginsEnv } from "./local-origin-guard";
-import { hostnameOnly, isAllowedRemoteAddress, parseAllowedHostsEnv, parseAllowedSourceIpsEnv } from "./local-access";
+import { hostnameOnly, isAllowedRemoteAddress, isLoopbackRemoteAddress, parseAllowedHostsEnv, parseAllowedSourceIpsEnv } from "./local-access";
 import {
   createAnnotation,
   deleteAnnotation,
@@ -138,6 +138,7 @@ import {
   type AnnotationSource,
 } from "./annotations";
 import { replayDefaultDemoTraces } from "./demo-traces";
+import { SOURCE_ROOT } from "./source-paths";
 import { IS_PACKAGED_RUNTIME } from "./version";
 import { createVerificationService } from "./verification/service";
 import { createVerificationRouter, verifyVerificationChangeRequest } from "./verification/router";
@@ -1343,8 +1344,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.use("/api/evaluations", createEvaluationRouter(evaluations, { service: evidenceImports, owner: evidenceOwner }, extensions));
 
   // Health check endpoint — used by SDKs to auto-detect a running debugger
-  app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source" });
+  app.get("/health", (req, res) => {
+    // The app shows commands with this folder in them. Another computer has no use for it.
+    const folder = !IS_PACKAGED_RUNTIME && isLoopbackRemoteAddress(req.socket.remoteAddress) ? { folder: SOURCE_ROOT } : {};
+    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source", ...folder });
   });
 
   app.get("/demo-chat", (_req, res) => {

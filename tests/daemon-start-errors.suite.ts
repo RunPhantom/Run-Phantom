@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { acquireCodingHookOwner } from "../src/coding-hooks/owner";
 import { holdDatabase, processAlive } from "../src/daemon-process";
+import { PROGRAM } from "../src/source-paths";
 import { childWaitMs } from "./helpers/state-wait";
 import { freePort } from "./helpers/free-port";
 
@@ -97,9 +98,39 @@ test("a second daemon on the same database is refused in one plain sentence", as
   const second = await run(["serve"], { RUNPHANTOM_PORT: String(await freePort()) });
   expect(second.status).toBe(1);
   expect(second.stderr.trim().split("\n")).toEqual([
-    `Another Run Phantom daemon is already using ${database()}; stop it with \`bun x runphantom-dev stop\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`,
+    `Another Run Phantom daemon is already using ${database()}; stop it with \`${PROGRAM} stop\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`,
   ]);
   expect(await healthyPid(port)).not.toBeNull();
+}, TEST_TIMEOUT_MS);
+
+/** The setup text for coding agents names the folder, because their shell may stand in a project that has its own `src/index.ts`. */
+test("the printed commands start Run Phantom from a project with the same file name, without a key from the shell", async () => {
+  const project = path.join(profile, "their project"), port = await freePort();
+  mkdirSync(path.join(project, "src"), { recursive: true });
+  writeFileSync(path.join(project, "src/index.ts"), 'console.log("THEIR PROGRAM RAN");');
+  writeFileSync(path.join(project, ".env"), "ANTHROPIC_API_KEY=of-the-project\n");
+  const inProject = async (args: string[]) => {
+    const child = Bun.spawn([process.execPath, `--cwd=${path.resolve(import.meta.dir, "..")}`, "src/index.ts", ...args], { cwd: project, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: "", RUNPHANTOM_PORT: String(port), OPENAI_API_KEY: "of-the-shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9", NO_PROXY: "", no_proxy: "" } });
+    const [status, out, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { status, out: out + error };
+  };
+  const started = await inProject(["start", "--without-keys"]);
+  expect(started.out).not.toContain("THEIR PROGRAM RAN");
+  expect([started.status, started.out.includes(`Stop: ${PROGRAM} stop`)]).toEqual([0, true]);
+  detached.push((await healthyPid(port))!);
+  const { keys } = await (await fetch(`http://127.0.0.1:${port}/api/secrets`)).json() as { keys: Record<string, { configured: boolean }> };
+  expect(Object.keys(keys).length).toBeGreaterThan(1);
+  expect(Object.entries(keys).filter(([, key]) => key.configured)).toEqual([]);
+  expect((await inProject(["start", "--without-keys"])).out).toContain("--without-keys changed nothing");
+  expect((await inProject(["start"])).out).not.toContain("--without-keys");
+  expect((await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { folder?: string }).folder).toBe(path.resolve(import.meta.dir, ".."));
+  const guide = await inProject(["connect", "--print=guide"]);
+  expect(guide.status).toBe(0);
+  expect(PROGRAM).toBe(`bun --cwd="${path.resolve(import.meta.dir, "..")}" src/index.ts`);
+  expect(guide.out).toContain(`\`RUNPHANTOM_PORT=${port} ${PROGRAM} runs review <id>\``);
+  expect(guide.out).not.toContain("`runphantom ");
+  expect((await inProject(["start", "--without-key"])).out).toContain("unknown flag: --without-key");
 }, TEST_TIMEOUT_MS);
 
 test("a start with another database is refused instead of using the one that is already open", async () => {
@@ -109,7 +140,7 @@ test("a start with another database is refused instead of using the one that is 
   detached.push(pid);
   const second = await run(["start"], { ...env, RUNPHANTOM_DB_PATH: database("other.db") });
   expect([second.status, second.stdout]).toEqual([1, ""]);
-  expect(second.stderr.trim()).toBe(`Run Phantom is already running on :${port}, but it does not use ${database("other.db")}. Stop it with \`bun x runphantom-dev stop\` first. To run both, set RUNPHANTOM_PORT to a free port as well.`);
+  expect(second.stderr.trim()).toBe(`Run Phantom is already running on :${port}, but it does not use ${database("other.db")}. Stop it with \`${PROGRAM} stop\` first. To run both, set RUNPHANTOM_PORT to a free port as well.`);
   expect([existsSync(database("other.db")), recorded()]).toEqual([false, [String(pid), String(port)]]);
   expect((await run(["start"], env)).status).toBe(0);
 }, TEST_TIMEOUT_MS);

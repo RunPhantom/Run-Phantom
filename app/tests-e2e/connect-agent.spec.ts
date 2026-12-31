@@ -1,5 +1,9 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 async function modKey(page: Page): Promise<"Meta" | "Control"> {
   return await page.evaluate(() => {
@@ -28,9 +32,13 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
   await expect(page.locator("[data-otlp-snippet]")).toHaveText(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`);
   await page.getByRole("button", { name: "Copy endpoint URL", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint);
-  await expect(page.locator("[data-connect-example]")).toContainText("--provider openai --model gpt-5.4-nano");
+  await expect(page.locator("[data-connect-prompt]")).toContainText(`Run Phantom already runs at http://127.0.0.1:${runPhantom.port}. Do not install`);
+  await page.getByRole("button", { name: "Copy setup text", exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("connect --print=guide");
 
   const tabs = page.getByRole("tablist", { name: "Ways to connect" });
+  await tabs.getByRole("tab", { name: "TypeScript / Node", exact: true }).click();
+  await expect(page.locator("[data-connect-example]")).toContainText("--provider openai --model gpt-5.4-nano");
   await tabs.getByRole("tab", { name: "curl", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=curl$/);
   await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", await tabs.getByRole("tab", { name: "curl", exact: true }).getAttribute("id") ?? "");
@@ -41,17 +49,17 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
 
   await tabs.getByRole("tab", { name: "curl", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(tabs.getByRole("tab", { name: "Coding agents", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(tabs.getByRole("tab", { name: "Coding agents", exact: true })).toBeFocused();
+  await expect(tabs.getByRole("tab", { name: "Record coding agents", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.getByRole("tab", { name: "Record coding agents", exact: true })).toBeFocused();
   const panel = page.getByRole("tabpanel");
-  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun x runphantom-dev hooks install claude`);
+  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${ROOT}" src/index.ts hooks install claude`);
   await expect(panel).toContainText(`hooks install codex`);
   await expect(panel).toContainText(`--port ${runPhantom.port}`);
-  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun x runphantom-dev setup --global`);
+  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${ROOT}" src/index.ts setup --global`);
   await expect(panel).toContainText("/instrument-agent");
 
   await page.reload();
-  await expect(tabs.getByRole("tab", { name: "Coding agents", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.getByRole("tab", { name: "Record coding agents", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("a test span goes through the OTLP route and arrives live as a run", async ({ page, runPhantom }) => {
@@ -119,7 +127,7 @@ test("commands wait for the real port instead of assuming the default one", asyn
   await expect(page.getByText("Could not read the local service port", { exact: false })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("[data-otlp-snippet]")).toHaveText("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:<port>/v1/traces");
   const panel = page.getByRole("tabpanel");
-  await expect(panel).toContainText("RUNPHANTOM_PORT=<port> bun x runphantom-dev hooks install claude");
+  await expect(panel).toContainText('RUNPHANTOM_PORT=<port> bun --cwd="/path/to/Run-Phantom" src/index.ts hooks install claude');
   await expect(panel).toContainText("--port <port>");
   await expect(page.getByRole("button", { name: "Copy Claude Code command: Port unknown" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Copy endpoint URL" })).toBeDisabled();
@@ -180,7 +188,7 @@ test("a deep-linked tab is scrolled into view on a phone", async ({ browser, run
   try {
     await page.goto(`${runPhantom.url}/connect?tab=coding-agents`);
     const list = page.getByRole("tablist", { name: "Ways to connect" });
-    const selected = list.getByRole("tab", { name: "Coding agents", exact: true });
+    const selected = list.getByRole("tab", { name: "Record coding agents", exact: true });
     await expect(selected).toHaveAttribute("aria-selected", "true", { timeout: 10_000 });
     await expect.poll(async () => {
       const [tab, frame] = await Promise.all([selected.boundingBox(), list.boundingBox()]);

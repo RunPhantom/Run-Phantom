@@ -329,6 +329,14 @@ describe("claims", () => {
     captureScene({ id: "resumed", tools, history: [{ role: "assistant", parts: [request] }, { role: "tool", parts: [answer] }], steps: [find] });
     getDrizzleDb().$client.exec("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'late',run_id,parent_span_id,'execute_tool get_item',span_type,status,start_time_ms+1,end_time_ms+1,json_set(attributes,'$.\"gen_ai.tool.call.id\"','call-9','$.\"gen_ai.tool.name\"','get_item') FROM spans WHERE run_id='resumed' AND id='tool-0'"); expect(read("resumed")).not.toContain(missing);
   });
+  test("the tools may be listed on the agent step, as SDKs often leave them out of a model call", () => {
+    const reply = "I've cancelled your order.", list = (id: string, tools: string[]) => getDrizzleDb().$client.query("UPDATE spans SET attributes=? WHERE run_id=? AND id='root'").run(JSON.stringify({ "gen_ai.tool.definitions": JSON.stringify(tools.map(name => ({ type: "function", name }))) }), id);
+    const read = (id: string) => reviewFacts(loadReviewEvidence(id, LATER));
+    captureScene({ id: "listed", reply }); expect(problems(read("listed"))).toEqual([]); expect(area(read("listed"), "claims").text).toContain("does not list the agent’s tools");
+    list("listed", ["find_order", "cancel_order"]); expect(problems(read("listed"))).toEqual(["The reply says it was done, but cancel_order was never called"]);
+    // What a model call lists itself is more exact.
+    captureScene({ id: "own", reply, tools: ["find_order"] }); list("own", ["cancel_order"]); expect(problems(read("own"))).toEqual([]);
+  });
   test("a request that the trace shows in another way is no missing model call", () => {
     const missing = "A model call is missing from this run", tools = ["find_item", "get_item"], db = getDrizzleDb().$client, read = (id: string) => problems(reviewFacts(loadReviewEvidence(id, LATER)));
     const find = { tool: "find_item", args: { name: "agarose" }, result: item }, look = { tool: "get_item", args: { id: "SK-2214" }, result: item };
@@ -344,6 +352,11 @@ describe("claims", () => {
     for (const [index, own] of ["0f8fad5b-d9cb-469f-a165-70867728950e", "srvtoolu_01A09q90qw90lq917835lq9", "copy-of-1"].entries()) {
       const id = `own-${index}`; capture(id); db.query("DELETE FROM spans WHERE run_id=? AND id='ask-1'").run(id); set(id, "tool-1", "gen_ai.tool.call.id", own); expect([own, read(id)]).toEqual([own, []]);
     }
+    const ids = ["7c9e6679-7425-40de-944b-e07fc1f90ae7", "0f8fad5b-d9cb-469f-a165-70867728950e"];
+    capture("uuid"); for (const [index, own] of ids.entries()) { set("uuid", `tool-${index}`, "gen_ai.tool.call.id", own); }
+    set("uuid", "ask-0", "gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: ids[0], name: "find_item", arguments: {} }] }])); db.exec("DELETE FROM spans WHERE run_id='uuid' AND id='ask-1'"); expect(read("uuid")).not.toContain(missing);
+    // The output kept one of two requests, and the next input shows both.
+    captureScene({ id: "two", tools, steps: [{ ...find, group: 1 }, { ...look, group: 1 }] }); set("two", "ask-0", "gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "call-0", name: "find_item", arguments: {} }] }])); expect(read("two")).not.toContain(missing);
     // The step runs after an approval, and only a small call for a title came before it.
     capture("title"); set("title", "ask-0", "gen_ai.tool.definitions", "[]"); db.exec("DELETE FROM spans WHERE run_id='title' AND id='ask-1'"); expect(read("title")).not.toContain(missing);
   });

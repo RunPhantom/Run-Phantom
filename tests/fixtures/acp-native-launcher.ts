@@ -10,7 +10,8 @@ const compilerLimits: AcpCompilerLimits = { runMs: 15_000, confirmationMs: 2_000
 
 /** Actual native close is separate from signal acceptance. The owner survives failed setup. */
 export function ownAcpCompiler(directory: string) {
-  const identity = lstatSync(directory), admitted = performance.now();
+  // Two Windows file IDs next to each other are the same number without bigint.
+  const identity = lstatSync(directory, { bigint: true }), admitted = performance.now();
   if (!identity.isDirectory() || identity.isSymbolicLink()) throw new Error("Controlled ACP compiler directory unavailable");
   let launched: AcpCompilerLaunch | undefined, observed: AcpCompilerClose | undefined;
   let attempted = false, removed = false, terminalConfirmed = false, primaryError: unknown, killAccepted: boolean | null = null;
@@ -25,11 +26,11 @@ export function ownAcpCompiler(directory: string) {
     try { process.kill(process.platform === "win32" ? pid : -pid, 0); return false; }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") { terminalConfirmed = true; return true; } secondary(error); return false; }
   };
-  const ownership = () => ({ directory, device: identity.dev, inode: identity.ino, pid: launched?.child.pid ?? null,
+  const ownership = () => ({ directory, device: String(identity.dev), inode: String(identity.ino), pid: launched?.child.pid ?? null,
     scope: process.platform === "win32" ? "direct-child-and-pipes" : "owned-posix-group", closeObserved: !!observed,
     terminalConfirmed: absent(), removed, killAccepted, secondaryErrorCount: secondaryErrors.length });
   const retain = () => { try {
-    const current = lstatSync(directory);
+    const current = lstatSync(directory, { bigint: true });
     if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Controlled ACP compiler directory identity changed");
     writeFileSync(path.join(directory, "compiler-ownership.json"), JSON.stringify(ownership()) + "\n", { mode: 0o600 });
   } catch (error) { secondary(error); } };
@@ -68,7 +69,7 @@ export function ownAcpCompiler(directory: string) {
     if (removed) return ownership();
     if (!absent()) { retain(); return ownership(); }
     try {
-      const current = lstatSync(directory);
+      const current = lstatSync(directory, { bigint: true });
       if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Controlled ACP compiler directory identity changed");
       rmSync(directory, { recursive: true, force: true }); removed = true;
     } catch (error) { secondary(error); retain(); }

@@ -172,6 +172,9 @@ export function processAlive(pid: number): boolean {
 
 /** What /health says, `false` if another kind of service answers, or null if nothing does. */
 export async function getRunPhantomHealth(port: number): Promise<{ pid?: number } | false | null> {
+  // Bun would ask even this through a proxy from the environment.
+  const name = process.env.no_proxy === undefined ? "NO_PROXY" : "no_proxy", listed = process.env[name]?.trim();
+  if (listed !== "*" && !listed?.split(",").includes("127.0.0.1")) process.env[name] = [...listed ? [listed] : [], "127.0.0.1"].join(",");
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) });
     const body = await res.json().catch(() => null) as { service?: string; pid?: number } | null;
