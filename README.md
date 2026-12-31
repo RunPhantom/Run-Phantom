@@ -20,7 +20,7 @@
   We made and ran this test ourselves, and nobody outside has checked it. Chance could
   explain the gaps at the top, and our lead over promptfoo with the same question. We tested
   one job, telling good agent runs from faulty ones, not whole products. The scores need a
-  model: if you allow it, Run Phantom sends the run to OpenAI with your own key.
+  model: if you allow it, the run goes to OpenAI with your own key.
 </p>
 
 <p align="center">
@@ -194,7 +194,8 @@ limits are [listed below](#before-you-trust-these-numbers).
 - **The runs:** 100 are good and 100 are faulty, with 14 kinds of faults, such as a payment
   made twice. They come from two support agents that we built. The agents called real
   models, but their companies and customers are invented. In 30 of the faulty runs we
-  changed a step or a sentence afterwards, to get faults that are rare.
+  changed a step or a sentence afterwards, to get faults that are rare. In 10 of the good
+  runs a model reworded the last message, without changing what it says.
 - **The score** is the average of faulty runs caught and good runs passed. The model
   `gpt-6-luna` decided for every tool. Each tool judged every run three times, and the
   majority counts. If a tool could not decide or gave an error, that counts as wrong. Out
@@ -271,7 +272,7 @@ You have to turn it on, and we raised its daily limits for the test.
 - **It is one job, not a whole product.** The test says nothing about tracing, dashboards,
   datasets or work in a team. Try the checks on your own runs too.
 
-### Check the scores yourself
+### What you can check yourself
 
 Every answer of every tool, [the setups and the script](./benchmarks/support-agents/README.md)
 that works out the scores are in this repository. The 200 runs and their labels are not
