@@ -757,6 +757,8 @@ export function deleteAllRuns(): void {
     tx.delete(schema.spans).run();
     tx.delete(schema.live_events).run();
     tx.delete(schema.annotations).run();
+    // The triggers on runs do this too, but they search every record again for each deleted run.
+    client.run("UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL WHERE status<>'running'");
     tx.delete(schema.runs).run();
   });
 }

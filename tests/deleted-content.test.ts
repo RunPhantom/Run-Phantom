@@ -63,10 +63,15 @@ test("deleting all runs erases them and keeps the work that is no run", async ()
   await send("POST", "/api/evaluations/standing-checks", { name: "Answers", agent: null, rules, enabled: true });
   await send("POST", "/api/prompts", { operationKey: crypto.randomUUID(), name: "Support", template: "Help {{name}}" });
   await send("POST", "/api/annotations", { run_id: "bulk-run", kind: "note", source: "user", note: "Look here" });
+  // The second one is a check that no longer has a run of its own, but still names one.
+  const check = (id: string, status: string, runId: string | null) => client.query("INSERT INTO evaluation_fix_checks(id,operation_key,request_digest,status,run_id,record,created_at) VALUES(?,?,?,?,?,?,1)")
+    .run(id, id, "0".repeat(64), status, runId, JSON.stringify({ runId: "bulk-other", repeats: [], result: { headline: "BULK-CONTENT", repeats: [] } }));
+  check("own", "completed", "bulk-run"); check("named", "completed", null);
   const before = await read(), kept = ["evaluation_datasets", "evaluation_revisions", "evaluation_experiments", "evaluation_scenarios", "standing_checks", "prompt_revisions"].map(table => [table, rows(table)] as const);
   expect((await fetch(`${base}/api/runs`, { method: "DELETE" })).status).toBe(200);
   for (const table of ["runs", "spans", "live_events", "annotations"]) expect(rows(table), table).toBe(0);
   for (const [table, count] of kept) { expect(count, table).toBeGreaterThan(0); expect(rows(table), table).toBe(count); }
+  expect(client.query("SELECT run_id,record FROM evaluation_fix_checks").all()).toEqual([{ run_id: null, record: null }, { run_id: null, record: null }]);
   expect(before.status).toBe("completed"); expect((await read()).results).toEqual(before.results);
   expect(storedCopies("BULK-CONTENT")).toBe(0);
 });
