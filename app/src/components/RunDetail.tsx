@@ -58,6 +58,7 @@ import { useIsPhone } from "../hooks/use-mobile";
 import { countedLlmSpans } from "../utils/counted-calls";
 import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { runDurationMs, stepDurationMs } from "../../../src/step-time";
+import { usePageName } from "../hooks/use-page-title";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { FixCheckButton } from "./fix-loop/FixCheckButton";
@@ -1456,6 +1457,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   const headerSpans = data?.spans;
   const failure = useMemo(() => headerSpans ? failureSentence(headerSpans, failureOutcome) : null, [headerSpans, failureOutcome]);
   const headerRun = data?.run;
+  usePageName(routeBase && headerRun ? cleanTitle(runDisplayName(headerRun)) : null);
   const subAgentCount = subAgentList?.length ?? 0;
   const headerStats = useMemo(() => {
     if (!headerSpans || !headerRun) return null;

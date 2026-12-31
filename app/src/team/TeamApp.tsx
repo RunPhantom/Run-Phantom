@@ -13,6 +13,7 @@ import { PricingPage } from "./pricing";
 import { EvidencePage } from "./evidence";
 import { PromptsPage } from "./prompts";
 import { TeamReviewQueuesPage, TeamReviewRevisionPage } from "./review-queues";
+import { usePageTitle } from "../hooks/use-page-title";
 import "./team.css";
 
 function TeamShell({ children }: { children: React.ReactNode }) {
@@ -47,5 +48,6 @@ function SignedInRoutes() {
   return <TeamShell key={session.session.id}><Routes><Route path="account" element={<main id="team-main" tabIndex={-1}><AccountPage /></main>} /><Route path="projects/:projectId/*" element={<ProjectBoundary><ProjectShell /></ProjectBoundary>} /><Route path="*" element={<main id="team-main" tabIndex={-1}><ProjectsPage /></main>} /></Routes></TeamShell>;
 }
 export default function TeamApp() {
+  usePageTitle("Team workspace");
   return <TeamProvider><Routes><Route path="login" element={<AuthPage />} /><Route path="invite" element={<AuthPage invite />} /><Route path="*" element={<RequireSession><SignedInRoutes /></RequireSession>} /></Routes></TeamProvider>;
 }

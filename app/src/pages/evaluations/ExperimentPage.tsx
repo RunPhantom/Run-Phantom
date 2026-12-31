@@ -40,7 +40,7 @@ export function ExperimentPage() {
   const previous = listed && previousComparable(listed, list), baselines = useBaselines(listed?.datasetId ?? retained.data?.datasetId ?? "");
   const approved = baselines.data?.find(item => item.endedAt === null), against = approved && approved.experimentId !== experimentId ? "approved" : previous?.id;
   return <div className="evaluation-workspace">
-    <PageHeader title="Experiment results" className="evaluation-header" eyebrow={<Link to={EXPERIMENTS_PATH}>Experiments</Link>}
+    <PageHeader title="Experiment results" pageName={listed?.name ?? retained.data?.name} className="evaluation-header" eyebrow={<Link to={EXPERIMENTS_PATH}>Experiments</Link>}
       actions={<>
         <RefreshButton disabled={experiments.isLoading} onRefresh={refresh} />
         {!unavailable && <Button asChild variant={against ? "default" : "outline"}><Link to={withQuery(COMPARE_PATH, { ...(against ? { baseline: against } : {}), candidate: experimentId })}>
