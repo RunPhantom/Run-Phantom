@@ -437,8 +437,9 @@ await run({
     assert.deepEqual(summary(await judgedCheck(source, 2, { allowModelJudges: true })), ["fixed", "Fixed 2 of 2"]);
     assert.equal(asked, 3, "one for the original and one for each run");
     asked = 0;
-    behave({ ...passing, lateSteps: [{ name: "lookup_order" }], lateMs: 2_200 });
-    const late = await judgedCheck(source, 1, { allowModelJudges: true });
+    // The step has to arrive after the judge was asked and before the last look, 5 to 10 seconds in. CI once needed over a second more.
+    behave({ ...passing, lateSteps: [{ name: "lookup_order" }], lateMs: 7_500 });
+    const late = await runner({ quietMs: 300, lateMs: 5_000 }, judge).check(source, 1, { allowModelJudges: true });
     assert.deepEqual(summary(late), ["couldNotCheck", "Could not check 1 of 1"]);
     assert.equal(asked, 2, "late steps never cost more calls than were agreed to");
   },
