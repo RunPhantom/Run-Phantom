@@ -31,9 +31,8 @@ A case passes when enough runs passed, and fails when even the unknown runs
 could not change that. Otherwise it could not be checked, which blocks a
 release. A call that ends without a usable trace is an unknown run.
 
-One batch runs at a time. You can close the window while it runs. Stopping it,
-clearing the workspace or restarting Run Phantom ends it, and nothing is ever
-sent again. Actions that your agent has already taken stay.
+One batch runs at a time. You can close the window while it runs. Stopping it
+or restarting Run Phantom ends it, and nothing is ever sent again. Actions that your agent has already taken stay.
 
 ## Wait for late steps
 

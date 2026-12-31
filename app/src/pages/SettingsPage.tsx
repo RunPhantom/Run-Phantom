@@ -702,6 +702,8 @@ function formatBytes(bytes: number): string {
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+const KEPT_COPIES = <>Datasets, experiments, conversations and saved runs can hold copies of text from your runs. Those copies stay. To erase everything, run <code className="font-mono text-12 text-rp-ink">runphantom reset</code> in your terminal.</>;
+
 function DataAndDebugSection() {
   const queryClient = useQueryClient();
   const [summary, setSummary] = useState<DataSummary | null>(null);
@@ -760,7 +762,7 @@ function DataAndDebugSection() {
     await deleteAllRuns();
     await queryClient.invalidateQueries();
     window.dispatchEvent(new CustomEvent("runphantom:run-removed", { detail: { runIds: [] } }));
-    setNotice("Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept.");
+    setNotice("Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept, with the text that they copied from runs.");
     await load();
   };
 
@@ -820,6 +822,7 @@ function DataAndDebugSection() {
             <div>
               <p className="text-[14px] font-medium text-rp-ink">Delete all runs</p>
               <p className="mt-1 text-[13px] leading-5 text-rp-ink-muted">Removes every captured run with its steps, notes, review queue items and verification reports. Datasets, experiments, conversations, live checks, saved runs, prompts, keys and settings stay.</p>
+              <p className="mt-2 text-[13px] leading-5 text-rp-ink-muted">{KEPT_COPIES}</p>
             </div>
             <Button ref={deleteButton} type="button" variant="destructive-outline" className="self-start" disabled={!summary || summary.runs === 0} title={summary?.runs === 0 ? "There are no runs to delete" : undefined} onClick={() => { void load(); setConfirmOpen(true); }}>
               <Trash2 aria-hidden="true" />Delete all runs…
@@ -841,6 +844,7 @@ function DataAndDebugSection() {
             <li><span className="font-medium text-rp-ink">Deleted:</span> {plural(summary?.runs ?? 0, "run")}, {plural(summary?.steps ?? 0, "step")}, their notes, review queue items and verification reports.</li>
             <li><span className="font-medium text-rp-ink">Kept:</span> {plural(summary?.savedRuns ?? 0, "saved run")}, datasets, experiments, conversations, live checks, prompts, provider keys, agent endpoints.</li>
           </ul>
+          <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft">{KEPT_COPIES}</p>
         </ConfirmDialog>
       </section>
 

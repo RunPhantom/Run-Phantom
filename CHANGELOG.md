@@ -352,7 +352,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 ### Fixed
 
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
-  deleted them too and did not say so. `runphantom reset` still deletes everything, and
+  deleted them too and did not say so. Settings says that they can hold copies of text
+  from your runs. `runphantom reset` still deletes everything, and
   now names it before it asks.
 - `runphantom eval` shows its verdicts in colour on a terminal: green for passed, red for
   failed and blocked, yellow for unknown and not run. Pipes, files, reports and

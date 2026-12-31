@@ -335,6 +335,7 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   await remove.click();
   const dialog = page.getByRole("alertdialog", { name: `Delete ${runs(before.runs)}?`, exact: true });
   await expect(dialog).toContainText(new RegExp(`Kept: ${before.savedRuns} saved runs?, datasets, experiments, conversations, live checks, prompts`));
+  await expect(dialog).toContainText("can hold copies of text from your runs. Those copies stay. To erase everything, run runphantom reset");
   await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -344,7 +345,7 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   await remove.click();
   await dialog.getByRole("button", { name: `Delete ${runs(before.runs)}`, exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const deleted = panel.getByRole("status").filter({ hasText: "Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept." });
+  const deleted = panel.getByRole("status").filter({ hasText: "Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept, with the text that they copied from runs." });
   await expect(deleted).toBeVisible();
   await expect(deleted).toBeFocused();
   const after = await (await page.request.get(`${local.url}/api/data`)).json() as { runs: number; savedRuns: number };
