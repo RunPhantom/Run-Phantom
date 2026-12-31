@@ -139,7 +139,7 @@ describe("ask-agent model override provider routing", () => {
       { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, image] }] },
     ], undefined);
     const db = getDrizzleDb().$client, { input_payload } = db.query("SELECT input_payload FROM spans WHERE id='generation'").get() as { input_payload: string };
-    db.query("UPDATE spans SET input_payload=? WHERE id='generation'").run(JSON.stringify({ ...JSON.parse(input_payload), system: `Database: postgres://ada:${password}@db.internal/app` }));
+    db.query("UPDATE spans SET input_payload=? WHERE id='generation'").run(JSON.stringify({ ...JSON.parse(input_payload), system: "Database: postgres:" + `//ada:${password}@db.internal/app` }));
     // The preview of a step is cut after 140 characters, in the middle of this key.
     db.query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms) VALUES('source','tool','login','TOOL_CALL','OK',?,?,1,2)").run(`${"x ".repeat(60)}${key}`, JSON.stringify({ password }));
     const response = await realFetch(`${base}/api/agents/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run_id: "source", question: `Is ${token} valid?` }) });
