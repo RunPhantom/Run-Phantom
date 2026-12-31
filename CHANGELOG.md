@@ -351,6 +351,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be
+  sure, it says so and ends with an error instead of **not running**.
 - `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`
   on macOS. When `/health` names another folder, the error shows both.
 - **Check my fix** finds the trace of a replay server that was built from the guide,
