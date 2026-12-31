@@ -128,6 +128,6 @@ test("replay register waits for a slow agent, tells it this port, and ends an ag
     const [slow, wrong] = await Promise.all([register(`slow-${process.pid}`, ports[0], 11_000), register(`wrong-${process.pid}`, ports[1], 0, "/somewhere/else")]);
     expect(slow.code, slow.error).toBe(0);
     expect(slow.agent!.traces).toContain(`:${ports[0]}/v1/traces`); expect(alive(slow.agent!.pid)).toBe(true);
-    expect(wrong.code).toBe(1); expect(wrong.error).toContain("/health: /somewhere/else"); expect(alive(wrong.agent!.pid)).toBe(false);
+    expect(wrong.code).toBe(1); expect(wrong.error).toContain(`/health: ${path.resolve("/somewhere/else")}`); expect(alive(wrong.agent!.pid)).toBe(false);
   } finally { for (const pid of started) if (alive(pid)) process.kill(pid); rmSync(home, { recursive: true, force: true }); }
 }, 60_000);
