@@ -37,6 +37,10 @@ fail() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+checksum() {
+  if have sha256sum; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi
+}
+
 clean() {
   [ -z "$stage" ] || rm -rf "$stage"
   # The folders that this run created, unless the program is in them now.
@@ -134,7 +138,7 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' HUP TERM
   # Beside the old file, so that the new one can take its place in one step.
-  if ! mkdir -p "$dir" 2>/dev/null || ! stage=$(mktemp -d "$dir/.runphantom.XXXXXX" 2>/dev/null); then
+  if ! mkdir -p "$dir" 2>/dev/null || ! stage=$(mktemp -d "$dir/.runphantom-install.XXXXXX" 2>/dev/null); then
     fail "$dir cannot be written." "Choose a folder of your own with --install-dir DIR, after \"sh -s --\" if you use curl | sh."
   fi
 
@@ -153,7 +157,7 @@ main() {
 
   echo "Downloading $archive. This can take a minute."
   fetch "$from/$archive" "$stage/$archive" || fail "the release does not have $archive, although it should." "$from_source"
-  if have sha256sum; then actual=$(sha256sum <"$stage/$archive"); else actual=$(shasum -a 256 <"$stage/$archive"); fi
+  actual=$(checksum "$stage/$archive")
   [ "${actual%% *}" = "$expected" ] || fail "the checksum of $archive is wrong, so the download is broken or was changed." "Run this again. If it happens again, report it: $REPOSITORY/issues"
 
   tar -xzof "$stage/$archive" -C "$stage" runphantom 2>/dev/null || fail "$archive could not be unpacked in $dir." "Is the disk full? Free some space, then run this again."
@@ -162,6 +166,8 @@ main() {
     fail "the program does not start on this computer. $(head -n 1 "$stage/error")" "$from_source"
   fi
   mv -f "$stage/runphantom" "$dir/runphantom" 2>/dev/null || fail "$dir/runphantom could not be replaced." "Choose a folder of your own with --install-dir DIR."
+  # An installation that was killed, or lost power, could not remove its folder. One that is younger may still be at work.
+  find "$dir" -maxdepth 1 -type d -name '.runphantom-install.??????' -mtime +1 -exec rm -rf {} + 2>/dev/null || :
   # "runphantom uninstall" deletes a program only from the usual folder or beside this file.
   [ "$dir" = "$usual" ] || touch "$dir/.runphantom-installed" 2>/dev/null || :
 
@@ -174,8 +180,9 @@ next() {
   case ":$PATH:" in
     *":$dir:"* | *":$dir/:"*)
       # An older copy in another folder may come first.
-      if ! cmp -s "$(command -v runphantom)" "$dir/runphantom"; then
-        echo "Your PATH finds another runphantom first: $(command -v runphantom)"
+      found=$(command -v runphantom)
+      if [ "$(checksum "$found")" != "$(checksum "$dir/runphantom")" ]; then
+        echo "Your PATH finds another runphantom first: $found"
         start="\"$dir/runphantom\""
       fi
       ;;
@@ -193,7 +200,7 @@ next() {
       ;;
   esac
   if "$dir/runphantom" status >/dev/null 2>&1; then
-    printf 'It is still running with the version from before. Restart it, your runs are kept:\n\n  %s stop\n  %s\n' "$start" "$start"
+    printf 'Run Phantom is still running from before this installation. Restart it, your runs are kept:\n\n  %s stop\n  %s\n' "$start" "$start"
   else
     printf 'Start it, and it opens in your browser:\n\n  %s\n' "$start"
   fi
