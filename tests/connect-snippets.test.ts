@@ -63,8 +63,17 @@ describe("connect commands", () => {
     expect(cliCommand({ port: 5947, runtime: "source" }, "setup --global")).toBe('bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
     expect(cliCommand({ port: 6540, runtime: "source" }, "setup --global")).toBe('RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
     expect(cliCommand({ port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }, "status")).toBe('bun --cwd="/opt/Run-Phantom" src/index.ts status');
+    expect(cliCommand({ port: 5947, runtime: "source", folder: "C:\\Users\\a\\Run-Phantom" }, "status")).toBe('bun --cwd="C:\\Users\\a\\Run-Phantom" src/index.ts status');
     expect(cliCommand({ port: 5947, runtime: "binary" }, "setup --global")).toBe("runphantom setup --global");
     expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global --cwd /path/to/your/project");
+  });
+
+  test.skipIf(!posix)("the shell reads the folder as it is written", async () => {
+    for (const folder of ["/pay $HOME/it's `here`", "/a b/\"c\"", "/back\\slash!"]) {
+      const command = cliCommand({ port: 5947, runtime: "source", folder }, "status").replace(/^bun /, "printf '%s\\n' ");
+      const child = Bun.spawn(["sh", "-c", command], { stdout: "pipe" });
+      expect((await new Response(child.stdout).text()).split("\n")[0]).toBe(`--cwd=${folder}`);
+    }
   });
 
   test("an unknown port stays a visible placeholder instead of falling back to 5947", () => {
@@ -193,6 +202,7 @@ describe("one-paste setup", () => {
     const page = setupPrompt({ port: 6540, runtime: "source" });
     expect(page).toContain("http://127.0.0.1:6540. Do not install");
     expect(page).not.toContain("bun install");
+    expect(page).toContain('     RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts connect --print=guide\n');
     expect(setupPrompt({ port: 5947, runtime: "binary" })).toContain("runphantom connect --print=guide");
   });
 
@@ -213,6 +223,47 @@ describe("one-paste setup", () => {
     expect(strange.status).toBe(0);
     expect(strange.stderr).toContain("This run is not recorded");
   });
+
+  test.each([
+    ["TypeScript", process.execPath, "odd.ts", typescriptSnippet, `
+const circular: Record<string, unknown> = { many: 10n }; circular.self = circular;
+const odd = startRun("odd", "hi");
+await odd.step("odd step", { a: circular as never, b: undefined as never, c: 0.5, d: 10n as never }, Date.now(), new Error("model is down"));
+await odd.finish(circular, new Error("model is down"));
+console.error("the agent goes on");`],
+    ["Python", "python3", "odd.py", pythonSnippet, `
+import datetime
+circular = {"when": datetime.datetime.now()}; circular["self"] = circular
+for output in (circular, {"when": datetime.datetime.now()}, b"x", object(), None):
+    odd = Run("odd", "hi")
+    odd.step("odd step", {"a": circular, "b": None, "c": 0.5, "d": True}, time.time_ns(), ConnectionError("model is down"))
+    odd.finish(output, error=ConnectionError("model is down"))
+Run("odd", "hi").step("odd step", None, 1)
+print("the agent goes on", file=sys.stderr)`],
+  ] as const)("the %s helper takes an error object and any answer", async (language, program, name, snippet, more) => {
+    if (language === "Python" && !posix) return;
+    const file = path.join(workdir, name);
+    writeFileSync(file, snippet() + more);
+    received = [];
+    for (const address of [endpoint(), ""]) {
+      const { status, stderr } = await run([program, file], { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: address });
+      expect([status, stderr.trim().split("\n").at(-1), stderr.includes("refused"), stderr.includes("does not answer")]).toEqual([0, "the agent goes on", false, false]);
+    }
+    const spans = received.flatMap(({ body }) => parseOtlpRequest(body)).slice(2);
+    expect(spans.length).toBe(language === "Python" ? 10 : 2);
+    for (const span of spans) expect(JSON.stringify(span)).toContain("model is down");
+  }, 20_000);
+
+  // Node 24 can send every request through the proxy of the environment. Bun can not, so only Node shows a missing own agent.
+  test.skipIf(!Bun.which("node"))("the TypeScript helper keeps away from the proxy that Node takes from the environment", async () => {
+    const file = path.join(workdir, "node.mjs"), proxied: string[] = [];
+    writeFileSync(file, new Bun.Transpiler({ loader: "ts" }).transformSync(typescriptSnippet()));
+    const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: request => { proxied.push(request.url); return Response.json({}); } }), through = `http://127.0.0.1:${proxy.port}`;
+    received = [];
+    const { status } = await run([Bun.which("node")!, file], { NODE_USE_ENV_PROXY: "1", HTTP_PROXY: through, http_proxy: through, NO_PROXY: "", no_proxy: "", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: endpoint() });
+    await proxy.stop(true);
+    expect([status, proxied, received.length]).toEqual([0, [], 2]);
+  }, 20_000);
 
   test.each([["TypeScript", process.execPath, "far.ts", typescriptSnippet], ["Python", "python3", "far.py", pythonSnippet]] as const)("the %s helper sends prompts to this computer only", async (language, program, name, snippet) => {
     if (language === "Python" && !posix) return;

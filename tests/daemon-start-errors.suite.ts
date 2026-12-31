@@ -122,9 +122,13 @@ test("the printed commands start Run Phantom from a project with the same file n
   const { keys } = await (await fetch(`http://127.0.0.1:${port}/api/secrets`)).json() as { keys: Record<string, { configured: boolean }> };
   expect(Object.keys(keys).length).toBeGreaterThan(1);
   expect(Object.entries(keys).filter(([, key]) => key.configured)).toEqual([]);
+  expect((await inProject(["start", "--without-keys"])).out).toContain("--without-keys changed nothing");
+  expect((await inProject(["start"])).out).not.toContain("--without-keys");
+  expect((await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { folder?: string }).folder).toBe(path.resolve(import.meta.dir, ".."));
   const guide = await inProject(["connect", "--print=guide"]);
   expect(guide.status).toBe(0);
-  expect(guide.out).toContain(`\`${PROGRAM} runs review <id>\``);
+  expect(PROGRAM).toBe(`bun --cwd="${path.resolve(import.meta.dir, "..")}" src/index.ts`);
+  expect(guide.out).toContain(`\`RUNPHANTOM_PORT=${port} ${PROGRAM} runs review <id>\``);
   expect(guide.out).not.toContain("`runphantom ");
   expect((await inProject(["start", "--without-key"])).out).toContain("unknown flag: --without-key");
 }, TEST_TIMEOUT_MS);

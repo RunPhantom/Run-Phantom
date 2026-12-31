@@ -232,7 +232,7 @@ export async function cmdSetup(argv: string[]): Promise<number> {
     const scope = args.scope ?? "global";
     const agents = await installedAgents({ scope, cwd: args.cwd });
     if (agents.length === 0) {
-      console.error("setup: none of the supported coding agents was found on this computer: Claude Code, Codex, Cursor, OpenCode, Amp or Windsurf.");
+      console.error("setup: none of the supported coding agents was found on this computer: Claude Code, Codex, Cursor, OpenCode or Windsurf.");
       return 64;
     }
 

@@ -1,4 +1,4 @@
-import { ENDPOINT_VARIABLE, EXAMPLE_MODEL } from "../../../../src/connect-helper";
+import { ENDPOINT_VARIABLE, EXAMPLE_MODEL, quotedFolder } from "../../../../src/connect-helper";
 
 export type LocalRuntime = "source" | "binary";
 
@@ -50,7 +50,7 @@ export function endpointForPort(port: number): string {
  * The program, by its folder in a source checkout: `bun x runphantom-dev` would ask npm for a package of that name in every
  * other folder.
  */
-const programOf = ({ runtime, folder }: Pick<CliTarget, "runtime" | "folder">) => runtime === "binary" ? "runphantom" : `bun --cwd="${folder ?? "/path/to/Run-Phantom"}" src/index.ts`;
+const programOf = ({ runtime, folder }: Pick<CliTarget, "runtime" | "folder">) => runtime === "binary" ? "runphantom" : `bun --cwd=${quotedFolder(folder ?? "/path/to/Run-Phantom")} src/index.ts`;
 /**
  * The CLI finds the local service by RUNPHANTOM_PORT; without it, a non-default port is missed and the CLI starts a second
  * service on 5947.
@@ -87,7 +87,7 @@ export function setupPrompt(service?: CliTarget): string {
   const running = `1. Run Phantom already runs at http://127.0.0.1:${service?.port ?? PORT_PLACEHOLDER}. Do not install or
    start another one.
 2. Run this command, exactly as it is:
-     ${service ? programOf(service) : ""} connect --print=guide
+     ${service ? cliCommand(service, "connect --print=guide") : ""}
 3. It prints a guide. Follow it for this project.
 4.`;
   return `Connect the AI agent in this project to Run Phantom, and prove it with one real run.

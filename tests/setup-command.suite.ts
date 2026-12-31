@@ -33,5 +33,6 @@ test("without a coding agent, setup says so and writes nothing", async () => {
   const { status, error } = await setup("--global");
   expect(status).toBe(64);
   expect(error).toContain("none of the supported coding agents was found on this computer");
+  expect(error).not.toContain("Amp");
   expect(fs.readdirSync(home).filter(name => name !== "Library" && name !== ".bun")).toEqual([]);
 }, WAIT);

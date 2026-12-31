@@ -240,4 +240,15 @@ describe("the pieces", () => {
       .toEqual([["a", 0], ["b", 1], ["c", 0], ["x", 0], ["y", 1], ["s", 0]]);
     expect(stepTree(Array.from({ length: 20_000 }, (_, at) => step(String(at), at ? String(at - 1) : null))).at(-1)!.depth).toBe(19_999);
   });
+
+  // Last, because the run is newer than those that the tests above count.
+  test("a run that is still working is not reviewed", async () => {
+    const traceId = "abcd4444" + "0".repeat(23) + "4";
+    const open = trace(traceId, Date.now(), [{ name: "invoke_agent shop", ms: 10, attributes: agent }, { name: "chat", ms: 5, parent: 0, attributes: model("Cancel order A1002.", "I cancelled order A1002.") }]);
+    open.resourceSpans[0].scopeSpans[0].spans.shift();
+    expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(open) })).status).toBe(200);
+    const working = await runs(["review", traceId]);
+    expect(working.out).toContain("This run is still working, so it was not reviewed yet.");
+    expect(working.out).not.toContain("areas checked");
+  });
 });

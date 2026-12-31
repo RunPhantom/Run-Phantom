@@ -1,6 +1,11 @@
 export const ENDPOINT_VARIABLE = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT";
 export const EXAMPLE_MODEL = "gpt-5.4-nano";
 
+/** For a printed command. Single quotes only where the shell would read a sign of the name, because cmd.exe does not know them. */
+export function quotedFolder(folder: string): string {
+  return /^(?:[A-Za-z]:|\\\\)/.test(folder) || !/[$`"!\\]/.test(folder) ? `"${folder}"` : `'${folder.replaceAll("'", "'\\''")}'`;
+}
+
 /** Without an endpoint, the helper sends only when the variable is set, so that it can stay in code that is deployed. */
 export function typescriptSnippet(endpoint?: string): string {
   return `// runphantom.ts — no dependencies. Bun, or Node 22.18+.
@@ -19,8 +24,11 @@ const post = (body: string) => new Promise<number>((resolve, reject) => {
 
 const hex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, "0")).join("");
-const value = (v: string | number) => (typeof v === "number" ? { intValue: String(v) } : { stringValue: v });
-export const message = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+const value = (v: unknown) => (Number.isInteger(v) ? { intValue: String(v) } : { stringValue: String(v ?? "") });
+export function message(role: string, content: unknown): string {
+  const text = (content: unknown) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+  try { return text(content); } catch { return text(String(content)); } // Circular data, or a BigInt.
+}
 
 /** Call it once for each run of your agent. All steps then appear in one run. */
 export function startRun(agent: string, input: string) {
@@ -28,18 +36,18 @@ export function startRun(agent: string, input: string) {
   // Set by "runphantom eval exec", which starts your agent once for each test case.
   const testRun = process.env.RUNPHANTOM_RUN_ID;
   let off = !ENDPOINT;
-  async function send(spanId: string, name: string, attributes: Record<string, string | number>, startedAt: number, error?: string): Promise<boolean> {
+  async function send(spanId: string, name: string, attributes: Record<string, string | number>, startedAt: number, error?: unknown): Promise<boolean> {
     if (off) return false;
-    const span = {
-      traceId, spanId, ...(spanId === rootId ? {} : { parentSpanId: rootId }), name, kind: 1,
-      status: error ? { code: 2, message: error } : { code: 1 },
-      startTimeUnixNano: \`\${Math.trunc(startedAt)}000000\`,
-      endTimeUnixNano: \`\${Date.now()}000000\`,
-      attributes: Object.entries({ ...attributes, ...(testRun ? { "runphantom.event.id": testRun } : {}) }).map(([key, v]) => ({ key, value: value(v) })),
-    };
-    const resource = { attributes: [{ key: "service.name", value: value(agent) }] };
     // A problem with the trace must never stop your agent.
     try {
+      const span = {
+        traceId, spanId, ...(spanId === rootId ? {} : { parentSpanId: rootId }), name, kind: 1,
+        status: error ? { code: 2, message: String(error) } : { code: 1 },
+        startTimeUnixNano: \`\${Math.trunc(startedAt)}000000\`,
+        endTimeUnixNano: \`\${Date.now()}000000\`,
+        attributes: Object.entries({ ...attributes, ...(testRun ? { "runphantom.event.id": testRun } : {}) }).map(([key, v]) => ({ key, value: value(v) })),
+      };
+      const resource = { attributes: [{ key: "service.name", value: value(agent) }] };
       const status = await post(JSON.stringify({ resourceSpans: [{ resource, scopeSpans: [{ spans: [span] }] }] }));
       if (status !== 200) console.warn(\`Run Phantom refused a step: \${status}\`);
       return status === 200;
@@ -47,10 +55,10 @@ export function startRun(agent: string, input: string) {
   }
   return {
     /** After each model or tool call. */
-    step: (name: string, attributes: Record<string, string | number>, startedAt: number, error?: string) =>
+    step: (name: string, attributes: Record<string, string | number>, startedAt: number, error?: unknown) =>
       send(hex(8), name, attributes, startedAt, error),
     /** Once, at the end. Until then the run counts as unfinished. True when it arrived. */
-    finish: (output: string, error?: string) => send(rootId, \`invoke_agent \${agent}\`, {
+    finish: (output: unknown, error?: unknown) => send(rootId, \`invoke_agent \${agent}\`, {
       "gen_ai.operation.name": "invoke_agent",
       "gen_ai.agent.name": agent,
       "runphantom.event.name": agent,
@@ -97,10 +105,13 @@ if not re.match(r"http://(127\\.0\\.0\\.1|localhost|\\[::1\\]|host\\.docker\\.in
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def value(v):
-    return {"intValue": str(v)} if isinstance(v, int) else {"stringValue": str(v)}
+    return {"intValue": str(v)} if type(v) is int else {"stringValue": str(v)}
 
 def message(role, content):
-    return json.dumps([{"role": role, "parts": [{"type": "text", "content": content}]}])
+    try:
+        return json.dumps([{"role": role, "parts": [{"type": "text", "content": content}]}])
+    except Exception:  # A date, bytes, an object, circular data.
+        return json.dumps([{"role": role, "parts": [{"type": "text", "content": str(content)}]}])
 
 class Run:
     """One run of your agent. All its steps appear in one run."""
@@ -129,22 +140,13 @@ class Run:
     def _send(self, span_id, name, attributes, started_ns, error):
         if self.off:
             return False
-        if self.test_run:
-            attributes = {**attributes, "runphantom.event.id": self.test_run}
-        span = {
-            "traceId": self.trace_id, "spanId": span_id, "name": name, "kind": 1,
-            "status": {"code": 2, "message": error} if error else {"code": 1},
-            "startTimeUnixNano": str(started_ns), "endTimeUnixNano": str(time.time_ns()),
-            "attributes": [{"key": k, "value": value(v)} for k, v in attributes.items()],
-        }
-        if span_id != self.root_id:
-            span["parentSpanId"] = self.root_id
-        resource = {"attributes": [{"key": "service.name", "value": value(self.agent)}]}
-        body = {"resourceSpans": [{"resource": resource, "scopeSpans": [{"spans": [span]}]}]}
-        request = urllib.request.Request(
-            ENDPOINT, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
-        )
         try:  # A problem with the trace must never stop your agent.
+            body = json.dumps(self._body(span_id, name, attributes, started_ns, error)).encode()
+        except Exception as problem:
+            print(f"Run Phantom could not record a step: {problem}", file=sys.stderr)
+            return False
+        request = urllib.request.Request(ENDPOINT, data=body, headers={"Content-Type": "application/json"})
+        try:
             OPENER.open(request, timeout=2).read()
             return True
         except urllib.error.HTTPError as problem:
@@ -153,6 +155,20 @@ class Run:
             self.off = True
             print(f"Run Phantom does not answer at {ENDPOINT}. This run is not recorded: {problem}", file=sys.stderr)
         return False
+
+    def _body(self, span_id, name, attributes, started_ns, error):
+        if self.test_run:
+            attributes = {**attributes, "runphantom.event.id": self.test_run}
+        span = {
+            "traceId": self.trace_id, "spanId": span_id, "name": name, "kind": 1,
+            "status": {"code": 2, "message": str(error) or type(error).__name__} if error else {"code": 1},
+            "startTimeUnixNano": str(started_ns), "endTimeUnixNano": str(time.time_ns()),
+            "attributes": [{"key": k, "value": value(v)} for k, v in attributes.items()],
+        }
+        if span_id != self.root_id:
+            span["parentSpanId"] = self.root_id
+        resource = {"attributes": [{"key": "service.name", "value": value(self.agent)}]}
+        return {"resourceSpans": [{"resource": resource, "scopeSpans": [{"spans": [span]}]}]}
 
 # Example: one run with one model call. Remove it before you import this file.
 question = "Where is order A1002?"

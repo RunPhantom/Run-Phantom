@@ -278,6 +278,7 @@ async function cmdStart(args: string[]): Promise<number> {
     const result = await ensureDaemonRunning(args.includes("--without-keys"));
     printPortFallback(result.requestedPort, result.port);
     printRunPhantomAccess(result.port, { pid: result.pid, logs: !result.alreadyRunning || Boolean(result.pid) });
+    if (result.alreadyRunning && args.length) console.log("It was running before, so --without-keys changed nothing: it keeps the API keys that it has.");
     return 0;
   } catch (err) {
     console.error((err as Error).message);
@@ -511,7 +512,8 @@ FLAGS
 
   if (part === "guide") {
     const guide = (await (await import("./init-skills")).getSkillFiles()).find(file => file.sourceName === "instrument-agent")!.content;
-    console.log(guide.replaceAll("`runphantom ", () => `\`${PROGRAM} `));
+    const program = `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
+    console.log(guide.replaceAll("`runphantom ", () => `\`${program} `));
     return 0;
   }
   if (part) {
