@@ -395,7 +395,11 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   }
   const safeOutput = sanitizeSnapshotText(selected?.output);
   redacted ||= safeOutput.redacted; truncated ||= safeOutput.truncated;
-  if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("The response was hidden, shortened or not recorded.");
+  const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
+  // Without a selected step, the one that would hold the reply tells whether it was too long to load.
+  const isLong = selected ? safeOutput.truncated && bytes(selected.output ?? "") > L.MAX_TEXT_BYTES : !!(speaker ?? (agentRoots.length ? undefined : lastCall))?.row.unavailable?.output;
+  const unkept = safeOutput.redacted ? "redacted" as const : isLong ? "long" as const : undefined;
+  if (selected && !unkept && (safeOutput.truncated || safeOutput.value === null)) warn("The response was hidden, shortened or not recorded.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
   const rootInputs = agentsWith("input");
@@ -524,10 +528,10 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const characters = selected?.output ? [...selected.output].length : 0;
   const isAtLimit = characters >= MIN_LIMIT && views.some((view) => Object.entries(view.whole ?? {}).some(([key, value]) => typeof value === "string" && value !== selected!.output && value.length >= characters && value.length <= characters * 2 && [...value].length === characters && isCutStructure(value, key)));
   // A tool can return a hash, and then the agent may answer with it.
-  const doubt = !selected || safeOutput.value === null || emptyReply ? undefined
+  const doubt = !selected || safeOutput.value === null || emptyReply ? unkept
     : isAtLimit || isCut(selected) || writing && writing !== selected && (isCut(writing) && writing.output === selected.output || typeof writing.output === "string" && typeof selected.output === "string" && isStartOf(selected.output, writing.output)) ? "cut" as const
     : source === "agentRoot" && isEmptyWrapper(safeOutput.value) && !generations.some((view) => typeof view.output === "string" && view.output.trim() === safeOutput.value!.trim()) ? "empty" as const
-    : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
+    : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : unkept;
   if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
   const groups = new Map<string, SpanView[]>();
   const modelOf = (view: SpanView) => JSON.stringify([view.provider, view.model]);
@@ -556,7 +560,6 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.facts ?? {}).at(-1) ?? "")
     || generations.some((view) => [view.output, ...libraryConversation(view.whole ?? {}, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
   // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.
-  const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
   const requestUnclear = onlyInEvent && onlyInMessages(stated!, "output") && gap?.unknown === "unreadable" && !!lastCall && !finishReasons(lastCall.facts ?? {}).length;
   const evidence: EndingEvidence = { agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
     reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" || beforeTool } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },

@@ -177,7 +177,8 @@ function missingCalls(snapshot: Snapshot): string[] {
 const MAY_BE_HIDDEN = "Part of this run was not recorded, and Run Phantom could not make sure that the rest holds no hidden or sensitive value, so nothing was sent";
 const NO_TIME = "This run was saved before Run Phantom recorded when its last text was written, so the judge could take that text for the reply. Grade the run in a new experiment";
 /** Why a recorded reply is not what the agent wrote. */
-const NOT_THE_REPLY = { empty: "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing.", hashed: "A hash was recorded in place of the reply, so what the agent wrote is not known.", cut: "Only the start of the reply was recorded." };
+const NOT_THE_REPLY = { empty: "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing.", hashed: "A hash was recorded in place of the reply, so what the agent wrote is not known.", cut: "Only the start of the reply was recorded.",
+  long: "The reply is longer than what is kept of it, so at most its start is given.", redacted: "A part of the reply was hidden, so it is left out." };
 
 /** Whether the recording lacks something that this rule reads. */
 const lacksPart = ({ evidence }: RubricRule, { complete, output, toolsComplete, tools }: Snapshot): boolean => !complete || !output.complete
@@ -208,7 +209,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   // The words of a model that then used a tool are no reply.
   const isEarlier = output.value !== null && !output.lastWords && output.source === "terminalGeneration" && (saidBeforeEnd(snapshot.ending) || !!output.elsewhere || output.at !== undefined && lacksPart(rule, snapshot));
   if (isEarlier && output.at === undefined) return gap(NO_TIME);
-  const text = doubt === null || doubt === "cut" ? output.value : null, reply = isEarlier ? null : text;
+  const text = doubt === null || doubt === "cut" || doubt === "long" ? output.value : null, reply = isEarlier ? null : text;
   if (doubt) lacks(NOT_THE_REPLY[doubt], unproven!);
   else if (output.elsewhere === "unended") lacks("The agent step recorded a reply but no end, so it is not known whether that reply is whole. It is left out.");
   else if (output.value === null || isEarlier) {

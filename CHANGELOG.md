@@ -355,6 +355,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   not be checked for tokens, failed steps or its reply, and the reason said that the
   tokens were not reported. The tokens of the Vercel AI SDK, which adds them up on a
   step around its requests, now count once and can be limited too.
+- A reply that is longer than 16 KB or holds `[REDACTED]` says so. The reason used to be
+  that no complete response was captured.
 - **At most N calls** for each value of an argument now counts numbers too, so a second
   refund for order `4471` is found whether the agent sends a number or a text. Such a
   check could not decide anything before. Checks that use it have a new version, so

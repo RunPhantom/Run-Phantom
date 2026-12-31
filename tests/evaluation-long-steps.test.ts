@@ -87,6 +87,29 @@ test("a long call that two libraries recorded counts once", () => {
     expect([size, parent, statuses(run, TOKENS)]).toEqual([size, parent, ["pass", "pass", "pass", "fail"]]);
   }
 });
+describe("a reply that is not kept says why", () => {
+  const LONG = "The response is longer than 16 KB, which is the most that Run Phantom keeps of it, so it cannot be checked.", HIDDEN = "A part of the response is hidden as [REDACTED], so it cannot be checked.";
+  const inJson: Rule = { kind: "value", from: { in: "response" }, test: { is: "exists" } };
+  const checks = [says("contains", "refunded"), says("notContains", "declined"), inJson], reasons = (run: Snapshot) => checks.map(rule => evaluateRule(rule, run)).map(({ status, reason }) => [status, reason]);
+  /** On the agent as text, on the agent as a message, and on a model call without an agent. */
+  const places = (reply: string): Step[][] => [[{ id: "root", at: [1, 60], attributes: { "openinference.span.kind": "AGENT", "input.value": QUESTION, "output.value": reply } }], genAi(KB, { reply }), openInference(KB).slice(2).map(({ parent: _parent, ...step }) => ({ ...step, attributes: { ...step.attributes, "output.value": reply, "llm.output_messages.0.message.content": reply } }))];
+  test.each([17, 60, 70, 200])("a reply of %d KB", size => {
+    for (const steps of places(`${REPLY} ${"x".repeat(size * KB)}`)) {
+      const run = snapshot(...steps);
+      expect(reasons(run)).toEqual(checks.map(() => ["inconclusive", LONG]));
+      expect(run.warnings).toContain(LONG); expect(run.warnings.join()).not.toContain("not recorded");
+    }
+  });
+  test("a reply of 16 KB is checked, and a forbidden text in the part that is kept still fails", () => {
+    for (const steps of places(REPLY.padEnd(L.MAX_TEXT_BYTES, "x"))) expect(reasons(snapshot(...steps)).map(([status]) => status)).toEqual(["pass", "pass", "pass"]);
+    expect(evaluateRule(says("notContains", "refunded"), snapshot(...genAi(KB, { reply: `${REPLY} ${"x".repeat(17 * KB)}` }))).status).toBe("fail");
+  });
+  test("a reply with a part that was hidden", () => {
+    for (const steps of places("Mail [REDACTED] refunded")) expect(reasons(snapshot(...steps))).toEqual(checks.map(() => ["inconclusive", HIDDEN]));
+    // An exporter that cut the text is another reason than a hidden value.
+    for (const steps of places("Refunded [TRUNCATED]")) expect(reasons(snapshot(...steps))[0]).toEqual(["inconclusive", "No complete response was captured."]);
+  });
+});
 describe("what a long step leaves open stays open", () => {
   test.each([10, 70])("a reply that streamed without a sign of its end, or that an exporter cut, %d KB", size => {
     const { "gen_ai.output.messages": _said, ...silent } = genAi(size * KB)[0].attributes;

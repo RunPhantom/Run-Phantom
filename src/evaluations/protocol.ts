@@ -195,8 +195,8 @@ export interface Snapshot {
     masked?: true;
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
     empty?: boolean;
-    /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
-    doubt?: "cut" | "hashed" | "empty";
+    /** Why the text is not the reply: the capture cut it, a hash stands in its place, it is only an empty wrapper, it is longer than what a snapshot keeps, or a part of it is redacted. */
+    doubt?: "cut" | "hashed" | "empty" | "long" | "redacted";
     /** When the model call began that wrote the text. Set when the text is not known to be the reply, because the agent did not finish, a tool began later or an agent step holds another one. */
     at?: number;
     /** The agent wrote the text after its last tool, and then the run broke. */
