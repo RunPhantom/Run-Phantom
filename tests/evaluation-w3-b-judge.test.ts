@@ -153,6 +153,7 @@ describe("a run with a gap in its recording", () => {
     ["an empty reply that nothing proves", snapshot("run", { output: empty }), "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing."],
     ["the start of a reply", snapshot("run", { output: { ...empty, value: "Done. I refun", doubt: "cut" } }), "Only the start of the reply was recorded."],
     ["a hash in place of the reply", snapshot("run", { output: { ...empty, value: "a".repeat(64), doubt: "hashed" } }), "A hash was recorded in place of the reply, so what the agent wrote is not known."],
+    ["the start of a reply that is too long to keep", snapshot("run", { output: { ...empty, value: REPLY, doubt: "long" } }), "The reply is longer than what is kept of it, so at most its start is given."],
     ["a reply that may go on", snapshot("run", { output: { ...empty, value: REPLY } }), "The recording does not show whether the reply is whole."],
     ["a step without an end", snapshot("run", { complete: false, toolsComplete: false, output: { ...empty, value: REPLY } }), "A step of this run is missing or has no recorded end, so more steps may be missing."],
     ["a requested tool without a recorded run", asked, "The model asked for tool close_account; no execution of it was recorded."],

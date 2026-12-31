@@ -142,7 +142,7 @@ export interface SnapshotSpan {
   start_time_ms?: number | null; end_time_ms?: number | null; duration_ms?: number | null;
   model?: string | null; provider?: string | null; input_tokens?: number | null; output_tokens?: number | null;
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
-  /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
+  /** The whole text of a model step or an agent that is over the limit (long-attributes.ts). Of its attributes only the reply is kept. */
   whole?: { attributes: string | null; receipt: string | null };
   /** A long value was left out of `attributes` while they were read. */
   shortened?: true;
@@ -195,8 +195,8 @@ export interface Snapshot {
     masked?: true;
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
     empty?: boolean;
-    /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
-    doubt?: "cut" | "hashed" | "empty";
+    /** Why the text is not the reply: the capture cut it, a hash stands in its place, it is only an empty wrapper, it is longer than what a snapshot keeps, or a part of it is redacted. */
+    doubt?: "cut" | "hashed" | "empty" | "long" | "redacted";
     /** When the model call began that wrote the text. Set when the text is not known to be the reply, because the agent did not finish, a tool began later or an agent step holds another one. */
     at?: number;
     /** The agent wrote the text after its last tool, and then the run broke. */

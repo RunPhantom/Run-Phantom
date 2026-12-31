@@ -403,6 +403,18 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **Check my fix** finds the trace of a replay server that was built from the guide,
   on every port. Run Phantom gives the server its trace address in the variables that
   the guide and the snippets read. A replay without a trace leaves no empty failed run.
+- A long prompt no longer stops the checks. A run with a step of more than 64 KB could
+  not be checked for tokens, failed steps or its reply, and the reason said that the
+  tokens were not reported. The tokens of the Vercel AI SDK, which adds them up on a
+  step around its requests, now count once and can be limited too.
+- A reply that is longer than 16 KB or holds `[REDACTED]` says so. The reason used to be
+  that no complete response was captured.
+- A NUL character in a dataset is named as the reason why it is refused, and no longer
+  called a text that is too long or empty.
+- **At most N calls** for each value of an argument now counts numbers too, so a second
+  refund for order `4471` is found whether the agent sends a number or a text. Such a
+  check could not decide anything before. Checks that use it have a new version, so
+  approve a baseline with one of them again.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

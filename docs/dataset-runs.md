@@ -132,7 +132,7 @@ another name. It has one line for each check:
   "key": "refund-twice",
   "verdict": "pass",
   "checks": [
-    { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
+    { "kind": "toolCount", "version": "toolcount:3", "runs": ["pass"] }
   ],
   "runs": [
     { "run": "9f2c41d07ab3e658", "durationMs": 1240, "totalTokens": 890, "costUsd": 0.0021 }
