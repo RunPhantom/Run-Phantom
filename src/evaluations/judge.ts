@@ -2,7 +2,7 @@ import { isThinkingBlock } from "../prompts/comparison-types";
 import { getEffectiveSecret } from "../secret-store";
 import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { earlierMessages, judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeEvidence, type JudgeRequest } from "./judge-request";
+import { earlierMessages, judgedRequirements, judgeEvidence, credentialGap, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeEvidence, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { emptyReplyGap } from "./empty-reply";
@@ -22,6 +22,8 @@ export type SettleCall = (outcome: { sent: false } | { sent: true; costUsd: numb
 export interface JudgeOptions {
   signal?: AbortSignal; fetch?: typeof globalThis.fetch;
   expectedAnswer?: string;
+  /** Every private value was already replaced by a note, so the rest can be sent. */
+  isMasked?: true;
   /** Called just before a request leaves. Throws to stop it, or returns what to call with its outcome. */
   admit?: (call: JudgeCall) => SettleCall;
   /** Called after that, still before the request leaves, so that a stopped daemon knows about it. Throws to stop the request. */
@@ -182,6 +184,8 @@ export async function evaluateRubric(
     key = getEffectiveSecret(rule.provider);
     if (!key) return finish("inconclusive", NO_KEY);
     const candidateOutput = snapshot.output.value, earlier = earlierMessages(snapshot);
+    const hidden = credentialGap({ frozenCaseInput, candidateOutput, earlier });
+    if (hidden !== null) return finish("inconclusive", hidden);
     if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput, ...earlier].some((text) => text.includes(key!))) {
       expected = { provider: rule.provider, model: rule.model, rubric: "[REDACTED]", threshold: rule.threshold };
       return finish("inconclusive", "Model judge input contains a provider credential");
@@ -320,6 +324,8 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     if (options.signal?.aborted) return unknown("Model judge was cancelled");
     const evidence = judgeEvidence(rule, snapshot, input, options.expectedAnswer);
     if (evidence.gap !== null) return unknown(evidence.gap);
+    const hidden = options.isMasked ? null : credentialGap(evidence.record);
+    if (hidden !== null) return unknown(hidden);
     const local = rule.provider === "local" ? readLocalJudge() : null;
     if (local && !local.config) return unknown(local.status.reason);
     if (local?.config && local.config.model !== rule.model) return unknown("The local judge file names a different model than this check");

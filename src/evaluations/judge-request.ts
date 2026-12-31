@@ -5,6 +5,7 @@ import { holdsMask } from "./checks/masks";
 import { endingFact, saidBeforeEnd } from "./ending-words";
 import { isMasked } from "./tool-response";
 import { scrubLogins } from "../verification/redaction";
+import { redactNestedText } from "../verification/serialization";
 import { WITHHELD } from "./run-review/private";
 import { doubtReason, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
@@ -56,6 +57,16 @@ function withoutLogins<T>(value: T): T {
   if (typeof value === "string") return value.split(WITHHELD).map(scrubLogins).join(WITHHELD) as T;
   if (Array.isArray(value)) return value.map(withoutLogins) as T;
   return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item)])) as T : value;
+}
+
+const holdsCredential = (value: unknown): boolean => typeof value === "string" ? redactNestedText(value) !== value
+  : !!value && typeof value === "object" && Object.values(value).some(holdsCredential);
+export const NOT_SENT = "This run may hold a password or another credential, and other parts of it may repeat the value, so nothing was sent";
+/** Why a record is not sent although the snapshot saw nothing hidden in it. Asked only before sending, so that saved results stay as they are. */
+export function credentialGap(record: Record<string, unknown>): string | null {
+  for (const step of (record.steps ?? []) as Array<Record<string, unknown>>) if (step.type === "tool")
+    for (const [field, part] of [["arguments", "arguments"], ["result", "results"]]) if (holdsCredential(step[field])) return `The ${part} of ${String(step.tool)} were redacted`;
+  return holdsCredential(record) ? NOT_SENT : null;
 }
 
 const encoder = new TextEncoder();

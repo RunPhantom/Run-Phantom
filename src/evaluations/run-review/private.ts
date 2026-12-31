@@ -1,4 +1,4 @@
-import { isSensitiveKey, redactText } from "../../verification/serialization";
+import { isSensitiveKey, redactNestedText } from "../../verification/serialization";
 
 /** Takes the place of a hidden value. The judge must not take the gap for a fault of the agent. */
 export const WITHHELD = "(hidden from this review only, the tool received the real value)";
@@ -38,7 +38,7 @@ function maskText(text: string): string {
     out += text.slice(kept, from) + quote + WITHHELD + quote;
     kept = FIELD.lastIndex = to;
   }
-  return redactText(out + text.slice(kept)).replace(PLACEHOLDER, WITHHELD);
+  return redactNestedText(out + text.slice(kept)).replace(PLACEHOLDER, WITHHELD);
 }
 /** Hides keys, passwords and similar values wherever they stand in what is about to be sent. */
 export function mask<T>(value: T, depth = 0): T {

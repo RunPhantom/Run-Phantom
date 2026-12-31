@@ -11,7 +11,7 @@ import { VERIFICATION_LIMITS as L, type Coverage, type Predicate, type RuntimeEv
 import { parsePredicate, validateOrigin } from "./validation";
 import { RingBuffer } from "./ring-buffer";
 import { evaluatePredicate } from "./predicates";
-import { sanitizeWithReport } from "./serialization";
+import { redactNestedText, sanitizeWithReport } from "./serialization";
 import { saveReport } from "./store";
 import { boundReportContext } from "./report-context";
 import { getRunById } from "../db";
@@ -64,7 +64,7 @@ export class BrowserAutomation {
     return wanted;
   }
   #tick(session: BrowserSession): number { return session.cursor = Math.max(Date.now(), session.cursor + 1); }
-  #scrub(session: BrowserSession, value: unknown) { const safe = sanitizeWithReport(value, { scrubString: text => scrubBrowserSecrets(text, session.secrets) }); return { value: safe.value, redacted: !!safe.redacted, truncated: !!safe.truncation }; }
+  #scrub(session: BrowserSession, value: unknown) { const safe = sanitizeWithReport(value, { scrubString: text => redactNestedText(scrubBrowserSecrets(text, session.secrets)) }); return { value: safe.value, redacted: !!safe.redacted, truncated: !!safe.truncation }; }
   #state(session: BrowserSession, generation: number, value: unknown): void {
     if (session.summary.state === "closed" || session.summary.state === "unavailable") return;
     try {

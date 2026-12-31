@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { isAllowedRemoteAddress, hostnameOnly } from "../local-access";
 import { getRunById } from "../db";
 import { parseBrowserMessage, validateOrigin, parseFlowSteps } from "./validation";
-import { sanitizeWithReport } from "./serialization";
+import { redactNestedText, sanitizeWithReport } from "./serialization";
 import { isSensitiveKey } from "./redaction";
 import { RingBuffer } from "./ring-buffer";
 import { CAUSAL_CAPABILITY, BUSINESS_CAPABILITY, PROTOCOL_VERSION, SEMANTIC_CAPABILITY, SOURCE_CAPABILITY, TREE_CAPABILITY, relativeTargetKey, VERIFICATION_LIMITS as L,
@@ -478,7 +478,7 @@ export class VerificationBridge {
           if (!secret || (secret.length < 4 && out !== secret)) continue;
           if (out.includes(secret)) out = out.split(secret).join("[REDACTED]");
         }
-        return out;
+        return redactNestedText(out);
     } });
     return { value: sanitized.value, incomplete: !!sanitized.redacted || !!sanitized.truncation,
       redacted: !!sanitized.redacted, truncated: !!sanitized.truncation };

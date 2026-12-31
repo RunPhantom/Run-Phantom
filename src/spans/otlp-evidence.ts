@@ -1,6 +1,6 @@
 import { normalizeOtelId } from "../ids";
 import { defaultIsSensitiveKey } from "../verification/redaction";
-import { redactText } from "../verification/serialization";
+import { redactText, redactNestedText } from "../verification/serialization";
 
 export const OTLP_EVIDENCE_LIMITS = { events: 128, links: 128, attributes: 128,
   valueItems: 128, depth: 8, valueNodes: 4096, text: 4096, key: 256, bytes: 256 * 1024 } as const;
@@ -52,7 +52,7 @@ export function captureOtlpEvidence(span: unknown, resourceSpans: unknown, scope
     if (typeof value !== "string") { capture.invalidValues++; return null; }
     const noNul = value.replace(/\0/g, "\uFFFD");
     if (noNul !== value) capture.invalidValues++;
-    const safe = redactText(noNul, defaultIsSensitiveKey);
+    const safe = redactNestedText(noNul, defaultIsSensitiveKey);
     if (safe !== noNul) capture.redactedValues++;
     if (safe.length > OTLP_EVIDENCE_LIMITS.text) { capture.truncatedValues++; return "[TRUNCATED]"; }
     return safe;

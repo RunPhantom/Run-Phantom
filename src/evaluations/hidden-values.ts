@@ -1,6 +1,6 @@
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { OTLP_EVIDENCE_LIMITS, type EvidenceAttribute, type EvidenceValue, type OtlpEvidence } from "../spans/otlp-evidence";
-import { redactText } from "../verification/serialization";
+import { redactNestedText, redactText } from "../verification/serialization";
 import { holdsMask } from "./checks/masks";
 import { receiptOf } from "./long-attributes";
 import { UNAVAILABLE_EVIDENCE, type SnapshotSpan } from "./protocol";
@@ -50,7 +50,7 @@ const MAX_DEPTH = 32, MAX_NODES = 20_000;
 interface Budget { nodes: number }
 
 function hidesText(text: string, place: Place, budget: Budget, depth: number): boolean {
-  if (UNAVAILABLE_EVIDENCE.test(text) || redactText(text) !== text) return true;
+  if (UNAVAILABLE_EVIDENCE.test(text) || redactNestedText(text) !== text) return true;
   const trimmed = text.trim(), isStructure = JSON_START.test(trimmed);
   if (isStructure || trimmed.startsWith('"') && trimmed.endsWith('"')) {
     let parsed: unknown;
