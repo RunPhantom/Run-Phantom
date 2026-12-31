@@ -413,15 +413,19 @@ function quotedValueEnd(text: string, start: number, delimiter: string): number 
   return start + (REST_OF_LINE.exec(text)?.[0].length ?? 0);
 }
 
+/** `n === 1 ? "token" : "tokens"` is a choice and no field. */
+const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
+/** These name a credential and hold none: a kind, the place on a list, or what happened to it. */
+const NO_LOGIN = /type$|(?:(?:next|prev(?:ious)?)[-_]?page|continuation)[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
-function scrubNamedFields(text: string): string {
+function scrubNamedFields(text: string, onlyData = false): string {
   let out = '';
   let position = 0;
   FIELD.lastIndex = 0;
   for (let field = FIELD.exec(text); field !== null; field = FIELD.exec(text)) {
     const [whole, , quotedKey, valueQuote, assignedKey, assignedQuote] = field;
     const key = quotedKey ?? assignedKey;
-    if (!namesCredential(key)) {
+    if (!namesCredential(key) || (onlyData && (assignedKey !== undefined || AFTER_QUESTION_MARK.test(text.slice(Math.max(0, field.index - 9), field.index))))) {
       // The quote before the value can also be the one that opens the next key.
       FIELD.lastIndex = Math.max(field.index + 1, FIELD.lastIndex - (valueQuote ?? assignedQuote).length);
       continue;
@@ -431,7 +435,7 @@ function scrubNamedFields(text: string): string {
     BARE_VALUE.lastIndex = start;
     const end = delimiter ? quotedValueEnd(text, start, delimiter) : start + (BARE_VALUE.exec(text)?.[0].length ?? 0);
     const value = text.slice(start, end);
-    if (value === '' || isCount(key, value) || (!delimiter && /^(?:null|none|true|false)$/i.test(value))) continue;
+    if (value === '' || isCount(key, value) || (onlyData && (NO_LOGIN.test(key) || STATE.test(value))) || (!delimiter && /^(?:null|none|true|false)$/i.test(value))) continue;
     out += text.slice(position, start) + REDACTED_VALUE;
     position = end;
     FIELD.lastIndex = position;
@@ -440,6 +444,9 @@ function scrubNamedFields(text: string): string {
 }
 /** The name and password in an address of any kind, such as that of a database. A number and a slash are a port. */
 const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
+
+/** Logins in data: a field of JSON or of a dictionary, or in an address. Code such as `api_key=key` stays whole, because a reader could take a mark in it for a fault. */
+export const scrubLogins = (text: string): string => scrubNamedFields(text, true).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
 
 /**
  * Free-text credential scrub shared by team ingest and the provider summary

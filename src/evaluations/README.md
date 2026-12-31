@@ -225,7 +225,7 @@ In **Evaluations → Experiments**, tick 2–20 completed or cancelled experimen
 
 The analysis shows passing, failing and inconclusive outcomes, the observed pass fraction, and resolved coverage. Unresolved-outcome bounds range from the fraction already known to pass to the fraction that could pass if all inconclusive outcomes passed. This range reflects missing evidence; it is not a confidence interval. A cancelled or errored experiment keeps its available case results but prevents the all-trial gate from passing.
 
-Download the versioned JSON analysis to retain its exact selection, dataset hash, evaluator versions and compact outcomes. The operation reads frozen experiments without replay or provider calls. Missing history, active experiments, incompatible definitions and selections exceeding 8 MiB of stored evidence reject as a whole; the report is capped at 1 MiB. The HTTP operation is `POST /api/evaluations/analyses/repeated-trials` with `{ "experimentIds": ["FIRST_ID", "SECOND_ID"] }`; MCP uses `eval_run` with `action: "analyze"` and the same `experimentIds`.
+Download the versioned JSON analysis to retain its exact selection, dataset hash, evaluator versions and compact outcomes. The operation reads frozen experiments without replay or provider calls. Missing history, active experiments, incompatible definitions and selections exceeding 64 MiB of stored evidence reject as a whole; the report is capped at 1 MiB. The HTTP operation is `POST /api/evaluations/analyses/repeated-trials` with `{ "experimentIds": ["FIRST_ID", "SECOND_ID"] }`; MCP uses `eval_run` with `action: "analyze"` and the same `experimentIds`.
 
 ## Numeric distributions and trends
 

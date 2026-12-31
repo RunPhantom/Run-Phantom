@@ -12,6 +12,7 @@ import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
 import { stepsConfirmed } from "./tool-evidence";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
+import { withoutLongResults } from "./snapshot-extras";
 import * as store from "./store";
 import { boundedText, EvaluationError, fields, object, parseAssignments, parseId, parseJudgeConsent, parseVersion } from "./validation";
 
@@ -191,7 +192,7 @@ const surelyPasses = ({ inputMatch, snapshot, case: { rules } }: CaseResult) => 
 
 /** Whether a new load of the assigned run would freeze the same evidence. A deleted run can no longer give another answer. */
 function isUnchanged({ runId, outputSpanId }: Assignment, saved: Snapshot): boolean {
-  try { return snapshotTag(loadSnapshot(runId, outputSpanId)) === snapshotTag(saved); }
+  try { const run = loadSnapshot(runId, outputSpanId), tag = snapshotTag(saved); return snapshotTag(run) === tag || snapshotTag(withoutLongResults(run)) === tag; }
   catch (cause) { if (cause instanceof EvaluationError && cause.status === 404) return true; throw cause; }
 }
 /**

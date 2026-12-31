@@ -26,7 +26,7 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { recordedEnd } from "../step-time";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
-import { addSnapshotExtras } from "./snapshot-extras";
+import { addLongResults, addSnapshotExtras, type CapturedSpan } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
 import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
@@ -599,8 +599,9 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const repliers = [...new Set([selected && nearestAgent(selected), innerAgent?.row.id, ...(agentRoots.length === 1 ? [agentRoots[0].row.id] : [])])].filter((id): id is string => !!id);
   const earlier = isPromptRun(views.map((view) => view.attrs)) || run.prompt_only ? { complete: true, items: [] }
     : earlierText(requests, spoken, { value: selected?.output ?? null, spanId: selected?.row.id ?? null, agents: repliers, ...(isGraph ? { said: saidInGraph(replyAround(views, ancestry).value) } : {}) }, toolRows.map((view) => ({ name: handoffs.get(view.row.id) ?? (view.normalized.kind === "tool" ? view.normalized.name : view.row.name), startedAt: view.started })), (value) => { const safe = sanitizeSnapshotText(value); return safe.redacted || safe.truncated ? null : safe.value; }, !!gap?.noModel);
-  addSnapshotExtras(snapshot, earlier, views.map(({ row, complete, output, outputSource }, index) =>
-    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) })), sanitizeSnapshotText, evidenceLimit);
+  const steps = views.map(({ row, complete, output, outputSource }, index): CapturedSpan =>
+    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id), ...(copies.has(row.id) ? { copy: true as const } : {}) }));
+  addSnapshotExtras(snapshot, earlier, steps, sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {
@@ -608,5 +609,5 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
     if (definitions) snapshot.agentDefinitions = definitions;
   }
   addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
-  return snapshot;
+  return addLongResults(snapshot, steps, sanitizeSnapshotText);
 }

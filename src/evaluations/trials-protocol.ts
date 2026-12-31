@@ -2,7 +2,8 @@ import type { Rule, Status } from "./protocol";
 
 export const TRIAL_ANALYSIS_FORMAT = "runphantom-repeated-trial-analysis/v1" as const;
 export const MAX_TRIALS = 20;
-export const MAX_TRIAL_ACQUISITION_BYTES = 8 * 1024 * 1024;
+/** Room for 20 experiments at their own limit of 3 MB. They are read one after the other. */
+export const MAX_TRIAL_ACQUISITION_BYTES = 64 * 1024 * 1024;
 export interface TrialCounts {
   total: number; pass: number; fail: number; inconclusive: number; passRate: number; resolvedCoverage: number;
   unresolvedBounds: { lower: number; upper: number };

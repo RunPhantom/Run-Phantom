@@ -168,7 +168,7 @@ describe("repeated trial bounded frozen acquisition", () => {
     const text = JSON.stringify({ payload: "界".repeat(Math.ceil(MAX_TRIAL_ACQUISITION_BYTES / 9)) });
     getDrizzleDb().$client.query("UPDATE evaluation_experiments SET data=?").run(text);
     const parse = spyOn(JSON, "parse"); let consumed = 0;
-    try { expect(() => readExperimentSelection(["a", "b", "c"], () => { consumed++; })).toThrow("8 MiB"); expect(consumed).toBe(0); expect(parse).not.toHaveBeenCalled(); }
+    try { expect(() => readExperimentSelection(["a", "b", "c"], () => { consumed++; })).toThrow("64 MiB"); expect(consumed).toBe(0); expect(parse).not.toHaveBeenCalled(); }
     finally { parse.mockRestore(); }
   });
 });

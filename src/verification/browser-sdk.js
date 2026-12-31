@@ -201,7 +201,15 @@ var UNSERIALIZABLE_VALUE = "[UNSERIALIZABLE]";
 var OMIT_VALUE = Symbol("omit");
 var MAX_KEY_LENGTH = 256;
 var MAX_TOTAL_CHARACTERS = Math.floor(TRANSPORT_LIMITS.MAX_MESSAGE_BYTES / 4);
-var MAX_TOTAL_NODES = TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS * 5;
+var TRANSPORT = {
+  characters: MAX_TOTAL_CHARACTERS,
+  text: TRANSPORT_LIMITS.MAX_STRING_LENGTH,
+  error: TRANSPORT_LIMITS.MAX_ERROR_LENGTH,
+  items: TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS,
+  keys: TRANSPORT_LIMITS.MAX_OBJECT_KEYS,
+  nodes: TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS * 5,
+  depth: TRANSPORT_LIMITS.MAX_SERIALIZE_DEPTH
+};
 var mapEntries = Object.getOwnPropertyDescriptor(Map.prototype, "entries").value;
 var mapSize = Reflect.get(Object.getOwnPropertyDescriptor(Map.prototype, "size"), "get");
 var mapNext = Object.getPrototypeOf(new Map().entries()).next;
@@ -233,7 +241,7 @@ function sanitize(value, state, depth, key) {
     state.redacted = true;
     return REDACTED_VALUE;
   }
-  if (depth > TRANSPORT_LIMITS.MAX_SERIALIZE_DEPTH || state.nodes >= MAX_TOTAL_NODES) {
+  if (depth > state.limits.depth || state.nodes >= state.limits.nodes) {
     state.truncatedValues += 1;
     return TRUNCATED_VALUE;
   }
@@ -245,10 +253,10 @@ function sanitize(value, state, depth, key) {
     const redacted = redactText(scrubbed);
     if (redacted !== value)
       state.redacted = true;
-    const scanned = redacted.slice(0, TRANSPORT_LIMITS.MAX_STRING_LENGTH * 4);
+    const scanned = redacted.slice(0, state.limits.text * 4);
     if (scanned.length !== redacted.length)
       state.truncatedValues += 1;
-    return boundedString(scanned, state, key?.toLowerCase() === "error" ? TRANSPORT_LIMITS.MAX_ERROR_LENGTH : TRANSPORT_LIMITS.MAX_STRING_LENGTH);
+    return boundedString(scanned, state, key?.toLowerCase() === "error" ? state.limits.error : state.limits.text);
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value))
@@ -274,7 +282,7 @@ function sanitize(value, state, depth, key) {
     const total = mapSize.call(value);
     let n = 0;
     for (;; ) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         state.droppedItems += total - n;
         break;
       }
@@ -312,7 +320,7 @@ function sanitize(value, state, depth, key) {
     const total = setSize.call(value);
     let n = 0;
     for (;; ) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         state.droppedItems += total - n;
         break;
       }
@@ -331,7 +339,7 @@ function sanitize(value, state, depth, key) {
     const out = [];
     let n = 0;
     for (;n < len; n += 1) {
-      if (state.nodes >= MAX_TOTAL_NODES || n >= TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS) {
+      if (state.nodes >= state.limits.nodes || n >= state.limits.items) {
         state.droppedItems += len - n;
         break;
       }
@@ -371,10 +379,10 @@ function sanitize(value, state, depth, key) {
     if (Array.isArray(value)) {
       const out2 = [];
       const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
-      const considered = Math.min(length, TRANSPORT_LIMITS.MAX_COLLECTION_ITEMS);
+      const considered = Math.min(length, state.limits.items);
       state.droppedItems += Math.max(0, length - considered);
       for (let index = 0;index < considered; index += 1) {
-        if (state.nodes >= MAX_TOTAL_NODES) {
+        if (state.nodes >= state.limits.nodes) {
           state.droppedItems += 1;
           continue;
         }
@@ -385,7 +393,7 @@ function sanitize(value, state, depth, key) {
           continue;
         }
         const sanitized = sanitize(descriptor.value, state, depth + 1);
-        if (state.nodes >= MAX_TOTAL_NODES) {
+        if (state.nodes >= state.limits.nodes) {
           state.droppedItems += 1;
           continue;
         }
@@ -396,7 +404,7 @@ function sanitize(value, state, depth, key) {
     const out = Object.create(null);
     const allKeys = Object.keys(value);
     state.droppedItems += Object.getOwnPropertySymbols(value).length;
-    const keys = allKeys.slice(0, TRANSPORT_LIMITS.MAX_OBJECT_KEYS);
+    const keys = allKeys.slice(0, state.limits.keys);
     state.droppedItems += Math.max(0, allKeys.length - keys.length);
     const read = keys.map((key2) => {
       try {
@@ -439,8 +447,9 @@ function sanitize(value, state, depth, key) {
 }
 function sanitizeWithReport(value, options = {}) {
   const state = {
+    limits: options.limits ?? TRANSPORT,
     seen: new WeakSet,
-    remainingCharacters: MAX_TOTAL_CHARACTERS,
+    remainingCharacters: (options.limits ?? TRANSPORT).characters,
     nodes: 0,
     droppedItems: 0,
     truncatedValues: 0,

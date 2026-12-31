@@ -249,6 +249,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **Checks and judges read longer tool results.** A tool result can have 16 KB
+  instead of 4 KB, and one run 64 KB of them. A text of more than 4,096
+  characters or a list of more than 100 rows no longer makes a result unreadable.
+  A very large experiment gives up long results first.
 - **Judges answer four at a time.** An experiment asks a hosted model about up
   to four cases at once, so its results are there in about a third of the
   time. The call and cost limits hold as before. A local model still gets one
@@ -328,6 +332,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A password in JSON that stands inside another text, or in the address of a database,
+  is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
+  it is, and checks on this computer still read everything.
 - A click on a run further down the list in **Runs** and **Search** always opens it. The
   first click could jump back to the top of the list instead.
 - A reply that arrives late no longer pulls you back to a page you have left. This

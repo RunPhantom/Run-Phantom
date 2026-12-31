@@ -252,7 +252,8 @@ describe("while it runs", () => {
     const run = await daemon.poll(async () => daemon.ok<PromptRunView>(`/api/evaluations/prompt-runs/${id}`).catch(() => null), value => value?.status === "interrupted"), sent = daemon.prompts.length;
     expect(sent).toBeLessThan(8); await Bun.sleep(200); expect(daemon.prompts).toHaveLength(sent); lock.close();
     expect(run!.cases.some(item => item.status === "running" || item.status === "notStarted")).toBe(false);
-    expect(spend()).toHaveLength(sent); expect(spend().every(row => row.status === "settled" && row.charged > 0)).toBe(true);
+    // A call that was stopped on its way counts as sent, because nobody knows whether the provider got it.
+    expect(spend().length).toBeGreaterThanOrEqual(sent); expect(spend()).toHaveLength(run!.cases.filter(item => item.status !== "notSent").length); expect(spend().every(row => row.status === "settled" && row.charged > 0)).toBe(true);
     daemon.answer(() => ({ text: "Order" })); expect((await daemon.run(body)).run.status).toBe("completed");
   }, 20_000);
   test("one failing worker stops the others", async () => {
@@ -273,7 +274,8 @@ describe("while it runs", () => {
     expect(run.status).toBe("cancelled"); expect(run.cases.every(item => item.status === "failed" || item.status === "notSent")).toBe(true); expect(daemon.prompts).toHaveLength(3);
   }, 20_000);
   test("an answer that is saved but cannot be graded says so", async () => {
-    await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
+    await open({ client: { available: () => true, async execute() { return { output: "\u001b".repeat(12_000), finishReason: "stop", provenance: "controlled-http-fixture", usage: {} }; } } });
+    const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
     expect(run).toMatchObject({ experimentId: null, note: expect.stringContaining("could not be graded") }); expect(run.cases[0]).toMatchObject({ status: "completed", reason: expect.stringContaining("storage limit") });
   });
   test("nothing starts while the workspace is being cleared", async () => {

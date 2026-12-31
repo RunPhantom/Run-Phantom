@@ -1,6 +1,6 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
-import { sanitizeWithReport } from "../verification/serialization";
+import { sanitizeWithReport, type SerializationLimits } from "../verification/serialization";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
@@ -11,6 +11,7 @@ import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "../pricing/repeated-calls";
 import { framedResult, hidesError } from "./framework-tools";
 import { callId } from "./tool-response";
+import { STEP_VALUE_LIMITS } from "./step-value-limits";
 import { isToolName } from "./validation-primitives";
 import { compareWithDeclared } from "./declared-input";
 import { readRequests } from "./run-review/conversation";
@@ -28,6 +29,10 @@ export interface CapturedSpan {
   /** Another span is certain to describe the same model call. */
   copy?: true;
 }
+/** Bytes of one result and the limits inside it. */
+interface ResultLimits { one: number; inside?: SerializationLimits }
+/** What a run keeps in any case. `addLongResults` only ever adds to it, so a full experiment can take that away again and nothing else changes. */
+const SHORT = { one: 4 * 1024, together: 16 * 1024 }, LONG: ResultLimits = { one: L.MAX_TOOL_RESULT_BYTES, inside: STEP_VALUE_LIMITS };
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
 /**
@@ -69,15 +74,35 @@ export function addSnapshotExtras(snapshot: Snapshot, earlier: NonNullable<Snaps
       if (mark > room) continue;
       tool.problem = true; room -= mark;
     }
-    let result = readResult(span, clean);
+    let result = readResult(span, clean, SHORT);
     const bytes = result.status === "available" ? size(result.value) : 0;
-    if (total + bytes > L.MAX_TOOL_RESULT_TOTAL_BYTES || cost(result) > room) result = shed(result);
+    if (total + bytes > SHORT.together || cost(result) > room) result = shed(result);
     else total += bytes;
     if (cost(result) > room) continue;
     tool.result = result; room -= cost(result);
   }
   uncompared.set(snapshot.tools, target => compareDeclared(target, spans, clean));
   return snapshot;
+}
+/** Puts longer results in the place of those that a run had to leave out. Has to run last, because they count for no other limit. */
+export function addLongResults(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText): Snapshot {
+  const byId = new Map(spans.map(span => [span.row.id, span]));
+  let total = snapshot.tools.reduce((sum, { result }) => sum + (result?.status === "available" ? size(result.value) : 0), 0), room = L.MAX_SNAPSHOT_WITH_RESULTS - size(snapshot);
+  // A result that was dropped for want of room is shorter than one that was too long, so more of them fit.
+  for (const left of ["shed", "truncated"] as const) for (const tool of snapshot.tools) {
+    const span = byId.get(tool.spanId);
+    if (tool.result?.status !== left || !span) continue;
+    const read = readResult(span, clean, LONG);
+    if (read.status !== "available") continue;
+    const result: ToolResultEvidence = { ...read, long: left }, bytes = size(result.value), more = cost(result) - cost(tool.result);
+    if (total + bytes > L.MAX_TOOL_RESULT_TOTAL_BYTES || more > room) continue;
+    tool.result = result; total += bytes; room -= more;
+  }
+  return snapshot;
+}
+/** The same run as it was before `addLongResults`, also when it was saved in between. */
+export function withoutLongResults(snapshot: Snapshot): Snapshot {
+  return { ...snapshot, tools: snapshot.tools.map(tool => tool.result?.long ? { ...tool, result: { status: tool.result.long, source: tool.result.source, format: null, value: null } } : tool) };
 }
 
 /** Comparing takes too long to do for every run that somebody opens, so it waits here until a check asks. */
@@ -97,7 +122,7 @@ function compareDeclared(snapshot: Snapshot, spans: readonly CapturedSpan[], cle
   for (const [tool, verdict] of found.steps) tool.declared = safe(verdict);
   if (found.requests.length) snapshot.otherRequests = found.requests.map(({ declared, ...request }) => ({ ...request, declared: safe(declared) }));
   // A part of the verdicts could pass a run that another part would fail.
-  if (size(snapshot) > L.MAX_SNAPSHOT) dropDeclared(snapshot);
+  if (size(withoutLongResults(snapshot)) > L.MAX_SNAPSHOT) dropDeclared(snapshot);
 }
 const dropDeclared = (snapshot: Snapshot) => { delete snapshot.otherRequests; for (const tool of snapshot.tools) delete tool.declared; };
 
@@ -189,7 +214,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText): ToolResultEvidence {
+function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText, limits: ResultLimits): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
   if (row.unavailable?.output || row.unavailable?.attributes) return unavailable("withheld");
@@ -197,7 +222,7 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
   if (typeof output !== "string") return unavailable("invalid");
   const safe = clean(output);
   if (safe.redacted) return unavailable("redacted");
-  if (safe.value === null || safe.truncated || size(safe.value) > L.MAX_TOOL_RESULT_BYTES) return unavailable("truncated");
+  if (safe.value === null || safe.truncated || size(safe.value) > limits.one) return unavailable("truncated");
   const read = (text: string, inside = false): ToolResultEvidence => {
     try {
       const parsed = parseUniqueJsonEvidence(text), framed = !inside && attributes ? framedResult(attributes, parsed) : null;
@@ -205,7 +230,7 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
         const inner = clean(framed.content);
         return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
       }
-      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed);
+      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed, { limits: limits.inside });
       return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
     } catch (error) {
       if (error instanceof LossyJsonNumberError) return unavailable("truncated");
@@ -263,12 +288,21 @@ type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
 const readsWords = (rule: Rule) => rule.kind === "rubric" || forbidsText(rule);
 const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
- * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
- * tool results lose them first. A dataset that fitted before these fields existed always fits.
+ * Makes an experiment fit its limit by giving up evidence that no older check reads. Long results go first, run by run,
+ * beginning with the runs that have the most of them. `shedUnread` comes next, so a check that is added later can still find
+ * what no check reads yet. Cases whose checks do not read tool results lose them before the others.
+ * A dataset that fitted before these fields existed always fits.
  */
-export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number): void {
-  let total = size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], limit: number, shedUnread?: () => void): void {
+  const measure = () => size(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+  let total = measure();
   const reads = (item: T) => item.case.rules.some(readsResults), unread = cases.filter(item => !reads(item)), read = cases.filter(reads);
+  const goBack = (item: T) => { const before = withoutLongResults(item.snapshot); return { item, before, saves: size(item.snapshot) - size(before) }; };
+  for (const { item, before, saves } of total > limit ? [unread, read].flatMap(list => list.map(goBack).filter(({ saves }) => saves > 0).sort((a, b) => b.saves - a.saves)) : []) {
+    if (total <= limit) break;
+    item.snapshot = before; total -= saves;
+  }
+  if (total > limit && shedUnread) { shedUnread(); total = measure(); }
   const give = (list: readonly T[], change: (snapshot: Snapshot) => void) => {
     for (const { snapshot } of list) {
       if (total <= limit) return;

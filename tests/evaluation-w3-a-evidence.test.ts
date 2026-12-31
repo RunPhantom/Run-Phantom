@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
@@ -6,14 +6,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
+import { snapshotTag } from "../src/evaluations/candidates";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
+import { judgeEvidence, judgePrompt, requirementsRequest, scoreRequest } from "../src/evaluations/judge-request";
 import { loadSnapshot } from "../src/evaluations/loader";
 import { EVALUATION_LIMITS as L, type Experiment, type Rule, type RuleResult, type Snapshot } from "../src/evaluations/protocol";
 import { evaluationReportJUnit } from "../src/evaluations/report";
 import { releaseReport } from "../src/evaluations/release-report";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { evaluateRule } from "../src/evaluations/rules";
+import { addLongResults, addSnapshotExtras, fitSnapshotExtras, withoutLongResults, type CapturedSpan } from "../src/evaluations/snapshot-extras";
+import { pendingCase } from "../src/evaluations/service";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
@@ -189,10 +193,33 @@ describe("tool results", () => {
     expect(status(field({ is: "equals", value: 129 }), { status: "129" })).toBe("fail");
     expect(status(field({ is: "equals", value: 129 }), { status: 129 })).toBe("pass");
   });
-  test("over the total keep the first ones and mark the rest as dropped", () => {
-    const captured = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => refund(`r${index}`, {}, { text: "y".repeat(3500) }, { start: 10 + index, end: 11 + index })));
-    expect(captured.tools.map(tool => tool.result?.status)).toEqual(["available", "available", "available", "available", "shed", "shed"]);
+  test("over the total keep the first ones and mark the rest", () => {
+    const captured = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => refund(`r${index}`, {}, { text: "y".repeat(14_000) }, { start: 10 + index, end: 11 + index })));
+    expect(captured.tools.map(tool => tool.result?.status)).toEqual(["available", "available", "available", "available", "truncated", "truncated"]);
     expect(captured).toMatchObject({ truncated: false, redacted: false });
+  });
+  test("a judge reads a long result to its end, and nothing of one that is too long", () => {
+    const rule: Rule = { kind: "rubric", provider: "openai", model: "gpt-5.4-mini", rubric: "Correct", threshold: 1, requirements: [{ id: "r", text: "The amount is the one on the page." }], evidence: { toolPath: true, toolResults: true } };
+    const asked = (result: unknown) => judgeEvidence(rule, snapshot(agent(), model("ask"), refund("page", {}, result), model("answer", SAID, { start: 80, end: 85 })), INPUT);
+    const page = (length: number) => `${"word ".repeat(length / 5)}The last line.`;
+    for (const long of [page(12_000), { page: page(12_000) }, { error: page(12_000) }, [...Array.from({ length: 400 }, (_, row) => ({ row })), "The last line."]]) {
+      const evidence = asked(long);
+      expect(evidence.gap).toBeNull();
+      expect(JSON.stringify(evidence)).toContain("The last line.");
+    }
+    for (const over of [page(17_000), { page: page(17_000) }]) expect(asked(over).gap).toContain("result");
+  });
+  test("long tool inputs are left out as before, so they take no room from a short one", () => {
+    const refunded: Rule = { kind: "toolArgument", name: "issue_refund", path: "order", equals: 4471, match: "any" };
+    const write = (id: string, length: number) => refund(id, { body: "x".repeat(length) }, "ok");
+    const run = snapshot(agent(), model("ask"), write("a", 7900), write("b", 7900), write("c", 500), refund("d", { order: 4471 }, {}));
+    expect(run.tools.map(tool => tool.arguments?.status)).toEqual(["truncated", "truncated", "available", "available"]);
+    expect(evaluateRule(refunded, run).status).toBe("pass");
+  });
+  test("a secret deep inside a long result still hides the result", () => {
+    for (const secret of [{ password: "hunter2" }, { note: `sk-proj-${"x".repeat(50)}` }]) {
+      expect(snapshot(agent(), refund("rows", {}, [...Array.from({ length: 400 }, (_, row) => ({ row })), { a: { b: [secret] } }])).tools[0].result).toMatchObject({ status: "redacted", value: null });
+    }
   });
   test("a 1 MiB result leaves every unrelated check as it was", () => {
     const steps = (value: unknown) => [agent(), model("think"), refund("refund", { order: 1 }, value)], unrelated: Rule[] = [
@@ -448,19 +475,16 @@ describe("evidence that looks whole but is not", () => {
     for (const plain of ["**bold** and ***both***", "Your total is **129** today", "| **2024** | ok |", "2**100", "XXX", "a [link](https://a.test)", "<b>EMAIL</b>", "[1] first", "x * 2 ** 3"]) expect([plain, status(value("toolResult", clean), {}, plain)]).toEqual([plain, "pass"]);
   });
   test("a masked reply without room for its mark decides nothing", () => {
-    const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, answer = [{ role: "assistant", parts: [{ type: "text", content: "k" }] }], marked = new Set<boolean>();
-    const steps = Array.from({ length: 60 }, (_, index): Step => ({ id: `s${index}`, start: 10 + index, end: 90, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "n".repeat(120), "gen_ai.tool.call.arguments": JSON.stringify({ a: "q".repeat(250) }) } }));
-    const captured = (width: number) => snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": "in", "runphantom.output": `[MASKED] ${"w".repeat(15_000)}` } }), ...steps,
-      ...Array.from({ length: 90 }, (_, index) => model(`g${index}`, { "gen_ai.request.model": `m${index}`.padEnd(100 + width, "z"), "gen_ai.output.messages": JSON.stringify(answer) })));
-    // Each step in width adds 90 bytes, and the last bytes come from the reply.
-    for (let width = 0; width < 28; width++) {
-      const full = captured(width);
+    const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, marked = new Set<boolean>();
+    for (let room = 0; room < 40; room++) {
+      const full = snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": "in", "runphantom.output": "[MASKED] w" } }));
+      delete full.output.masked; delete full.earlierText; delete full.toolInventory; full.output.complete = true;
+      addSnapshotExtras(full, { complete: true, items: [] }, [], value => ({ value, redacted: false, truncated: false }), Buffer.byteLength(JSON.stringify(full)) + room);
       marked.add(full.output.masked === true);
-      expect([width, evaluateRule(absent, full).status]).toEqual([width, "inconclusive"]);
+      expect([room, evaluateRule(absent, full).status]).toEqual([room, "inconclusive"]);
     }
     expect(marked.size).toBe(2);
-    // Builds 28 snapshots of the largest size, which takes over 20 seconds on a slow machine.
-  }, 90_000);
+  });
   test("long runs of digits do not stall the reader", () => {
     const digits = "1234567890".repeat(1_600), started = performance.now();
     snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => model(`m${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: digits }] }]) })));
@@ -475,5 +499,207 @@ describe("evidence that looks whole but is not", () => {
   test("an order failure names two calls that were made", () => {
     const asked = model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c9","toolName":"b","input":"{}"}]' }), step = (name: string, start: number): Step => ({ ...refund(name, {}, {}, { start, end: start + 5 }), attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.arguments": "{}" } });
     expect(grade({ kind: "tools", operation: "sequence", names: ["a", "b", "c"] }, agent(), asked, step("c", 10), step("a", 20))).toMatchObject({ status: "fail", reason: "c came before a.", redacted: false });
+  });
+});
+
+describe("a login inside a text", () => {
+  const secret = ["Tr0ub4dor", "-synthetic"].join(""), address = ["postgres:", "//bob", `:${secret}`, "@db.example/x"].join("");
+  test.each([
+    ["JSON written into a text", JSON.stringify({ user: "bob", password: secret })], ["a database address", `Use ${address} now`],
+    ["a login after a long page", `${"word ".repeat(2500)}${address}`],
+  ])("%s never reaches a judge, and the rest does", (_name, text) => {
+    const rule = { kind: "rubric", provider: "openai", model: "gpt-5.4-mini", rubric: "Right", threshold: 1, requirements: [{ id: "a", text: "Right" }], evidence: { toolPath: true, toolResults: true } } as const;
+    const run = snapshot({ ...agent(), attributes: { ...agent().attributes, "runphantom.output": `${REPLY} ${text.slice(-200)}` } }, model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "fetch", arguments: { note: text.slice(-200) } }] }]) }, { start: 1, end: 2 }),
+      { id: "t", start: 3, end: 4, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.arguments": JSON.stringify({ note: text.slice(-200) }), "gen_ai.tool.call.result": JSON.stringify([{ type: "text", text: `Page 7. ${text}` }]) } }, model("last", SAID, { start: 5, end: 9 }));
+    const evidence = judgeEvidence(rule, run, INPUT);
+    if (evidence.gap !== null) throw new Error(evidence.gap);
+    for (const { body, system } of [requirementsRequest(rule, evidence), scoreRequest(rule, INPUT, run.output.value!, [text])]) {
+      expect(JSON.stringify(body)).not.toContain(secret); expect(JSON.stringify(body)).toContain("[REDACTED]");
+      if (system.includes("R1:")) { expect(system).toContain("hides a value that was really there"); expect(JSON.stringify(body)).toContain("Page 7."); }
+    }
+    expect(run.output.value).toContain(secret);
+  });
+  test.each([
+    ["a sentence", "Set max_tokens=256, see http://localhost:5947/runs and a:b@c. The password was reset."],
+    ["the state of a login", '{"password_reset":"sent","token_type":"bearer","next_page_token":"p2","password_changed":"yes"}'],
+    ["code", 'client = OpenAI(api_key=key, password=None); label = n === 1 ? "token" : "tokens"'],
+  ])("%s without a login is sent as it is", (_name, text) => {
+    const { system, userData } = judgePrompt({ rubric: "x" }, text, text);
+    expect(JSON.parse(userData)).toEqual({ referenceInput: text, candidateOutput: text }); expect(system).not.toContain("[REDACTED]");
+  });
+  test("a score is asked for with a note about the hidden login", () => {
+    const { system, userData } = judgePrompt({ rubric: "x" }, "q", `Use ${address}`);
+    expect(userData).toContain("postgres://[REDACTED]@db.example/x"); expect(system).toContain("no fault of the agent");
+  });
+});
+
+describe("an experiment at its limit", () => {
+  type Cases = Parameters<typeof fitSnapshotExtras>[0];
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const total = (cases: Cases) => bytes(cases.map(item => ({ case: item.case, snapshot: item.snapshot })));
+  const call = (id: string, name: string, result: string, at: number, input?: string): Step => ({ id, start: at, end: at + 1, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.result": result, ...(input ? { "gen_ai.tool.call.arguments": input } : {}) } });
+  const readsLookup = { kind: "value", from: { in: "toolResult", tool: "lookup", call: 1, path: "status" }, test: { is: "equals", value: "ok" } };
+  /** Built as the service builds the cases of an experiment. */
+  const many = (count: number, rules: unknown[], ...steps: Step[]) => {
+    clearAll(); capture("run", steps);
+    return Array.from({ length: count }, (_, index) => pendingCase({ id: `c${index}`, name: "C", input: null, rules } as unknown as Parameters<typeof pendingCase>[0], "run", loadSnapshot("run"))) as unknown as Cases;
+  };
+  const states = (cases: Cases, name: string) => cases.flatMap(item => item.snapshot.tools.filter(tool => tool.name === name).map(tool => tool.result?.status));
+  const long = (words: number) => `${"word ".repeat(words)}end`, lookup = call("a", "lookup", '{"status":"ok"}', 2), text = (length: number, seed = "x") => `${seed} `.repeat(length / 2);
+  /** What every run was limited to before results could be longer. */
+  const before = (cases: Cases) => cases.reduce((sum, item) => sum + L.MAX_SNAPSHOT + bytes(item.case) + 40, 0);
+  const said = (id: string, content: string, more: Record<string, unknown> = {}): Step => ({ id, start: 1, end: 2, attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]), ...more } });
+  const talk = (length: number) => ({ "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: text(length) }] }, { role: "user", parts: [{ type: "text", content: INPUT }] }]) });
+
+  test.each([["long pages", 4, 3000], ["many results of the old size", 15, 780]])("%s never cost another case its short result", (_name, pages, words) => {
+    const cases = many(20, [readsLookup], agent(), lookup, ...Array.from({ length: pages }, (_, index) => call(`p${index}`, "page", long(words), 10 + index)));
+    const limit = Math.round(total(cases) * 0.7); fitSnapshotExtras(cases, limit);
+    expect(total(cases)).toBeLessThanOrEqual(limit);
+    expect(states(cases, "lookup")).toEqual(Array(20).fill("available"));
+    expect(states(cases, "page")).toContain("available"); expect(new Set(states(cases, "page")).size).toBeGreaterThan(1);
+  });
+  test("results that no check of a case reads go before those that a check reads", () => {
+    const steps = [agent(), call("p", "page", long(3000), 2)], unread = many(5, [{ kind: "output", operation: "contains", value: "x" }], ...steps), read = many(5, [{ kind: "rubric", evidence: { toolResults: true } }], ...steps);
+    const cases = [...read, ...unread]; fitSnapshotExtras(cases, total(cases) - 60_000);
+    expect(states(read, "page")).toEqual(Array(5).fill("available")); expect(states(unread, "page")).toContain("truncated");
+  });
+  test("long results before them never cost a run its short results", () => {
+    const steps = [agent(), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", long(3000), 2 + index)), ...Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(376) }), 50 + index))];
+    const cases = many(4, [readsLookup], ...steps);
+    expect(states(cases.slice(0, 1), "lookup")).toEqual(Array(40).fill("available"));
+    expect(states(cases.slice(0, 1), "page")).toEqual(["available", "available", "available", "truncated", "truncated"]);
+    fitSnapshotExtras(cases, total(cases) - 170_000);
+    expect(new Set(states(cases, "lookup"))).toEqual(new Set(["available"]));
+  });
+  const crowd = (more: Record<string, unknown>, at = (index: number) => index) => Array.from({ length: 150 }, (_, index): Step => { const step = call(`c${index}`, "write", "ok", 100 + at(index), JSON.stringify({ text: "y".repeat(60) })); return { ...step, attributes: { ...step.attributes, ...(typeof more.pair === "string" ? { "gen_ai.tool.call.id": `call_${index >> 1}` } : more) } }; });
+  const heavy = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(15_500) } });
+  // Each of them once made an experiment too large that was accepted before, or cost it a result.
+  test.each<[string, Step[]]>([
+    ["marks of steps that recorded a problem", [heavy, lookup, ...crowd({ "error.type": "Timeout" })]],
+    ["marks of calls that two libraries recorded", [heavy, lookup, ...crowd({ pair: "yes" }, index => (index >> 1) * 2)]],
+    ["earlier texts of the agent", [heavy, lookup, ...[1, 2, 3, 4].map(index => said(`w${index}`, text(3800, `s${index}`))), ...crowd({})]],
+    ["a long conversation", [heavy, lookup, said("m", REPLY, talk(28_000)), ...crowd({})]],
+    ["very many calls with long results", [heavy, lookup, ...crowd({}), ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 400 + index))]],
+  ])("%s never take more room than before in a full experiment", (_name, steps) => {
+    for (const rules of [[readsLookup], [{ kind: "rubric", evidence: { toolPath: true } }]]) {
+      const cases = many(6, rules, ...steps), tools = cases.map(item => item.snapshot.tools.length);
+      fitSnapshotExtras(cases, before(cases));
+      expect(total(cases)).toBeLessThanOrEqual(before(cases)); expect(cases.map(item => item.snapshot.tools.length)).toEqual(tools);
+      if (rules[0] === readsLookup) expect(states(cases, "lookup")).toEqual(Array(6).fill("available"));
+    }
+  });
+  test("a run whose conversation never fitted goes back to exactly one short version of itself", () => {
+    // 40 results of 390 bytes fill the old 16 KB. Counted twice, they would leave no room for themselves.
+    const cases = many(3, [readsLookup], heavy, said("m", REPLY, { ...talk(23_000), "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: text(30_000) }]) }), ...Array.from({ length: 40 }, (_, index) => call(`s${index}`, "lookup", JSON.stringify({ status: "ok", page: "x".repeat(370) }), 10 + index, JSON.stringify({ text: "y".repeat(20) }))), ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 100 + index)));
+    expect(cases.map(item => item.snapshot.context!.messages.status)).toEqual(["shed", "shed", "shed"]);
+    fitSnapshotExtras(cases, before(cases));
+    expect(total(cases)).toBeLessThanOrEqual(before(cases)); expect(states(cases, "lookup")).toEqual(Array(120).fill("available"));
+  });
+  test("a saved experiment that is graded again loses long results before short ones", () => {
+    const saved = structuredClone(many(6, [readsLookup], agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))));
+    fitSnapshotExtras(saved, total(saved) - 100_000);
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available")); expect(states(saved, "page")).toContain("truncated"); expect(states(saved, "page")).toContain("available");
+  });
+  test.each([
+    ["many results just below the old limit", [agent(), lookup, ...Array.from({ length: 15 }, (_, index) => call(`p${index}`, "page", long(780), 10 + index))]],
+  ] as const)("a saved experiment that is graded again keeps what it kept before in place of %s", (_name, steps) => {
+    const saved = structuredClone(many(6, [readsLookup], ...steps)); fitSnapshotExtras(saved, total(saved) - 20_000);
+    expect(states(saved, "lookup")).toEqual(Array(6).fill("available"));
+  });
+  // Once saved, their length no longer says whether they were too long before: spaces are gone, and 1e+20 is written out.
+  test.each([
+    ["pages with many spaces", 5, "page", JSON.stringify({ status: "ok", rows: Array.from({ length: 90 }, (_, index) => ({ id: index, name: "a row of the page" })) }, null, 4)],
+    ["numbers with exponents", 1, "lookup", `{"status":"ok","rows":[${Array.from({ length: 9 }, () => `[${Array(45).fill("1e+20").join(",")}]`).join(",")}]}`],
+  ])("a saved experiment that is graded again gives up only what was too long before: %s", (_name, count, name, result) => {
+    const saved = structuredClone(many(4, [readsLookup], agent(), ...Array.from({ length: count }, (_, index) => call(`r${index}`, name, result, 10 + index)), ...(name === "lookup" ? [] : [call("z", "lookup", JSON.stringify({ status: "ok", page: text(3000) }), 100)]), call("long", "page", long(3000), 200)));
+    fitSnapshotExtras(saved, total(saved) - 45_000);
+    expect(states(saved, "lookup")).toEqual(Array(4).fill("available")); expect(states(saved, "page")).toContain("truncated");
+  });
+  test("a saved run that is graded again keeps the result that a new run keeps, however many later calls have marks", () => {
+    const kept: string[] = [];
+    for (const [length, reply] of [[25, 12_000], [35, 10_500], [45, 9_000], [50, 12_000]]) {
+      const root = agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_500), "runphantom.output": text(reply) } });
+      const failing = Array.from({ length: 180 }, (_, index) => { const step = call(`w${index}`, "write", "ok", 100 + index, JSON.stringify({ text: "y".repeat(length) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+      const saved = structuredClone(many(3, [readsLookup], root, call("a", "lookup", JSON.stringify({ status: "ok", page: text(1500) }), 2), ...[0, 1].map(index => call(`p${index}`, "page", long(1800), 10 + index)), ...failing));
+      const fresh = withoutLongResults(loadSnapshot("run")).tools.find(tool => tool.name === "lookup")!.result?.status;
+      fitSnapshotExtras(saved, total(saved) - 30_000);
+      expect([length, states(saved, "lookup")[0]]).toEqual([length, fresh]); kept.push(String(fresh));
+    }
+    expect(kept.slice(0, 3)).toEqual(["available", "available", "available"]);
+  });
+  test("long results change nothing else in a run, also once it was saved, whatever else fills it", () => {
+    const words = (index: number, more: Record<string, Value> = {}) => model(`says${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text(3700, `T${index}`) }] }]), ...more }, { start: 2 + index, end: 3 + index });
+    const twin = (step: Step, id: string, more: Record<string, Value> = {}): Step => ({ ...step, id, attributes: { ...step.attributes, "gen_ai.tool.call.id": `id-${step.id}`, ...more } });
+    const reports = Array.from({ length: 25 }, (_, index) => report({ name: `check${index}`, result: "pass", reason: text(200, "r") }));
+    const rules = { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: text(16_000) }]), "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", description: text(600), parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
+    const scenes: Array<[string, number, Event[], Record<string, Value>, (index: number) => Step[]]> = [
+      ["reports", 114, reports, {}, index => [call(`w${index}`, "write", "ok", 100 + index)]],
+      ["one call recorded twice", 75, [], {}, index => { const step = call(`w${index}`, "write", "ok", 100 + index); return [twin(step, step.id), twin(step, `x${index}`)]; }],
+      ["both, with problems", 60, reports.slice(0, 12), {}, index => { const step = call(`w${index}`, "write", text(60), 100 + index); return index % 3 ? [step] : [twin(step, step.id, { "error.type": "Timeout" }), twin(step, `x${index}`)]; }],
+      ["instructions and tool definitions", 40, [], rules, index => [call(`w${index}`, "write", "ok", 100 + index, '{"text":"y"}')]],
+    ];
+    const checks = [readsLookup, { kind: "toolInput" }], seen = { long: 0, cut: 0, compared: 0, lostContext: 0 };
+    for (const [name, count, events, more, step] of scenes) for (let reply = 2_000; reply <= 15_800; reply += 460) {
+      const root = agent({ events, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": text(15_000), "runphantom.output": `${text(reply)}${reply % 920 ? "" : "***"}` } });
+      const run = (page: number) => {
+        const [{ snapshot: { capturedAt: _, ...kept } }] = many(1, checks, root, words(0, more), words(1), words(2), lookup, ...[0, 1, 2].map(index => call(`p${index}`, "page", long(page), 10 + index)), ...Array.from({ length: count }, (_, index) => step(index)).flat());
+        return kept as Snapshot;
+      };
+      // Pages of 20 KB are too long in any case.
+      const never = run(4000), item = { snapshot: structuredClone(run(2400)) } as Cases[number];
+      if (item.snapshot.tools.some(tool => tool.result?.long === "truncated")) seen.long++;
+      expect(never.tools.some(tool => tool.result?.long === "truncated")).toBe(false);
+      expect([name, reply, withoutLongResults(item.snapshot)]).toEqual([name, reply, withoutLongResults(never)]);
+      if (never.earlierText!.items.length < 3) seen.cut++;
+      if (never.tools.some(tool => tool.declared)) seen.compared++;
+      if (never.context?.messages.status === "shed") seen.lostContext++;
+    }
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(4);
+  }, 120_000);
+  test("a long result goes back to the status that it replaced, and never makes a run larger than its limit", () => {
+    const run = snapshot(agent(), ...Array.from({ length: 6 }, (_, index) => call(`s${index}`, "short", text(3900), 2 + index)), call("p", "page", long(3000), 20));
+    const status = (value: Snapshot) => value.tools.map(tool => tool.result?.status);
+    expect(run.tools.map(tool => tool.result?.long)).toEqual([undefined, undefined, undefined, undefined, "shed", "shed", "truncated"]); expect(new Set(status(run))).toEqual(new Set(["available"]));
+    expect(status(withoutLongResults(run))).toEqual(["available", "available", "available", "available", "shed", "shed", "truncated"]);
+    const steps: CapturedSpan[] = [{ row: { id: "p" }, complete: true, output: long(3000), outputSource: "outputPayload", attributes: {}, ancestors: [] } as unknown as CapturedSpan], clean = (value: string) => ({ value, redacted: false, truncated: false });
+    for (const [filled, kept] of [[100_000, "available"], [L.MAX_SNAPSHOT_WITH_RESULTS - 10_000, "truncated"]] as const) {
+      const full = { ...withoutLongResults(run), input: "x".repeat(filled), tools: withoutLongResults(run).tools.slice(-1) };
+      expect([filled, addLongResults(full, steps, clean).tools[0].result?.status]).toEqual([filled, kept]);
+    }
+  });
+  test("context that no check reads yet stays while long results can still go", () => {
+    const steps = [agent(), model("ask", { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Never refund twice." }]) }), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))];
+    const cases = many(4, [readsLookup], ...steps), shedUnread = mock(() => {});
+    fitSnapshotExtras(cases, total(cases) - 100_000, shedUnread); expect(shedUnread).not.toHaveBeenCalled();
+    fitSnapshotExtras(cases, 100, shedUnread); expect(shedUnread).toHaveBeenCalledTimes(1);
+  });
+  test("a freshly loaded run is known again when its experiment saved the short version", () => {
+    const definitions = { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "write", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }]) };
+    const cases = many(1, [{ kind: "toolInput" }], agent(), model("ask", definitions), call("w", "write", "ok", 10, '{"text":"y"}'), call("p", "page", long(3000), 20));
+    fitSnapshotExtras(cases, total(cases) - 1000);
+    expect(states(cases, "page")).toEqual(["truncated"]); expect(snapshotTag(withoutLongResults(loadSnapshot("run")))).toBe(snapshotTag(structuredClone(cases[0].snapshot)));
+  });
+  test("a saved run at the old limit stays complete when it is graded again", () => {
+    const steps = Array.from({ length: 180 }, (_, index) => { const step = call(`p${index}`, "write", "ok", 10 + index, JSON.stringify({ index, text: "y".repeat(110) })); return { ...step, attributes: { ...step.attributes, "error.type": "Timeout" } }; });
+    const saved = structuredClone(many(4, [readsLookup], agent({ attributes: { ...agent().attributes, "runphantom.output": "word ".repeat(3000) } }), ...steps, ...Array.from({ length: 6 }, (_, index) => call(`l${index}`, "page", long(3000), 300 + index)))), before = saved.map(item => item.snapshot.output.complete);
+    expect(before).toEqual(Array(4).fill(true)); fitSnapshotExtras(saved, total(saved) - 150_000);
+    expect(saved.map(item => item.snapshot.output.complete)).toEqual(before);
+  });
+  test("what was set on a run after it was loaded stays when it goes back to its short version", () => {
+    clearAll(); capture("run", [agent(), lookup, ...Array.from({ length: 4 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index))]);
+    const context = { systemPrompt: { status: "available", values: ["Never refund twice."] }, messages: { status: "missing", earlier: [], later: [] } } as unknown as Snapshot["context"];
+    const item = pendingCase({ id: "c", name: "C", input: null, rules: [readsLookup] } as unknown as Parameters<typeof pendingCase>[0], "run", { ...loadSnapshot("run"), input: "Another question", context });
+    item.snapshot = { ...item.snapshot, complete: false, warnings: ["Steps arrived late."] };
+    const cases = [item] as unknown as Cases; fitSnapshotExtras(cases, total(cases) - 1000);
+    expect(states(cases, "page")).toEqual(Array(4).fill("truncated")); expect(states(cases, "lookup")).toEqual(["available"]);
+    expect(item.snapshot).toMatchObject({ input: "Another question", context, complete: false, warnings: ["Steps arrived late."] });
+  });
+  test("a run whose conversation fits only without long results keeps the conversation", () => {
+    const [item] = many(1, [readsLookup], heavy, lookup, said("m", REPLY, talk(20_000)), ...Array.from({ length: 5 }, (_, index) => call(`p${index}`, "page", long(3000), 10 + index)));
+    expect(item.snapshot.context!.messages.status).toBe("available"); expect(states([item], "lookup")).toEqual(["available"]);
+  });
+  test("tool inputs and the other evidence of a run keep their old limit", () => {
+    const run = snapshot(agent(), ...Array.from({ length: 30 }, (_, index) => call(`t${index}`, "write", "done", 2 + index, JSON.stringify({ text: "y".repeat(3500) }))));
+    expect(bytes(withoutLongResults(run))).toBeLessThanOrEqual(L.MAX_SNAPSHOT); expect(run.truncated).toBe(true);
   });
 });

@@ -35,6 +35,6 @@ Alternatively use `{"kind":"snapshot_metric","metric":"totalTokens"}`. Supported
 
 The response format is `runphantom-score-distribution/v1`. It contains the admitted selection, dataset ID and revision, protocol versions, unit, overall statistics, ordered per-experiment statistics, adjacent trends and limitations. Raw prompts, inputs, outputs, rule text and model explanations are omitted. Private compatibility hashes are not published.
 
-Selected whole frozen rows are counted and checked for UTF-8 bytes in the same transaction before materialization or JSON parsing: at most 4 MiB per experiment and 8 MiB in total. The final response and download are limited to 1 MiB. Existing repeated-trial analysis still requires at least two experiments.
+Selected whole frozen rows are counted and checked for UTF-8 bytes in the same transaction before materialization or JSON parsing: at most 4 MiB per experiment and 64 MiB in total. The final response and download are limited to 1 MiB. Existing repeated-trial analysis still requires at least two experiments.
 
 Invalid requests receive 400, missing experiments 404, incomplete or incompatible evidence 409, and excessive selection or evidence 413. Requests handled by the analysis route use `Cache-Control: no-store`. This endpoint reads local frozen evidence and does not create experiments, change verdicts or send provider requests.

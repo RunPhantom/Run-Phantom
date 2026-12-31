@@ -8,6 +8,7 @@ import { aggregateCostAnalytics, type AnalyticsSpan } from "../src/pricing/analy
 import { clearRunFactsCache, clip, firstSentence, readRunWindow, RUN_FACT_LIMITS } from "../src/stats/run-facts";
 import { RUN_STATUSES, runOutcome } from "../src/run-status";
 import { seedMetricsRuns } from "./fixtures/metrics-seed";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 import { getRunCostRows, summarizeRunCost } from "../app/src/utils/costs";
 import { runQuestion } from "../app/src/utils/helpers";
 import type { Span } from "../app/src/utils/types";
@@ -20,7 +21,7 @@ beforeAll(() => {
   oldDb = process.env.RUNPHANTOM_DB_PATH;
   closeDb();
   process.env.RUNPHANTOM_DB_PATH = path.join(directory, "facts.db");
-  getDrizzleDb();
+  skipDiskFlushes(getDrizzleDb().$client);
 });
 beforeEach(() => { clearAll(); clearRunFactsCache(); });
 afterAll(() => {

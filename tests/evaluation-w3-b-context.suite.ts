@@ -88,21 +88,21 @@ describe("what the agent was told", () => {
     expect(take(call("a", 10, [system("Rules"), user("y".repeat(25 * 1024)), assistant("Hi"), user("Refund it")])).context).toMatchObject({ systemPrompt: { status: "available" }, messages: { status: "unreadable", earlier: [] } });
   });
   test("other evidence comes first when the snapshot is full", () => {
-    const tools = Array.from({ length: 4 }, (_, index): SnapshotSpan => ({ id: `t${index}`, run_id: "run", parent_span_id: "root", name: "lookup", span_type: "TOOL_CALL", status: "OK", input_payload: JSON.stringify({ text: "z".repeat(3800) }), output_payload: "{}", start_time_ms: 30 + index, end_time_ms: 30 + index, attributes: "{}" }));
+    const tools = Array.from({ length: 4 }, (_, index): SnapshotSpan => ({ id: `t${index}`, run_id: "run", parent_span_id: "root", name: "lookup", span_type: "TOOL_CALL", status: "OK", input_payload: JSON.stringify({ text: "z".repeat(3800) }), output_payload: "z".repeat(14_000), start_time_ms: 30 + index, end_time_ms: 30 + index, attributes: "{}" }));
     const spans = [call("a", 10, [system("x".repeat(31 * 1024)), user("Refund it")]), ...tools], big = snapshotRun({ id: "run", name: "run" }, [{ ...root, output_payload: '"'.repeat(16 * 1024) }, ...spans]);
     expect(big.context).toEqual({ systemPrompt: { status: "shed", values: [] }, messages: { status: "shed", earlier: [], later: [] } });
     expect(big.truncated).toBe(false); expect(big.tools.every(tool => tool.arguments?.status === "available")).toBe(true);
-    expect(Buffer.byteLength(JSON.stringify(big))).toBeLessThanOrEqual(L.MAX_SNAPSHOT);
+    expect(Buffer.byteLength(JSON.stringify(big))).toBeLessThanOrEqual(L.MAX_SNAPSHOT_WITH_RESULTS);
   });
   test("no size of the other evidence makes dropped context look like none", () => {
     const definitions = JSON.stringify(Array.from({ length: 40 }, (_, index) => ({ name: `tool_${index}`, description: "d", parameters: {} })));
     const span = call("a", 10, [system("x".repeat(9000)), user("Refund it")]), attributes = JSON.stringify({ ...JSON.parse(span.attributes!) as object, "gen_ai.tool.definitions": definitions });
     let shed = 0;
     for (let length = 200; length <= 1400; length += 6) {
-      const tools = Array.from({ length: 4 }, (_, index): SnapshotSpan => ({ id: `t${index}`, run_id: "run", parent_span_id: "root", name: "lookup", span_type: "TOOL_CALL", status: "OK", input_payload: JSON.stringify({ text: "z".repeat(3900) }), output_payload: null, start_time_ms: 30 + index, end_time_ms: 30 + index, attributes: "{}" }));
+      const tools = Array.from({ length: 4 }, (_, index): SnapshotSpan => ({ id: `t${index}`, run_id: "run", parent_span_id: "root", name: "lookup", span_type: "TOOL_CALL", status: "OK", input_payload: JSON.stringify({ text: "z".repeat(3900) }), output_payload: "z".repeat(14_300), start_time_ms: 30 + index, end_time_ms: 30 + index, attributes: "{}" }));
       const run = snapshotRun({ id: "run", name: "run" }, [{ ...root, input_payload: '"'.repeat(7600) + "a".repeat(length), output_payload: '"'.repeat(16 * 1024 - 1) }, { ...span, attributes }, ...tools]);
       expect(run.context, String(length)).toBeDefined(); shed += run.context!.systemPrompt.status === "shed" ? 1 : 0;
-      expect(Buffer.byteLength(JSON.stringify(run))).toBeLessThanOrEqual(L.MAX_SNAPSHOT);
+      expect(Buffer.byteLength(JSON.stringify(run))).toBeLessThanOrEqual(L.MAX_SNAPSHOT_WITH_RESULTS);
     }
     expect(shed).toBeGreaterThan(0);
   });

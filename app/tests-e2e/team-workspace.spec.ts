@@ -163,7 +163,11 @@ test("team ignores late results after project and principal changes", async ({ p
   let arrived!: () => void; const late = new Promise<void>(resolve => { arrived = resolve; });
   await page.route(`**/api/team/projects/${projectA}/runs?*`, async route => { const response = await route.fetch(); await gate; await route.fulfill({ response }).catch(() => {}); arrived(); });
   const requested = page.waitForRequest(request => request.url().includes(`/projects/${projectA}/runs?`)); await page.getByRole("link", { name: "Traces", exact: true }).click(); await requested;
-  await page.getByLabel("Project", { exact: true }).selectOption(projectB.id); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toBeVisible(); release(); await late; await expect(page.getByText("Team capture 1", { exact: true })).toHaveCount(0);
+  await page.getByLabel("Project", { exact: true }).selectOption(projectB.id); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toBeVisible();
+  // The overview shows no traces, so only the list of project B could show a late answer that belongs to project A.
+  await page.getByRole("link", { name: "Traces", exact: true }).click(); await expect(page).toHaveURL(new RegExp(`/projects/${projectB.id}/traces`)); await expect(page.getByRole("status")).toContainText("0 traces loaded");
+  release(); await late; await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByRole("status")).toContainText("0 traces loaded"); await expect(page.getByText("Team capture 1", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Sign out", exact: true }).click(); await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "Project B", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });
