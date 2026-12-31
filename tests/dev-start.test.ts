@@ -16,7 +16,7 @@ test("development startup tells the daemon and the UI both ports", () => {
   const ports = { RUNPHANTOM_PORT: "6221", RUNPHANTOM_UI_PORT: "6222" };
   expect(devCommands(root, { daemon: 6221, ui: 6222 })).toEqual([
     { label: "daemon", cmd: [process.execPath, "--watch", "src/index.ts", "serve"], cwd: root, env: { ...ports, RUNPHANTOM_DEV_UI_ORIGIN: "http://localhost:6222" } },
-    { label: "UI", cmd: [process.execPath, "x", "vite", "--force"], cwd: path.join(root, "app"), env: ports },
+    { label: "UI", cmd: [process.execPath, "x", "vite", "--force"], cwd: path.join(root, "app"), env: { ...ports, BROWSERSLIST_IGNORE_OLD_DATA: "1" } },
   ]);
 });
 

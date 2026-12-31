@@ -357,6 +357,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - `runphantom eval` shows its verdicts in colour on a terminal: green for passed, red for
   failed and blocked, yellow for unknown and not run. Pipes, files, reports and
   `NO_COLOR` stay plain.
+- Starting or building from source no longer asks you to update the browser data of
+  Browserslist.
 - Dates in the terminal and in release reports are the dates on your clock, as on the
   page. They were in UTC and could be a day off.
 - `runphantom eval` names the button that downloads the right dataset file when it gets
