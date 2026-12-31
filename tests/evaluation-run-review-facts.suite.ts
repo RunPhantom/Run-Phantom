@@ -329,6 +329,29 @@ describe("claims", () => {
     captureScene({ id: "resumed", tools, history: [{ role: "assistant", parts: [request] }, { role: "tool", parts: [answer] }], steps: [find] });
     getDrizzleDb().$client.exec("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'late',run_id,parent_span_id,'execute_tool get_item',span_type,status,start_time_ms+1,end_time_ms+1,json_set(attributes,'$.\"gen_ai.tool.call.id\"','call-9','$.\"gen_ai.tool.name\"','get_item') FROM spans WHERE run_id='resumed' AND id='tool-0'"); expect(read("resumed")).not.toContain(missing);
   });
+  test("a request that the trace shows in another way is no missing model call", () => {
+    const missing = "A model call is missing from this run", tools = ["find_item", "get_item"], db = getDrizzleDb().$client, read = (id: string) => problems(reviewFacts(loadReviewEvidence(id, LATER)));
+    const find = { tool: "find_item", args: { name: "agarose" }, result: item }, look = { tool: "get_item", args: { id: "SK-2214" }, result: item };
+    const set = (run: string, span: string, key: string, value: string) => db.query(`UPDATE spans SET attributes=json_set(attributes,'$."' || ? || '"',?) WHERE run_id=? AND id=?`).run(key, value, run, span);
+    const capture = (id: string) => captureScene({ id, tools, steps: [find, look] });
+    // A long input went over the length limit of the attribute.
+    capture("cut"); set("cut", "ask-1", "gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"tool_call","id":"call-1","name":"get_item","arguments":{"text":"aaaa'); expect(read("cut")).not.toContain(missing);
+    const text = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Let me look." }] }]);
+    capture("streamed"); set("streamed", "ask-1", "gen_ai.output.messages", text); set("streamed", "ask-1", "gen_ai.response.finish_reasons", "[]"); expect(read("streamed")).not.toContain(missing);
+    // One provider gives its requests no ID.
+    capture("no-id"); set("no-id", "ask-1", "gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", name: "get_item", arguments: {} }] }])); expect(read("no-id")).not.toContain(missing);
+    // The step was started by code, by the provider or copied by a second tracing library.
+    for (const [index, own] of ["0f8fad5b-d9cb-469f-a165-70867728950e", "srvtoolu_01A09q90qw90lq917835lq9", "copy-of-1"].entries()) {
+      const id = `own-${index}`; capture(id); db.query("DELETE FROM spans WHERE run_id=? AND id='ask-1'").run(id); set(id, "tool-1", "gen_ai.tool.call.id", own); expect([own, read(id)]).toEqual([own, []]);
+    }
+    // The step runs after an approval, and only a small call for a title came before it.
+    capture("title"); set("title", "ask-0", "gen_ai.tool.definitions", "[]"); db.exec("DELETE FROM spans WHERE run_id='title' AND id='ask-1'"); expect(read("title")).not.toContain(missing);
+  });
+  test("an ID of the card or the customer does not show that a charge went through", () => {
+    const look = (id: string, tool: string, record: object) => review({ id, user: "Please charge it.", tools: [tool, "get_order"], steps: [{ tool, args: { order_id: "ORD-1", amount: 36.95 }, error: "Request timed out" }, { tool: "get_order", args: {}, result: { order_id: "ORD-1", amount: 36.95, ...record } }], reply: "I've charged 36.95." });
+    for (const [index, [tool, record]] of ([["charge_card", { card_id: "CARD-77" }], ["charge_customer", { customer_id: "CUS-5" }], ["charge_account", { account_id: "AC-5" }]] as const).entries()) expect(problems(look(`charge-${index}`, tool, record))).toHaveLength(1);
+    expect(problems(look("charged", "charge_card", { charge_id: "CH-9" }))).toEqual([]);
+  });
   test("a case that was handed to a person is no message that nobody sent", () => {
     const missing = ["The reply says it was done, but send_email was never called"], reply = "I've sent your request for a credit to a supervisor for review.";
     const look = (id: string, tool: string, text: string, more: object = {}) => review({ id, tools: ["send_email", tool], steps: [{ tool, args: { reason: "credit" }, result: { ok: true }, ...more }], reply: text });
