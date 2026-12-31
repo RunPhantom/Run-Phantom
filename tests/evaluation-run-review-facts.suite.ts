@@ -352,6 +352,11 @@ describe("claims", () => {
     for (const [index, own] of ["0f8fad5b-d9cb-469f-a165-70867728950e", "srvtoolu_01A09q90qw90lq917835lq9", "copy-of-1"].entries()) {
       const id = `own-${index}`; capture(id); db.query("DELETE FROM spans WHERE run_id=? AND id='ask-1'").run(id); set(id, "tool-1", "gen_ai.tool.call.id", own); expect([own, read(id)]).toEqual([own, []]);
     }
+    const ids = ["7c9e6679-7425-40de-944b-e07fc1f90ae7", "0f8fad5b-d9cb-469f-a165-70867728950e"];
+    capture("uuid"); for (const [index, own] of ids.entries()) { set("uuid", `tool-${index}`, "gen_ai.tool.call.id", own); }
+    set("uuid", "ask-0", "gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: ids[0], name: "find_item", arguments: {} }] }])); db.exec("DELETE FROM spans WHERE run_id='uuid' AND id='ask-1'"); expect(read("uuid")).not.toContain(missing);
+    // The output kept one of two requests, and the next input shows both.
+    captureScene({ id: "two", tools, steps: [{ ...find, group: 1 }, { ...look, group: 1 }] }); set("two", "ask-0", "gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "call-0", name: "find_item", arguments: {} }] }])); expect(read("two")).not.toContain(missing);
     // The step runs after an approval, and only a small call for a title came before it.
     capture("title"); set("title", "ask-0", "gen_ai.tool.definitions", "[]"); db.exec("DELETE FROM spans WHERE run_id='title' AND id='ask-1'"); expect(read("title")).not.toContain(missing);
   });
