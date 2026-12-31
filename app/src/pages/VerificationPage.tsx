@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../hooks/use-polled-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Copy, Play, Unplug, ArrowUpRight } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -117,9 +118,9 @@ export function VerificationPage() {
   const linkedRunId = searchParams.get("runId") ?? "";
   const queryClient = useQueryClient();
   const runs = useRuns();
-  const sessions = useQuery({ queryKey: ["verification", "sessions"], queryFn: verificationApi.sessions, refetchInterval: 1000 });
-  const flows = useQuery({ queryKey: ["verification", "flows"], queryFn: verificationApi.flows, refetchInterval: 2000 });
-  const reports = useQuery({ queryKey: ["verification", "reports", linkedRunId], queryFn: () => verificationApi.reports(linkedRunId || undefined), refetchInterval: 2000 });
+  const sessions = usePolledQuery({ queryKey: ["verification", "sessions"], queryFn: verificationApi.sessions, refetchInterval: 1000 });
+  const flows = usePolledQuery({ queryKey: ["verification", "flows"], queryFn: verificationApi.flows, refetchInterval: 2000 });
+  const reports = usePolledQuery({ queryKey: ["verification", "reports", linkedRunId], queryFn: () => verificationApi.reports(linkedRunId || undefined), refetchInterval: 2000 });
   const [reportStatus, setReportStatus] = useState<VerificationStatus | "all">("all");
   const [reportSearch, setReportSearch] = useState("");
   const [origin, setOrigin] = useState("");
@@ -130,7 +131,7 @@ export function VerificationPage() {
   const [setup, setSetup] = useState<CreatedSession | null>(null);
   const [performanceOptIn, setPerformanceOptIn] = useState(false);
   const session = sessions.data?.find(item => item.id === selectedId) ?? sessions.data?.[0];
-  const observation = useQuery({ queryKey: ["verification", "events", session?.id], queryFn: () => verificationApi.observe(session!.id), enabled: !!session, refetchInterval: 1000 });
+  const observation = usePolledQuery({ queryKey: ["verification", "events", session?.id], queryFn: () => verificationApi.observe(session!.id), enabled: !!session, refetchInterval: 1000 });
   const [action, setAction] = useState<"snapshot" | "click" | "fill" | "state">("snapshot");
   const [selector, setSelector] = useState("");
   const [fillValue, setFillValue] = useState("");
@@ -289,13 +290,13 @@ export function VerificationPage() {
         tone={reports.isSuccess && verdictCount("fail") > 0 ? "danger" : undefined} />
       <SummaryTile label="Latest result" to={sectionLink("reports")}
         value={latestReport ? latestReport.status === "pass" ? "Pass" : latestReport.status === "fail" ? "Fail" : "Inconclusive" : "—"}
-        detail={latestReport ? <span title={latestReport.reason}>{latestReport.name} · {ago(latestReport.createdAt)}</span> : "After your first check"}
+        detail={latestReport ? <span title={latestReport.reason}>{latestReport.name} · {ago(latestReport.createdAt)}</span> : reports.isError ? "Reports unavailable" : reports.isLoading ? "Loading reports…" : "After your first check"}
         tone={latestReport ? latestReport.status === "pass" ? "success" : latestReport.status === "fail" ? "danger" : "warning" : undefined} />
       <SummaryTile label="Saved flows" to={sectionLink("flows")}
         value={flows.isSuccess ? String(flows.data.length) : "—"}
         detail={flows.isSuccess ? flows.data.length ? `${flows.data.reduce((sum, flow) => sum + flow.steps.length, 0)} steps to replay` : "Save a check to replay" : flows.isError ? "Flows unavailable" : "Loading flows…"} />
     </ul>
-    <WorkspaceNavigation ready={!sessions.isLoading} sessionId={session?.id} connected={connected} reports={reports.isSuccess ? reports.data.length : undefined} />
+    <WorkspaceNavigation ready={!sessions.isLoading} known={!!sessions.data} sessionId={session?.id} connected={connected} reports={reports.isSuccess ? reports.data.length : undefined} />
 
     <div className="sr-only" role="status" aria-live="polite">{busy || notice}</div>
     {queryError && <div role="alert" className="rp-fade-rise flex flex-wrap items-center justify-between gap-3 rounded-md border border-rp-danger-border bg-rp-danger-soft px-4 py-3 text-[13px] text-rp-danger"><span className="min-w-0 break-words">{queryError.message}</span><Button variant="destructive-outline" size="sm" onClick={() => void refresh()}>Retry refresh</Button></div>}

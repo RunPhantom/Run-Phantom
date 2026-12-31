@@ -14,6 +14,7 @@ export function SecretInput({
   onSave,
   onClear,
   saved,
+  unknown,
   sourceIsEnv = false,
   saving,
   getKeyUrl,
@@ -30,6 +31,8 @@ export function SecretInput({
   onSave?: (value: string) => void;
   onClear?: () => void | Promise<void>;
   saved: boolean;
+  /** Shown instead of "Not set" while nobody knows whether a key is saved. */
+  unknown?: string;
   /** True when the value came from an environment variable, not the local store. */
   sourceIsEnv?: boolean;
   saving?: boolean;
@@ -94,7 +97,7 @@ export function SecretInput({
               {sourceIsEnv ? "from env" : "saved"}
             </Badge>
           ) : (
-            <Badge mono tone="outline">Not set</Badge>
+            <Badge mono tone="outline">{unknown ?? "Not set"}</Badge>
           )}
           {saved && sourceIsEnv && envVar && <span className="font-mono text-12 text-rp-ink-muted">{envVar}</span>}
           {saved && hint && <span className="font-mono text-12 text-rp-ink-soft" title="First and last characters of the key in use">{hint}</span>}

@@ -22,14 +22,14 @@ type SectionId = typeof VERIFICATION_SECTIONS[number]["id"];
  * Once a session exists its panels render even while disconnected, so the steps show and the hint says
  * what they still need.
  */
-export function WorkspaceNavigation({ sessionId, connected, reports, ready }: { sessionId?: string; connected: boolean; reports?: number; ready: boolean }) {
+export function WorkspaceNavigation({ sessionId, connected, reports, ready, known }: { sessionId?: string; connected: boolean; reports?: number; ready: boolean; /** The connections were read. */ known: boolean }) {
   const [params] = useSearchParams();
   const requested = params.get("section");
   const selected: SectionId = VERIFICATION_SECTIONS.find(section => section.id === requested)?.id ?? "pair";
   const scroller = useRef<HTMLDivElement>(null);
   const visible = VERIFICATION_SECTIONS.filter(section => !section.needsSession || sessionId);
   const locked = VERIFICATION_SECTIONS.length - visible.length;
-  const hint = !ready ? null
+  const hint = !ready || !known ? null
     : locked > 0 ? `${locked} more after you pair an app`
     : sessionId && !connected ? "Inspect, Check outcomes and Performance need the app connected"
     : null;

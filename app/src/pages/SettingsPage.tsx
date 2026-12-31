@@ -605,6 +605,7 @@ function KeysSection() {
                 description={provider.usage}
                 value={drafts[provider.key]}
                 saved={configured}
+                unknown={statuses ? undefined : statusError ? "Unknown" : "Checking…"}
                 sourceIsEnv={configured && status?.source === "env" ? true : fromEnv}
                 envVar={status?.env_var}
                 hint={hints?.[provider.key] ?? null}

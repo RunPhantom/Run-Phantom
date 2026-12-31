@@ -51,29 +51,29 @@ function ConfirmationDialog({ value, close }: { value: Confirmation | null; clos
 }
 
 export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRunId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; linkedRunId?: string; onRetainedChange?: (value: PendingWork) => void }) {
-  const [queues, setQueues] = useState<Array<ReviewQueue & { counts: ReviewCounts }>>([]), [selected, setSelected] = useState(initialQueueId), [name, setName] = useState("");
+  const [queues, setQueues] = useState<Array<ReviewQueue & { counts: ReviewCounts }> | null>(null), [selected, setSelected] = useState(initialQueueId), [name, setName] = useState("");
   const [schema, setSchema] = useState<ReviewSchema>(defaultQueueSchema), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const dirty = useRef(0), [workspaceBusy, setWorkspaceBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [creating, setCreating] = useState(false), createReason = useId(), createFocus = useReturnFocus();
   const openCreate = () => { setError(""); createFocus.remember(); setCreating(true); };
   const refresh = useCallback(async () => { const values = await api.queues(); setQueues(values); }, []);
   useEffect(() => { let active = true; api.queues().then(values => { if (active) setQueues(values); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
-  const queue = queues.find(value => value.id === selected), [started, setStarted] = useState({ queueId: "", itemId: "" }), startedItemId = queue?.id === started.queueId ? started.itemId : "";
+  const queue = queues?.find(value => value.id === selected), [started, setStarted] = useState({ queueId: "", itemId: "" }), startedItemId = queue?.id === started.queueId ? started.itemId : "";
   const reportDirty = useCallback((count: number, inFlight: number, adding: boolean, notAdded: number) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight, adding, notAdded }); }, [onRetainedChange]);
   const selectQueue = (id: string) => { if (workspaceBusy || dirty.current) { setError("You have unsaved drafts. Save, retry or discard them before switching queues."); return; } setError(""); setSelected(id); };
   const createBlocker = workspaceBusy || dirty.current ? "Save or discard your drafts first." : !name.trim() ? "Name the queue to create it." : null;
-  const empty = !loading && !queues.length && !error;
+  const empty = queues?.length === 0 && !error;
   const openQueue = (id: string) => { selectQueue(id); };
   return <div className="mx-auto w-full max-w-[1440px] space-y-5 rp-page text-rp-ink">
     <PageHeader eyebrow="Review queues" title="Review queues" description={empty ? "Read what an agent answered, write down what it should have said, and add the approved answers to a dataset." : undefined} actions={<>
-      <Button variant="outline" disabled={loading || busy || workspaceBusy} onClick={() => void refresh().catch(failure => setError(errorText(failure)))}>Refresh</Button>
+      <Button variant="outline" disabled={loading || busy || workspaceBusy} onClick={() => { setError(""); void refresh().catch(failure => setError(errorText(failure))); }}>Refresh</Button>
       {!empty && <Button disabled={loading} onClick={openCreate}><Plus aria-hidden="true" />New queue</Button>}
     </>} />
     {error && <p role="alert" className={alertBox}>{error}</p>}
-    {linkedRunId && !queue && !loading && !error && <LinkedRunReview runId={linkedRunId} queues={queues} className={`${panel} max-w-[760px]`} headingClassName={heading} onStarted={async item => { await refresh(); setStarted({ queueId: item.queueId, itemId: item.id }); setSelected(item.queueId); }} />}
+    {linkedRunId && !queue && queues && !error && <LinkedRunReview runId={linkedRunId} queues={queues} className={`${panel} max-w-[760px]`} headingClassName={heading} onStarted={async item => { await refresh(); setStarted({ queueId: item.queueId, itemId: item.id }); setSelected(item.queueId); }} />}
     {loading ? <p className="text-sm" role="status">Loading queues…</p>
       : empty ? !linkedRunId && <ReviewQueuesEmptyState onCreate={openCreate} />
-        : <section className={panel} aria-labelledby="review-queue-list-title">
+        : queues && <section className={panel} aria-labelledby="review-queue-list-title">
           <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 id="review-queue-list-title" className={heading}>Queues</h2><span className="font-mono text-12 text-rp-ink-muted">{plural(queues.length, "queue")} · {plural(queues.reduce((sum, value) => sum + value.counts.draft, 0), "item")} to review</span></div>
           <QueueTable queues={queues} selected={selected} disabled={workspaceBusy} onOpen={openQueue} />
           {selected && !queue && <p className="mt-3 text-sm" role="alert">This queue is unavailable or was deleted. Refresh queues to continue.</p>}

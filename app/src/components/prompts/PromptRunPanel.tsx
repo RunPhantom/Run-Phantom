@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { ArrowRight } from "lucide-react";
 import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, newestFirst } from "../../../../src/prompts/comparison-types";
 import { evaluationsApi } from "../../api/evaluations";
@@ -31,7 +32,7 @@ function VariableField({ name, value, onChange }: { name: string; value: PromptV
 
 export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null, replace?: boolean) => void }) {
   const runs = usePromptRuns(source.id);
-  const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets, refetchInterval: 10_000, refetchOnWindowFocus: "always" });
+  const datasets = usePolledQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets, refetchInterval: 10_000, refetchOnWindowFocus: "always" });
   const [started, setStarted] = useState<string | null>(null);
   useRunPhantomEvent("clear", () => { if (runId) onRun(null, true); });
   const open = (id: string) => { setStarted(id); onRun(id); };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../hooks/use-polled-query";
 import { ArrowRight, Clock3, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,7 @@ export function HomePage() {
   const [sampleState, setSampleState] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
   useClock(CLOCK_TICK_MS);
 
-  const overview = useQuery({
+  const overview = usePolledQuery({
     queryKey: ["home", "overview", selection],
     queryFn: ({ signal }) => getOverview(selection, signal),
     placeholderData: keepPreviousData,

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Square } from "lucide-react";
 import { evaluationsApi, type Experiment } from "../../api/evaluations";
 import { promptRunsApi, type PromptRunView } from "../../api/evaluations-g";
@@ -13,7 +14,7 @@ import { costText, isRunning } from "./prompt-run-form";
 export const promptRunsKey = (promptId: string) => ["evaluations", "prompt-runs", promptId];
 /** The list of one prompt. A run can also start or finish in another tab. */
 export function usePromptRuns(promptId: string) {
-  return useQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal), refetchInterval: ({ state }) => state.data?.some(isRunning) ? 2000 : 10_000, refetchOnWindowFocus: "always" });
+  return usePolledQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal), refetchInterval: ({ state }) => state.data?.some(isRunning) ? 2000 : 10_000, refetchOnWindowFocus: "always" });
 }
 export const isGrading = (experiment: Experiment | undefined) => experiment?.status === "queued" || experiment?.status === "running";
 export const isRemoved = (cause: unknown) => cause instanceof ApiError && cause.status === 404;

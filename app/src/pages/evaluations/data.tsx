@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { evaluationsApi } from "../../api/evaluations";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { experimentRefreshInterval } from "../../components/evaluations/overview-model";
 import { Button } from "../../components/ui/button";
 
@@ -11,7 +12,7 @@ export function useDatasets() {
 
 /** Read `data ?? []`: a failed poll keeps the last loaded list, so open results and unsaved review notes stay mounted. */
 export function useExperiments() {
-  return useQuery({
+  return usePolledQuery({
     queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments,
     refetchInterval: query => experimentRefreshInterval(query.state.data, !!query.state.error),
     refetchOnWindowFocus: true,
