@@ -6,7 +6,7 @@ The Markdown file contains counts, revision number, case positions and measured 
 
 ## Run the same check in CI
 
-Point the CLI at the Run Phantom daemon that holds both experiments. It reads frozen evidence without starting an agent, invoking a judge or posting a pull request comment.
+Point the CLI at the Run Phantom daemon that holds both experiments. It reads frozen evidence without starting an agent, invoking a judge or posting a pull request comment. `runphantom eval check` is the same command for the installed program, with the same options.
 
 ```sh
 bun scripts/check-evaluation.ts \

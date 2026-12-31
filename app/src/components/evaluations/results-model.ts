@@ -1,6 +1,7 @@
 import { countRuns, runsNeeded, runsVerdict, type RunRecord } from "../../../../src/evaluations/batch-fold";
 import type { GateEvidence } from "../../../../src/evaluations/gate";
 import type { CaseResult, Comparison, ExperimentSummary, Rule, Status } from "../../../../src/evaluations/protocol";
+import type { LocalRuntime } from "../connect/connect-snippets";
 
 export const CHECK_GROUPS = ["response", "tools", "limits", "judge", "code"] as const;
 export type CheckGroup = typeof CHECK_GROUPS[number];
@@ -109,9 +110,9 @@ export function experimentLabels({ name, partial, summary, derivedFrom, origin, 
 
 /** The command asks this address unless it is told another one. */
 const DEFAULT_ORIGINS = ["http://127.0.0.1:5947", "http://localhost:5947"];
-export function gateCommand(candidate: string, baseline: string | null, limits: { durationMs?: number; totalTokens?: number; costUsd?: number } = {}, origin = globalThis.location?.origin): string {
+export function gateCommand(candidate: string, baseline: string | null, limits: { durationMs?: number; totalTokens?: number; costUsd?: number } = {}, origin = globalThis.location?.origin, runtime: LocalRuntime = "source"): string {
   const plain = (value: number) => value.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
-  return [`bun scripts/check-evaluation.ts --experiment ${candidate}`, ...(baseline ? [`--baseline ${baseline}`] : []), ...(origin && !DEFAULT_ORIGINS.includes(origin) ? [`--url ${origin}`] : []),
+  return [`${runtime === "binary" ? "runphantom eval check" : "bun scripts/check-evaluation.ts"} --experiment ${candidate}`, ...(baseline ? [`--baseline ${baseline}`] : []), ...(origin && !DEFAULT_ORIGINS.includes(origin) ? [`--url ${origin}`] : []),
     ...(baseline && limits.durationMs !== undefined ? [`--max-duration-increase-ms ${plain(limits.durationMs)}`] : []), ...(baseline && limits.totalTokens !== undefined ? [`--max-token-increase ${plain(limits.totalTokens)}`] : []),
     ...(baseline && limits.costUsd !== undefined ? [`--max-cost-increase-usd ${plain(limits.costUsd)}`] : []), "--format markdown"].join(" ");
 }

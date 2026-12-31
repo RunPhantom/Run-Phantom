@@ -36,7 +36,7 @@ Copy the commands below as they are. They work from every folder. If a command s
 | is traced by another product without OpenTelemetry | Leave that as it is and use the helper beside it. |
 | uses a library with its own OpenTelemetry switch | Turn that switch on, also for message content, and read the documentation of the installed version. |
 | has no tracing, in TypeScript, JavaScript or Python | Use the helper. `runphantom connect --print=typescript` or `--print=python` prints it. It needs no package, sends only to this computer and only while the variable is set, and never stops the agent. |
-| uses another language | Send the same JSON with the standard library. `examples/go-chat/main.go` and `examples/rust-chat` in the Run Phantom folder show it without an OpenTelemetry package. |
+| uses another language | Send the same JSON with the standard library. `examples/go-chat/main.go` and `examples/rust-chat` in https://github.com/RunPhantom/Run-Phantom show it without an OpenTelemetry package. |
 
 Write the helper with your own editing tool, without the example at its end. The example shows the calls: `startRun` or `Run` once for each run, `step` after each model call and each tool call, `finish` once at the end, also when the agent fails.
 
@@ -87,7 +87,7 @@ Say these things, and only what you saw:
 - What the agent answered, what the review said, word for word, and what it could not check.
 - The link from the review.
 - How to send the next run: the command with the variable. After a restart of the computer, `runphantom start --without-keys` comes first.
-- How to undo it: the changed files, `runphantom stop`, and then the folders `Run-Phantom` and `.runphantom` in the home folder. The second one holds the runs.
+- How to undo it: the changed files, and then `runphantom uninstall`. It asks first, stops Run Phantom and keeps the runs, which are in the folder `.runphantom` in the home folder. If the commands above start with `bun --cwd=`, the folder that they name can be deleted after that.
 - That **Evaluations**, **Live checks**, **Review every new run** does this for each new run, without a model.
 
 If a step failed, name the step, show the error, and say plainly that the setup is not finished.

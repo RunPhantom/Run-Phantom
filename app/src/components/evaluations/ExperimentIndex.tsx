@@ -9,9 +9,10 @@ import type { DatasetOverview } from "../../api/evaluations-c";
 import { MAX_TRIALS } from "../../../../src/evaluations/trials-protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { judgeUsd } from "./JudgeCost";
+import { CopyGateCommand } from "./GateLine";
 import { CopyText, OUTCOME_WORDS } from "./outcome";
 import { allPromptsPassed, batchName, batchText, EXPERIMENT_LIST_LIMIT, experimentRows, isWhole, previousComparable, rowState } from "./overview-model";
-import { experimentLabels, gateCommand } from "./results-model";
+import { experimentLabels } from "./results-model";
 
 const PAGE_SIZE = 8;
 export type ChangeFilter = "regression" | "improvement";
@@ -89,7 +90,7 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
         {filtered.length === rows.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}</p>
     </div>
     {!!chosen.length && <div role="group" aria-label="Selected experiments" className="results-selection"><span role="status">{chosen.length} selected</span>
-      {chosen.length === 1 && <><CopyText label="Copy ID" text={first} /><CopyText label="Copy CI command" text={gateCommand(first, overview.some(item => item.baselineId && item.baselineId !== first && item.datasetId === experiments.find(row => row.id === first)?.datasetId) ? "approved" : null)} /></>}
+      {chosen.length === 1 && <><CopyText label="Copy ID" text={first} /><CopyGateCommand candidate={first} baseline={overview.some(item => item.baselineId && item.baselineId !== first && item.datasetId === experiments.find(row => row.id === first)?.datasetId) ? "approved" : null} /></>}
       {chosen.length === 2 && <Button size="sm" variant="outline" onClick={() => onCompare(first, second)}>Compare</Button>}
       {chosen.length > 1 && <Button size="sm" variant="outline" disabled={chosen.length > MAX_TRIALS} onClick={() => onRepeats(chosen)}>View as repeats</Button>}
       <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear selection</Button></div>}
