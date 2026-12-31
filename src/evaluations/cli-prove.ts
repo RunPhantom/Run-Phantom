@@ -8,7 +8,7 @@ import { askInTerminal } from "./ask";
 import { COMMAND_LIMITS as C } from "./command-run-protocol";
 import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
 import { FIX_CHECK_LIMITS as L, TERMINAL_HINT, type FixCheckPlan, type FixCheckRepeat, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
-import { PROGRAM } from "../source-paths";
+import { startCommand } from "../source-paths";
 import { verdict } from "../terminal-style";
 import { say } from "./cli";
 
@@ -105,7 +105,7 @@ async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     let response: Response;
     try { response = await io.fetch(`${url}/api/evaluations/fix-checks${path}`, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
-    catch { throw new Refused(`Run Phantom does not answer at ${url}. Start it with: ${PROGRAM} start`); }
+    catch { throw new Refused(`Run Phantom does not answer at ${url}. Start it with: ${startCommand(url)}`); }
     const value = await response.json().catch(() => null) as { error?: unknown } | null;
     if (!response.ok || !value) throw new Refused(plain(typeof value?.error === "string" ? value.error : `Run Phantom answered with status ${response.status}`));
     return value as T;

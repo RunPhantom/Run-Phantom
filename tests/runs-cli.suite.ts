@@ -6,7 +6,7 @@ import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { cost, difference, duration, innermostFailures, plainText, stepTree } from "../src/runs-cli";
 import { createServer } from "../src/server";
-import { PROGRAM } from "../src/source-paths";
+import { PROGRAM, startCommand } from "../src/source-paths";
 
 const saved = { db: process.env.RUNPHANTOM_DB_PATH, secrets: process.env.RUNPHANTOM_SECRET_STORE_PATH };
 const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aaaa2222" + "0".repeat(23) + "2", OLD = "bbbb3333" + "0".repeat(23) + "3";
@@ -205,7 +205,9 @@ describe("runs in the terminal", () => {
   test("never starts a daemon by itself", async () => {
     const { err, code } = await runs([], "http://127.0.0.1:9");
     expect(code).toBe(1);
-    expect(err).toContain(`Start it with: ${PROGRAM} start`);
+    expect(err).toContain(`Start it with: ${startCommand("http://127.0.0.1:9")}`);
+    expect(startCommand("http://127.0.0.1:9")).toBe(`${process.platform === "win32" ? "$env:RUNPHANTOM_PORT=9;" : "RUNPHANTOM_PORT=9"} ${PROGRAM} start`);
+    expect(startCommand("http://127.0.0.1:5947")).toBe(`${PROGRAM} start`);
   });
 });
 

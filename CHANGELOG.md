@@ -380,6 +380,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   in your own project. The dialog for a stopped Run Phantom shows the command that starts
   it again, with a copy button. **Copy CI command** is now **Copy check command**, because
   it checks a result that is saved on this computer, and it names the command for a CI job.
+  The dialog also says when `RUNPHANTOM_DB_PATH` has to be set again, and start commands
+  in the terminal keep the port.
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
   deleted them too and did not say so. Settings says that they can hold copies of text
   from your runs. `runphantom reset` still deletes everything, and

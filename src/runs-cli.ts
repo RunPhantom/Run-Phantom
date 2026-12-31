@@ -6,7 +6,7 @@ import { RUN_STATUS_FILTER_VALUES } from "./run-status";
 import type { RunSearchResult } from "./run-search";
 import { ERROR_KEYS, errorMessage } from "./stats/run-facts";
 import type { RunListRow } from "./stats/runs-list";
-import { PROGRAM, PROGRAM_IN_PROJECT } from "./source-paths";
+import { PROGRAM, PROGRAM_IN_PROJECT, programWithPort } from "./source-paths";
 
 const HELP = `runphantom runs: read captured runs in the terminal.
 
@@ -187,7 +187,7 @@ async function listRuns(args: readonly string[], daemon: Daemon, now: number, wi
   const { runs, total } = page;
   if (flags.json) return json({ runs, total, ...(searched === null ? {} : { searched_first: searched }) });
   const note = searched === null ? "" : ` Only the best ${searched} matches of the search were looked at.`;
-  if (!runs.length && !values.size && !flags.failed) return `No runs yet. Connect an agent with \`${PROGRAM_IN_PROJECT} connect\`, then run it.\n`;
+  if (!runs.length && !values.size && !flags.failed) return `No runs yet. Connect an agent with \`${programWithPort(PROGRAM_IN_PROJECT)} connect\`, then run it.\n`;
   if (!runs.length) return `No runs match.${note}\n`;
   const ids = shortIds(runs.map(run => run.id));
   const rows = [["RUN", "STARTED", "STATUS", "AGENT", "TIME", "TOKENS", "COST", "INPUT"],
@@ -250,7 +250,7 @@ export function innermostFailures(steps: readonly OutlineStep[]): OutlineStep[] 
 
 const stepStatus = (step: OutlineStep) => step.status === "ERROR" ? "failed" : step.status === "OK" ? "ok" : "open";
 
-async function showRun(args: readonly string[], daemon: Daemon, width: number, program: string): Promise<string> {
+async function showRun(args: readonly string[], daemon: Daemon, width: number): Promise<string> {
   const flags = parse(args, ["step"], ["json"]);
   if (flags.words.length !== 1) throw new UsageError("runs show needs one run");
   const run = await findRun(daemon, flags.words[0]);
@@ -283,7 +283,7 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number, p
     })];
     out.push("", ...table(rows, new Set([2])).map(text => clip(text, width)));
     if (tree.length > LIMIT.steps) out.push(`${LIMIT.steps} of ${count(tree.length)} steps.`);
-    out.push("", `Read a step: ${program} runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
+    out.push("", `Read a step: ${programWithPort()} runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
   }
   return `${out.join("\n")}\n`;
 }
@@ -398,13 +398,13 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
   });
 }
 
-export async function cmdRuns(args: readonly string[], url: string, program: string): Promise<number> {
+export async function cmdRuns(args: readonly string[], url: string): Promise<number> {
   const width = Math.max(60, process.stdout.isTTY ? process.stdout.columns || 100 : 200);
   if (args.some(arg => arg === "-h" || arg === "--help") || args[0] === "help") { await write(process.stdout, HELP); return 0; }
   try {
     const daemon = new Daemon(url), rest = args.slice(1);
     await daemon.connect();
-    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width, program) : args[0] === "review" ? await reviewRun(rest, daemon) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
+    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width) : args[0] === "review" ? await reviewRun(rest, daemon) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
       : await listRuns(args[0] === "list" ? rest : args, daemon, Date.now(), width));
     return 0;
   } catch (error) {

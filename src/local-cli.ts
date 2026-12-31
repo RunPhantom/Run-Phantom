@@ -12,7 +12,7 @@ import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject, setActiveDaemonPort } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { ensurePrivateFolder } from "./owner-file";
-import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
+import { PROGRAM, programWithPort, SOURCE_ENTRY } from "./source-paths";
 import { style } from "./terminal-style";
 import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon, type RecordedDaemon } from "./daemon-process";
 
@@ -523,7 +523,9 @@ FLAGS
 
   if (part === "guide") {
     const guide = (await (await import("./init-skills")).getSkillFiles()).find(file => file.sourceName === "instrument-agent")!.content;
-    console.log(guide.replaceAll("`runphantom ", () => `\`${programWithPort()} `));
+    // Not the PowerShell form: coding agents on Windows often run their commands in Git Bash.
+    const program = `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
+    console.log(guide.replaceAll("`runphantom ", () => `\`${program} `));
     return 0;
   }
   if (part) {
@@ -649,8 +651,6 @@ function getConfiguredPort(): number {
     throw new CliError((error as Error).message);
   }
 }
-
-const programWithPort = () => `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
 
 function hasExplicitPort(): boolean {
   return Boolean(process.env[PORT_ENV] && process.env[PORT_ENV]?.trim());
@@ -890,7 +890,7 @@ function writesState([top, verb]: string[]): boolean {
       process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`));
       break;
     case "runs":
-      process.exit(await (await import("./runs-cli")).cmdRuns(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`, programWithPort()));
+      process.exit(await (await import("./runs-cli")).cmdRuns(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
       process.exit(await (await import("./uninstall")).cmdUninstall(process.argv.slice(3)));

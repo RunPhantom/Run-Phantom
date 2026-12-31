@@ -1350,8 +1350,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   // Health check endpoint — used by SDKs to auto-detect a running debugger
   app.get("/health", (req, res) => {
-    // The app shows commands with this path in them. Another computer has no use for it.
-    const place = !isLoopbackRemoteAddress(req.socket.remoteAddress) ? {} : IS_PACKAGED_RUNTIME ? { program: PROGRAM_FILE } : { folder: SOURCE_ROOT };
+    // The app shows commands with this path in them. The path of the database stays out, because nobody signs in here. Another computer has no use for it.
+    const place = !isLoopbackRemoteAddress(req.socket.remoteAddress) ? {} : { ...(IS_PACKAGED_RUNTIME ? { program: PROGRAM_FILE } : { folder: SOURCE_ROOT }), windows: process.platform === "win32", ownDatabase: !!process.env.RUNPHANTOM_DB_PATH?.trim() };
     res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source", ...place });
   });
 

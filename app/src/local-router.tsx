@@ -35,7 +35,7 @@ import { safeDecodeParam } from "./utils/helpers";
 import { sectionLabel } from "./shell/navigation";
 import { useLocalService } from "./shell/otlp";
 import { CodeBlock } from "./components/connect/CodeBlock";
-import { cliCommand } from "./components/connect/connect-snippets";
+import { startCommand } from "./components/connect/connect-snippets";
 import { useShortcutDispatcher } from "./shell/keyboard";
 import { CommandPalette } from "./shell/CommandPalette";
 import { ShortcutSheet } from "./shell/ShortcutSheet";
@@ -143,8 +143,9 @@ function AppLayout() {
                   <h1 id="runphantom-disconnected-title" className="rp-section-title mt-3">Run Phantom isn&apos;t running.</h1>
                   <div id="runphantom-disconnected-description" className="mt-3 text-sm leading-6 text-rp-ink-muted">
                     {service ? "Start it again with this command in your terminal." : "Start Run Phantom again the way you started it."}
+                    {service?.ownDatabase && <> Set <code className="font-mono text-[13px] text-rp-ink">RUNPHANTOM_DB_PATH</code> as before, or you will see an empty Run Phantom.</>}
                   </div>
-                  {service && <CodeBlock inline code={cliCommand(service, "start")} label="Copy start command" caption="Command to start Run Phantom" className="mt-3 w-full" />}
+                  {service && <CodeBlock inline code={startCommand(service)} label="Copy start command" caption="Command to start Run Phantom" className="mt-3 w-full" />}
                 </div>
               </div>
             )}
