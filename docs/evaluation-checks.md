@@ -65,6 +65,10 @@ Some rules apply to all of them:
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
   agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
   written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.
+- Record the question on that step too. A long prompt does not get in the way of limits on tokens and failed steps, but if the question stands
+  only in a prompt of more than 64 KB, an experiment cannot tell what the run was asked and decides nothing. The preview of a check
+  still works. If a step around the model calls, such as a graph that repeats all messages, is longer than 64 KB, checks of the
+  reply cannot decide either.
 - If a graph or a workflow states as its result what an earlier model call wrote, that call is checked, and not a title made after it.
   If the last text stands in the result as well, beside the messages, choose the response step yourself. If the result does not
   show which call replied, the last model call counts.
@@ -79,6 +83,7 @@ Some rules apply to all of them:
   sub-agent do not count. If the text stands in a draft, in another answer to the same question, or in the words of another agent that may have spoken to the user, the
   check cannot decide either.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
+  "Number of calls" for each value is the exception: there `7` and `"7"` are the same.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was

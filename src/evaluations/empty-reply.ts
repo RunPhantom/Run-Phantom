@@ -35,6 +35,7 @@ const DOUBTS: Readonly<Record<NonNullable<Snapshot["output"]["doubt"]>, string>>
   empty: "The step of the agent holds only an empty wrapper and no reply. Record the final reply on the span of the agent and capture the run again.",
   hashed: "A hash stands in place of the reply, so nobody can read what the agent wrote.",
   long: "The response is longer than 16 KB, which is the most that Run Phantom keeps of it, so it cannot be checked.",
+  outer: "A step around the model calls is longer than 64 KB, so it is not certain what the response is. Record the reply on one step around your agent.",
   redacted: "A part of the response is hidden as [REDACTED], so it cannot be checked.",
 };
 const STRUCTURE = /^\s*(?:(?:\[\s*\{|\{\s*")[^]*"(?:role|parts|content|choices|messages?|candidates|generations)"|\{\s*"(?:choices|candidates|generations)")\s*:/;

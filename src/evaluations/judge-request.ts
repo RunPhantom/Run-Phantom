@@ -181,7 +181,8 @@ const MAY_BE_HIDDEN = "Part of this run was not recorded, and Run Phantom could 
 const NO_TIME = "This run was saved before Run Phantom recorded when its last text was written, so the judge could take that text for the reply. Grade the run in a new experiment";
 /** Why a recorded reply is not what the agent wrote. */
 const NOT_THE_REPLY = { empty: "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing.", hashed: "A hash was recorded in place of the reply, so what the agent wrote is not known.", cut: "Only the start of the reply was recorded.",
-  long: "The reply is longer than what is kept of it, so at most its start is given.", redacted: "A part of the reply was hidden, so it is left out." };
+  long: "The reply is longer than what is kept of it, so at most its start is given.", redacted: "A part of the reply was hidden, so it is left out.",
+  outer: "A step around the model calls was too long to read, so it is not known what the agent replied." };
 
 /** Whether the recording lacks something that this rule reads. */
 const lacksPart = ({ evidence }: RubricRule, { complete, output, toolsComplete, tools }: Snapshot): boolean => !complete || !output.complete
