@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import { Field } from "./field";
 import { CopyText } from "./outcome";
 import { gateCommand } from "./results-model";
+import { useLocalService } from "../../shell/otlp";
 
 const LABELS = { passes: "Passes", blocked: "Blocked", noDecision: "No decision" } as const, ICONS = { passes: ShieldCheck, blocked: Ban, noDecision: CircleHelp };
 const STATES = { met: "Met", notMet: "Not met", unknown: "Could not check" } as const;
@@ -25,6 +26,10 @@ export function readLimits(text: LimitText): { limits: GateLimits; invalid: stri
   return { limits, invalid };
 }
 
+export function CopyGateCommand({ candidate, baseline, limits, disabled }: { candidate: string; baseline: string | null; limits?: GateLimits; disabled?: boolean }) {
+  const { data, isPending } = useLocalService();
+  return <CopyText label="Copy CI command" text={gateCommand(candidate, baseline, limits, undefined, data?.runtime)} disabled={disabled || isPending} />;
+}
 /** The decision the command would give for the same evidence. Both call `decideGate`. */
 export function GateLine({ view, running, baseline, onOpenCase }: { view: ReleaseView; running: boolean; baseline: string | null; onOpenCase: (caseId: string) => void }) {
   const [text, setText] = useState<LimitText>({}), { limits, invalid } = readLimits(text), { evidence, waiting } = view;
@@ -34,7 +39,7 @@ export function GateLine({ view, running, baseline, onOpenCase }: { view: Releas
   return <section aria-label="Release gate" className="gate-line" data-decision={result.decision}>
     <div className="gate-head"><p className="gate-verdict"><Icon aria-hidden="true" /><span>Release gate</span><strong>{running ? "Waiting" : evidence.problems.includes("outdated") ? "Out of date" : LABELS[result.decision]}</strong></p>
       <p role="status" className="gate-summary">{running ? "This experiment is still running." : result.summary}</p>
-      <CopyText label="Copy CI command" text={gateCommand(view.candidateId, baseline, limits)} disabled={invalid.length > 0} /></div>
+      <CopyGateCommand candidate={view.candidateId} baseline={baseline} limits={limits} disabled={invalid.length > 0} /></div>
     {!!result.removedCases.length && <p className="[overflow-wrap:anywhere]">{removedSentence(result.removedCases.length)}: {result.removedCases.join(", ")}</p>}
     {strength && <p>{strength.sentence}</p>}
     {twoWays && <p>{twoWays}</p>}

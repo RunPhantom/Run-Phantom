@@ -54,7 +54,7 @@ export async function getSkillFiles(): Promise<SkillFile[]> {
     if (raw === undefined) {
       throw new Error(
         `[init] skill "${name}" missing from embed/source. ` +
-          `(Compiled binary: rebuild with \`bun run build\`. Source: ensure skills/${name}/SKILL.md exists.)`,
+          (IS_PACKAGED_RUNTIME ? "This program is not complete. Install Run Phantom again." : `Make sure that skills/${name}/SKILL.md exists.`),
       );
     }
     out.push({

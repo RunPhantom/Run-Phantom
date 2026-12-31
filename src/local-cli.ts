@@ -720,6 +720,7 @@ EVALUATIONS
     runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval play NAME        Play a saved conversation against a local agent, once or several times.
+    runphantom eval check            Decide again for saved results, also with limits for time and cost.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS

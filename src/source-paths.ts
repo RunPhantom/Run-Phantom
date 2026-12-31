@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { quotedFolder } from "./connect-helper";
@@ -16,8 +17,18 @@ function resolveSourceRoot(): string {
 }
 
 export const SOURCE_ROOT = resolveSourceRoot();
+const typed = (file: string) => /^[\w/.@+-]+$/.test(file) ? file : quotedFolder(file);
+/** The name of an installed program, or its file where this shell finds nothing or another one by that name. */
+export function installedProgram(file: string, searchPath = process.env.PATH): string {
+  const found = Bun.which("runphantom", { PATH: searchPath ?? "" });
+  return found && realpathSync(found) === realpathSync(file) ? "runphantom" : typed(file);
+}
+// PowerShell reads a quoted file as text and does not start it.
+const byName = process.platform === "win32";
 /** Works in every folder and shell. `bun x runphantom-dev` would ask npm for a package of that name outside this checkout. */
-export const PROGRAM = IS_PACKAGED_RUNTIME ? "runphantom" : `bun --cwd=${quotedFolder(SOURCE_ROOT)} src/index.ts`;
+export const PROGRAM = !IS_PACKAGED_RUNTIME ? `bun --cwd=${quotedFolder(SOURCE_ROOT)} src/index.ts` : byName ? "runphantom" : installedProgram(process.execPath);
+/** For commands that a person or a coding agent copies from the page into a shell with a PATH of its own. */
+export const PROGRAM_FILE = byName ? "runphantom" : typed(process.execPath);
 export const SOURCE_ENTRY = path.join(SOURCE_ROOT, "src", "index.ts");
 export const SOURCE_MIGRATIONS_DIR = path.join(SOURCE_ROOT, "drizzle");
 export const SOURCE_SKILLS_DIR = path.join(SOURCE_ROOT, "skills");
