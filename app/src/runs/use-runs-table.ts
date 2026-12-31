@@ -203,11 +203,13 @@ export function useRunsTable(filters: RunsViewFilters, paused: boolean, pageSize
     if (Array.isArray(data?.runIds)) for (const id of data.runIds) if (typeof id === "string") eventIds.current.add(id);
     scheduleFlush();
   });
-  useRunPhantomEvent("clear", () => {
+  const startOver = () => {
     generation.current += 1;
     setPendingNew([]);
     void loadHead("reset");
-  });
+  };
+  useRunPhantomEvent("clear", startOver);
+  useRunPhantomEvent("runs_deleted", startOver);
 
   const removeLocal = useCallback((ids: readonly string[]) => {
     const gone = new Set(ids);

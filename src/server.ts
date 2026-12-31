@@ -42,6 +42,7 @@ import {
   cacheSavedRun,
   getCachedRun,
   deleteCachedRun,
+  deleteAllRuns,
   deleteRun,
   eraseDeletedContent,
   getSpanMeta,
@@ -2814,6 +2815,19 @@ export async function createServer(port: number, options: { comparisons?: Compar
       broadcast("spans", change);
       res.json({ ok: true });
     }).catch(() => res.status(500).json({ error: "Run deletion failed" }));
+  });
+
+  app.delete("/api/runs", (_req, res) => {
+    const runs = evidenceDatabase.query("SELECT id FROM runs").all() as { id: string }[], ids = runs.map(run => run.id);
+    const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id IS NOT NULL").all() as { id: string }[];
+    void evidenceImports.invalidateAttachments(evidenceOwner, [...ids.flatMap(id => [{ kind: "run" as const, id }, { kind: "inspection" as const, id }]), ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
+      extensions.runsDeleting(ids);
+      deleteAllRuns();
+      eraseDeletedContent({ rebuild: true });
+      broadcast("runs_deleted", {});
+      broadcast("spans", {});
+      res.json({ ok: true });
+    }).catch(() => res.status(500).json({ error: "The runs could not be deleted" }));
   });
 
   app.patch("/api/runs/:id", (req, res) => {

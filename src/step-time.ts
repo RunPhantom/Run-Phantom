@@ -36,3 +36,15 @@ export function runDurationMs(steps: readonly (StepTimes & { readonly parent_spa
 /** The same rules in SQL. `table` is an alias from the caller, never user input. */
 export const recordedEndSql = (table = "spans") => `(CASE WHEN ${table}.end_time_ms <> 0 THEN ${table}.end_time_ms END)`;
 export const stepDurationSql = (table = "spans") => `(CASE WHEN ${table}.end_time_ms <> 0 AND ${table}.duration_ms >= 0 THEN ${table}.duration_ms END)`;
+
+/**
+ * Start order, for every place that lists steps. Two steps often start in the same millisecond, and only the receipt of the
+ * trace holds the nanoseconds. Steps without them come first and keep their order.
+ */
+export function byStart(a: StepStart, b: StepStart): number {
+  return (a.start_time_ms ?? 0) - (b.start_time_ms ?? 0) || nanos(a).localeCompare(nanos(b));
+}
+interface StepStart { readonly start_time_ms?: number | null; readonly otlp_evidence?: string | null }
+const nanos = ({ otlp_evidence: receipt }: StepStart): string => (receipt && /"startTimeUnixNano":"(\d+)"/.exec(receipt)?.[1] || "").padStart(20, "0");
+export const byStartSql = (table = "spans", direction: "ASC" | "DESC" = "ASC") =>
+  `${table}.start_time_ms ${direction}, CASE WHEN json_valid(${table}.otlp_evidence) THEN CAST(json_extract(${table}.otlp_evidence, '$.startTimeUnixNano') AS INTEGER) END ${direction}`;

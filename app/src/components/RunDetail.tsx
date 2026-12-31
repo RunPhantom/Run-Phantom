@@ -1358,10 +1358,12 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   // was listened for — so an open trace kept rendering after the store behind it
   // was wiped, and its Annotate and Replay controls kept acting on a run that no
   // longer existed.
-  useRunPhantomEvent("clear", () => {
+  const refetchDeleted = () => {
     if (initialData) return;
     fetchData();
-  });
+  };
+  useRunPhantomEvent("clear", refetchDeleted);
+  useRunPhantomEvent("runs_deleted", refetchDeleted);
 
   useRunPhantomEvent<LiveEventBroadcast | undefined>("live", (data) => {
     if (initialData || data?.traceId !== runId || !lifecycle.mounted || isRunDeleting(runId)) return;

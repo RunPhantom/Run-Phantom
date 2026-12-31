@@ -58,7 +58,7 @@ Failed runs with the same error pattern are counted together. Run Phantom looks 
 - A failed live check forms its own pattern. A run that fails "No step fails" is listed under its error instead, if that error has a pattern.
 - The latest 2,000 failed runs of the period are read, and the 100 most frequent patterns are shown.
 
-Deleting a run removes it from every count. Clearing the workspace removes all checks, results and marks.
+Deleting a run removes it from every count. **Delete all runs** in Settings also removes all results, and keeps your checks and marks. `runphantom reset` erases everything.
 
 ## API
 

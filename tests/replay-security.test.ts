@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { _internal as replayInternal } from "../src/replay";
 import { _serverInternal } from "../src/server";
 import { _internal as agentsConfigInternal } from "../src/agents-config";
@@ -67,6 +70,16 @@ describe("trace trust boundaries", () => {
       { eventName: "code-agent", cwd: "/tmp/expected-project", command: "bun agent.ts" },
       { eventName: "code-agent", url: "http://127.0.0.1:61020/replay" },
     )).toBe(false);
+  });
+
+  test("knows a project folder again behind a symlink, and no other folder", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-replay-"))), agent = { eventName: "code-agent", command: "bun agent.ts" };
+    try {
+      mkdirSync(path.join(root, "project")); mkdirSync(path.join(root, "other")); symlinkSync(path.join(root, "project"), path.join(root, "link"), "junction");
+      const matches = (cwd: string) => agentsConfigInternal.healthMatchesAgent("code-agent", { ...agent, cwd: path.join(root, "link") }, { ...agent, url: "http://127.0.0.1:61020/replay", cwd });
+      expect(matches(path.join(root, "project"))).toBe(true);
+      expect(matches(path.join(root, "other"))).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   test("does not carry trace-supplied headers or request options into ask-agent continuation", () => {

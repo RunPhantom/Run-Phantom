@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import path from "path";
 import { defineConfig } from "vite";
 
+// Its notice asks people to run a command that only the maintainers of this repository should run.
+process.env.BROWSERSLIST_IGNORE_OLD_DATA ??= "1";
+
 const uiPort = Number(process.env.RUNPHANTOM_UI_PORT ?? "5948");
 const backendPort = Number(process.env.RUNPHANTOM_PORT ?? "5947");
 const backendUrl = `http://localhost:${backendPort}`;

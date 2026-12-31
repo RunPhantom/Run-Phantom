@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { canStartAgent, discoverReplayAgents, ensureAgentEndpointDetailed, getAgentEndpoint } from "../agents-config";
-import { getRunWithSpans } from "../db";
+import { deleteRun, getRunWithSpans } from "../db";
 import { promoteLocalReplayRun, runReplay, type ReplaySink } from "../replay";
 import { getReplayTraces } from "../replay-map";
 import { changedSince } from "./late-steps";
@@ -497,6 +497,11 @@ export class FixCheckRunner {
           replayMetadata: JSON.stringify({ replay: { sourceRunId, mode: "local", model: null, overrides: { model: false, systemPrompt: false } } }) });
         this.#context.broadcast("spans", { runIds: [outcome.runId] });
       }
+    }
+    if (!outcome.runId && outcome.placeholder) {
+      // A replay adds an empty run for the page that waits for it. No page waits here, and it would stay under Runs as a failed run.
+      deleteRun(outcome.placeholder);
+      this.#context.broadcast("spans", { runIds: [outcome.placeholder] });
     }
     return outcome;
   }

@@ -9,9 +9,11 @@ import { closeDb, getDrizzleDb } from "../src/db";
 import { loadSnapshot } from "../src/evaluations/loader";
 import { evaluateRule } from "../src/evaluations/rules";
 import { loadReviewEvidence } from "../src/evaluations/run-review/evidence";
+import { buildTraceModel } from "../app/src/components/run-detail/trace-model";
+import type { Span } from "../app/src/utils/types";
 import { runMcpServer, type McpServerHandle } from "../src/mcp/index";
 import { createServer } from "../src/server";
-import { recordedEnd, runDurationMs, stepDurationMs } from "../src/step-time";
+import { byStartSql, recordedEnd, runDurationMs, stepDurationMs } from "../src/step-time";
 
 describe("the rule", () => {
   test.each([
@@ -36,7 +38,7 @@ let directory: string, url: string, close: () => Promise<void>, mcp: McpServerHa
 
 interface Step { at: number; parent?: number; name: string; from: number; to?: number; kind?: string; error?: boolean; output?: string }
 const id = (run: string, at: number) => `${run.slice(0, 4)}${String(at).padStart(12, "0")}`;
-const nanos = (ms: number) => String(BigInt(START + ms) * 1_000_000n);
+const nanos = (ms: number) => String(BigInt(Math.round((START + ms) * 1000)) * 1000n);
 const span = (run: string, { at, parent, name, from, to, kind = "execute_tool", error, output }: Step) => ({
   traceId: run, spanId: id(run, at), ...(parent === undefined ? {} : { parentSpanId: id(run, parent) }), name, startTimeUnixNano: nanos(from), ...(to === undefined ? {} : { endTimeUnixNano: nanos(to) }),
   status: { code: error ? 2 : to === undefined ? 0 : 1 },
@@ -136,6 +138,25 @@ describe("no reader gives a step without a recorded end a duration", () => {
     expect((await fetch(`${url}/api/import-run`, { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify(old) })).status).toBe(200);
     expect(times(getDrizzleDb().$client.query("SELECT id,duration_ms FROM spans WHERE run_id=?").all("e5".repeat(16)) as Timed[])).toEqual(PART_TIMES);
   });
+});
+
+test("steps of one millisecond are listed in the order of their nanoseconds everywhere", async () => {
+  const run = "a7".repeat(16), names = ["ask", "lookup_order", "answer", "check"], root: Step = { at: 9, name: "invoke_agent support", from: 0, to: 100, kind: "invoke_agent" };
+  const steps = names.map((name, index): Step => ({ at: 4 - index, parent: 9, name, from: 5 + (index + 1) / 10, to: 50 - index, error: true }));
+  // Neither the order of arrival, nor the IDs, nor the ends agree with the starts.
+  await send(run, steps[2], steps[0], steps[3], steps[1], root);
+  type Named = { name: string }[];
+  const own = (list: Named) => list.map(step => step.name).filter(name => names.includes(name)), base = `/api/runs/${run}`;
+  const { spans } = await read<{ spans: Span[] }>(`/api/runs/detail/${run}`), outline = await read<{ spans: Named; errors: Named }>(`${base}/outline`);
+  const context = await read<{ before: Named; after: Named }>(`/api/spans/${id(run, 3)}/context?run_id=${run}`);
+  const found = await read<{ matches: { span_name: string }[] }>(`${base}/search?pattern=gpt|gen_ai.tool.name&regex=true&scope=span_attributes`);
+  const lists: Record<string, Named> = { detail: spans, page: buildTraceModel(spans).rows.map(row => row.span), outline: outline.spans, errors: outline.errors, list: await read<Named>(`${base}/spans`),
+    export: (await read<{ spans: Named }>(`${base}/export`)).spans, responses: (await read<{ spans: Named }>(`/api/evaluations/runs/${run}/response-spans`)).spans,
+    search: found.matches.map(match => ({ name: match.span_name })).filter((match, index, all) => match.name !== all[index - 1]?.name) };
+  for (const [place, list] of Object.entries(lists)) expect([place, ...own(list)]).toEqual([place, ...names]);
+  expect(own(await read<Named>(`${base}/spans?sort=start_desc`))).toEqual([...names].reverse());
+  expect([context.before, context.after].map(own)).toEqual([["ask"], ["answer", "check"]]);
+  expect(getDrizzleDb().$client.query(`EXPLAIN QUERY PLAN SELECT id FROM spans WHERE run_id='a' ORDER BY ${byStartSql()}`).all()).toMatchObject([{ detail: expect.stringContaining("idx_spans_run_id") }, {}]);
 });
 
 describe("a copy that holds only the start of a finished step", () => {

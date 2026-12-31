@@ -4,11 +4,12 @@ import { approvedHere, Daemon, EVALUATIONS, parseFlags, plural, readFileCases, s
 import type { SavedBaselineFile } from "./experiments-protocol";
 import type { SyncResult } from "./protocol";
 import { EvaluationError } from "./validation-primitives";
+import { localDate } from "../local-date";
 
 const KINDS: Record<string, Kind> = { "--url": "text", "--apply": "switch", "--approved-by": "text" };
 const describe = ({ approvedAt, approvedBy, cases }: BaselineFile) => {
   const failed = cases.filter(item => item.verdict === "fail").length;
-  return `approved ${approvedAt.slice(0, 10)}${approvedBy ? ` by ${approvedBy}` : ""}, ${plural(cases.length, "case")}, ${failed ? `${failed} accepted as failing` : "all passed"}`;
+  return `approved ${localDate(approvedAt)}${approvedBy ? ` by ${approvedBy}` : ""}, ${plural(cases.length, "case")}, ${failed ? `${failed} accepted as failing` : "all passed"}`;
 };
 /** The verdicts that a reviewer has to look at. Time and cost change with every approval, so they are not listed. */
 function sayChanges(from: BaselineFile, to: BaselineFile): void {

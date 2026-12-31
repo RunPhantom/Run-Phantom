@@ -88,6 +88,10 @@ test("Run Phantom UI: clear button empties runs list and database", async ({ pag
   const before = await listRunPhantomRuns(runPhantom.url);
   expect(before.length).toBeGreaterThanOrEqual(3);
 
+  // Another tab with the list and one with a run, which both have to notice.
+  const list = await page.context().newPage(), open = await page.context().newPage(), row = `[data-run-id="${FIXTURE_PRIMARY_RUN_ID}"]`;
+  await list.goto(`${runPhantom.url}/runs`); await expect(list.locator(row)).toBeVisible();
+  await open.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`); await expect(open.getByRole("button", { name: /replay/i }).first()).toBeVisible();
   await page.goto(`${runPhantom.url}/settings#data`);
 
   const clearButton = page.getByRole("button", { name: "Delete all runs…", exact: true });
@@ -101,6 +105,8 @@ test("Run Phantom UI: clear button empties runs list and database", async ({ pag
   await expect.poll(async () => (await listRunPhantomRuns(runPhantom.url)).length, {
     timeout: 10_000,
   }).toBe(0);
+  await expect(list.locator(row)).toHaveCount(0);
+  await expect(open.getByText(/not found|no longer|deleted/i).first()).toBeVisible();
 });
 
 test("Run Phantom UI: seeded runs appear live without a reload", async ({ page, runPhantom }) => {

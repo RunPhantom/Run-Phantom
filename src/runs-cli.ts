@@ -1,5 +1,6 @@
 import { Daemon, EVALUATIONS, plural, Stop } from "./evaluations/cli";
 import type { ReviewArea, RunReview } from "./evaluations/run-review/types";
+import { localDate } from "./local-date";
 import type { ComparisonField, RunComparison } from "./run-comparison-protocol";
 import { RUN_STATUS_FILTER_VALUES } from "./run-status";
 import type { RunSearchResult } from "./run-search";
@@ -93,7 +94,7 @@ const statusText = (run: RunListRow) => STATUS[run.run_status] ?? run.run_status
 
 function started(at: number): string {
   const date = new Date(at), two = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  return `${localDate(at)} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
 function table(rows: string[][], right: ReadonlySet<number>): string[] {

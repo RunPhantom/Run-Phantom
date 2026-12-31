@@ -1,4 +1,5 @@
 import { getDrizzleDb } from "../db";
+import { byStartSql } from "../step-time";
 import { EVALUATION_LIMITS as L, type SnapshotRun, type SnapshotSpan } from "./protocol";
 import { readLongAttributes } from "./long-attributes";
 import { PROMPT_ONLY_SQL } from "./prompt-run-evidence";
@@ -28,7 +29,7 @@ export function listResponseSpans(runId: string): { spans: Array<{ id: string; n
       CASE WHEN length(CAST(name AS BLOB)) <= 4096 THEN name ELSE NULL END AS name,
       CASE WHEN length(CAST(span_type AS BLOB)) <= 128 THEN span_type ELSE NULL END AS span_type,
       COALESCE(length(CAST(span_type AS BLOB)) > 128,0) AS type_withheld
-      FROM spans WHERE run_id=? ORDER BY start_time_ms,id`).all(runId) as Array<{ id: string; name: string | null; span_type: string | null; type_withheld: number }>;
+      FROM spans WHERE run_id=? ORDER BY ${byStartSql()}, id`).all(runId) as Array<{ id: string; name: string | null; span_type: string | null; type_withheld: number }>;
     let truncated = false;
     const spans = rows.map((row) => {
       parseId(row.id);

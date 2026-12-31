@@ -83,7 +83,7 @@ export function devCommands(repoRoot: string, { daemon, ui }: Pick<DevPorts, "da
     // Run links built from the daemon origin (the examples' "Open in Run Phantom")
     // are forwarded here while app/dist is not built.
     { label: "daemon", cmd: [process.execPath, "--watch", "src/index.ts", "serve"], cwd: repoRoot, env: { ...ports, RUNPHANTOM_DEV_UI_ORIGIN: `http://localhost:${ui}` } },
-    { label: "UI", cmd: [process.execPath, "x", "vite", "--force"], cwd: path.join(repoRoot, "app"), env: ports },
+    { label: "UI", cmd: [process.execPath, "x", "vite", "--force"], cwd: path.join(repoRoot, "app"), env: { ...ports, BROWSERSLIST_IGNORE_OLD_DATA: "1" } },
   ];
 }
 

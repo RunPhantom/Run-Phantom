@@ -9,7 +9,7 @@ import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
 import { countedErrors, deriveRunStatus, rootFailed, type RunStatusSummary } from "../run-status";
-import { recordedEndSql, stepDurationMs } from "../step-time";
+import { byStartSql, recordedEndSql, stepDurationMs } from "../step-time";
 import { selectRootAgentHints, type RootAgentHints } from "../run-agent";
 
 export type CostSource = "reported" | "estimated" | "unknown";
@@ -344,7 +344,7 @@ function selectSpans(db: Database, runIds: readonly string[]): Map<string, SpanR
       CASE WHEN (span_type = 'LLM_GENERATION' OR parent_span_id IS NULL) AND octet_length(input_payload) <= ${RUN_FACT_LIMITS.previewSourceBytes} THEN input_payload END AS input_payload,
       CASE WHEN status = 'ERROR' THEN substr(output_payload, 1, 4000) END AS output_payload
     FROM spans WHERE run_id IN (${runIds.map(() => "?").join(",")})
-    ORDER BY run_id, start_time_ms IS NULL, start_time_ms, id`).all(...runIds) as SpanRow[];
+    ORDER BY run_id, start_time_ms IS NULL, ${byStartSql()}, id`).all(...runIds) as SpanRow[];
   const grouped = new Map<string, SpanRow[]>();
   for (const row of rows) {
     const list = grouped.get(row.run_id);

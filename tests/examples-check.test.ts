@@ -5,6 +5,13 @@ import path from "node:path";
 
 const manifest = fs.readFileSync(path.resolve(import.meta.dir, "../examples/package.json"), "utf8");
 
+test("every example server listens on this computer only, because it spends the key of its user", () => {
+  const root = path.resolve(import.meta.dir, "../examples"), listens = /\.listen\(|ListenAndServe\(|TcpListener::bind\(|run_app\(|Bun\.serve\(/;
+  const lines = [...new Bun.Glob("**/*.{ts,go,py,rs}").scanSync(root)].filter(file => !file.includes("node_modules")).flatMap(file => fs.readFileSync(path.join(root, file), "utf8").split("\n").filter(line => listens.test(line)).map(line => `${file}: ${line.trim()}`));
+  expect(lines).toHaveLength(5);
+  expect(lines.filter(line => !line.includes("127.0.0.1"))).toEqual([]);
+});
+
 describe("examples aggregate check", () => {
   const folders = ["openai-chat", "anthropic-chat", "tool-agent"] as const;
   for (const codes of [[0, 0, 0], [17, 0, 0], [0, 23, 0], [0, 0, 29]]) {

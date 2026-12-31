@@ -358,6 +358,34 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   command in a shell.
 - **A rule in a reply is no wrong number.** "Older than 30 days" was compared with
   a field such as `days: 45` and reported as a number that differs from it.
+- **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
+  deleted them too and did not say so. Settings says that they can hold copies of text
+  from your runs. `runphantom reset` still deletes everything, and
+  now names it before it asks.
+- `runphantom eval` shows its verdicts in colour on a terminal: green for passed, red for
+  failed and blocked, yellow for unknown and not run. Pipes, files, reports and
+  `NO_COLOR` stay plain.
+- Starting or building from source no longer asks you to update the browser data of
+  Browserslist.
+- Dates in the terminal and in release reports are the dates on your clock, as on the
+  page. They were in UTC and could be a day off.
+- `runphantom eval` names the button that downloads the right dataset file when it gets
+  an exported revision.
+- The OpenAI and Anthropic example servers listen on this computer only.
+- When the trusted browser cannot open a page, it names the address that the page asked
+  for, why it was refused and what to do. This covers fonts and scripts from other
+  addresses, frames, redirects and the pairing snippet.
+- Steps that start in the same millisecond are listed in the order of their recorded
+  nanoseconds, on the page, in the terminal, in search and in exports.
+- `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be
+  sure, it says so and ends with an error instead of **not running**.
+- `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`
+  on macOS. When `/health` names another folder, the error shows both.
+  It waits for a slow agent, uses the port of `RUNPHANTOM_PORT`, and ends an agent that
+  it could not register.
+- **Check my fix** finds the trace of a replay server that was built from the guide,
+  on every port. Run Phantom gives the server its trace address in the variables that
+  the guide and the snippets read. A replay without a trace leaves no empty failed run.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

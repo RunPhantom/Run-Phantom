@@ -12,8 +12,8 @@ const REMOVED = ["TRACEPARENT", "TRACESTATE", "OTEL_SDK_DISABLED", "OTEL_TRACES_
   "OTEL_CONFIG_FILE", "OTEL_EXPERIMENTAL_CONFIG_FILE", "OTEL_NODE_RESOURCE_DETECTORS",
   "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_ATTRIBUTE_COUNT_LIMIT", "OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "OTEL_SPAN_EVENT_COUNT_LIMIT", "OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT", "OTEL_SPAN_LINK_COUNT_LIMIT"];
 
-/** The environment for one run of the command. Everything it does not mention is passed on unchanged. */
-export function commandEnvironment(host: Environment, { origin, runId }: { origin: string; runId: string }, platform: NodeJS.Platform = process.platform): Record<string, string> {
+/** The environment for a program that sends its traces here. Without `runId` it serves many runs and names each one itself. Everything it does not mention is passed on unchanged. */
+export function commandEnvironment(host: Environment, { origin, runId }: { origin: string; runId?: string }, platform: NodeJS.Platform = process.platform): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(host)) if (value !== undefined) env[name] = value;
   // Windows treats PATH and Path as one variable, so a second spelling would leave it to chance which one is read.
@@ -23,8 +23,9 @@ export function commandEnvironment(host: Environment, { origin, runId }: { origi
   for (const name of REMOVED) take(name);
 
   const resource = (take("OTEL_RESOURCE_ATTRIBUTES") ?? "").split(",").map(item => item.trim()).filter(item => item && item.split("=")[0].trim() !== RESOURCE_RUN_ID);
-  set("OTEL_RESOURCE_ATTRIBUTES", [...resource, `${RESOURCE_RUN_ID}=${runId}`].join(","));
-  set(RUN_ID_VARIABLE, runId);
+  take(RUN_ID_VARIABLE);
+  if (runId !== undefined) { resource.push(`${RESOURCE_RUN_ID}=${runId}`); env[RUN_ID_VARIABLE] = runId; }
+  if (resource.length) env.OTEL_RESOURCE_ATTRIBUTES = resource.join(",");
   set("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", `${origin}/v1/traces`);
   // Some SDKs send gRPC unless told otherwise, and the daemon reads only HTTP.
   set("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf");

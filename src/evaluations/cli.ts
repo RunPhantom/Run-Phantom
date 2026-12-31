@@ -16,7 +16,9 @@ import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
 import { changedNote, evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
+import { localDate } from "../local-date";
 import { PROGRAM } from "../source-paths";
+import { verdict } from "../terminal-style";
 import { EvaluationError } from "./validation-primitives";
 
 const HELP = `runphantom eval: run a dataset file against a local agent and decide the release gate.
@@ -233,16 +235,15 @@ export function stopLate(names: readonly string[], { traceWaitMs, traceWaitFull 
   return stop(`The trace of ${plural(names.length, "case")} changed after grading: ${names.join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
-const dayOf = (time: number | string) => new Date(time).toISOString().slice(0, 10);
 export const approvedHere = async (daemon: Daemon, datasetId: string): Promise<Baseline | undefined> =>
   (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null);
 /** What was compared, and which other approval was there and not used. Two approvals of the same moment are the same one. */
 export async function sayWhichBaseline(daemon: Daemon, datasetPath: string, datasetId: string, wanted: string | undefined, file: BaselineFile | null): Promise<string> {
   const path = baselinePath(datasetPath), here = wanted === "file" || wanted === "approved" ? await approvedHere(daemon, datasetId) : undefined;
-  if (file) return `Baseline: ${path}, approved ${dayOf(file.approvedAt)}${file.approvedBy ? ` by ${file.approvedBy}` : ""}.${here && here.approvedAt !== Date.parse(file.approvedAt) ? " This machine has another approved baseline, which was not used." : ""}`;
+  if (file) return `Baseline: ${path}, approved ${localDate(file.approvedAt)}${file.approvedBy ? ` by ${file.approvedBy}` : ""}.${here && here.approvedAt !== Date.parse(file.approvedAt) ? " This machine has another approved baseline, which was not used." : ""}`;
   const beside = await baselineBytes(path).catch(() => null), read = () => { try { return Date.parse(decodeBaseline(beside!).approvedAt); } catch { return null; } };
   const unused = beside && !(here && read() === here.approvedAt) ? ` ${path} was not used. Add --baseline file to compare with it.` : "";
-  if (wanted === "approved") return `Baseline: the one approved on this machine${here ? `, ${dayOf(here.approvedAt)}` : ""}.${unused}`;
+  if (wanted === "approved") return `Baseline: the one approved on this machine${here ? `, ${localDate(here.approvedAt)}` : ""}.${unused}`;
   return wanted ? `Baseline: ${wanted}.${unused}` : unused.trim();
 }
 
@@ -299,16 +300,16 @@ export function foldReports(reports: readonly EvaluationReport[], evidence: Gate
   return { ...first, summary, cases, evidence, gate: { pass: result.decision === "passes", reasons: result.reasons, decision: result.decision }, ...(missing.length ? { missing } : {}), ...(changedRuns.length ? { changedRuns } : {}) };
 }
 
-const WORDS: Record<Status, string> = { pass: "passed", fail: "FAILED", inconclusive: "unknown" };
+export const WORDS = { pass: "passed", fail: "FAILED", inconclusive: "unknown" } as const satisfies Record<Status, string>;
 /** Names the first check that explains a verdict, because "failed" alone sends the reader somewhere else. */
-function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: readonly EvaluationReport[]): string[] {
+function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: readonly EvaluationReport[], isTTY: boolean | undefined): string[] {
   const verdicts = caseVerdicts(evidence);
   return evidence.cases.flatMap(({ caseId, caseName, state }) => {
-    if (state === "notSelected") return [`  not run  ${caseName}`];
+    if (state === "notSelected") return [`  ${verdict("not run", isTTY)}  ${caseName}`];
     const { status, pass, ran } = verdicts.get(caseId)!;
     const { detail } = detailOf(reports, caseId), check = status === "pass" ? undefined : cases.find(item => item.id === caseId)?.checks.find(item => item.status === status && item.evaluatorVersion !== UNUSED_RUN);
     const why = [...(check ? [check.reason] : []), ...(detail && status !== "pass" ? [ran ? `A run could not be used: ${detail}` : detail] : [])];
-    return `  ${WORDS[status]}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}${why.map(text => `\n          ${text}`).join("")}`;
+    return `  ${verdict(WORDS[status], isTTY)}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}${why.map(text => `\n          ${text}`).join("")}`;
   });
 }
 
@@ -341,17 +342,17 @@ export async function decide(daemon: Daemon, { experimentIds, baseline, policy, 
   // The daemon also sees what a report must hide. When that leaves no decision, nothing that is decided here may replace it.
   const evidence = { ...reports[0].evidence, policy }, result = reports[0].gate.decision === "noDecision" ? noDecision(reports[0].gate.reasons.join(" ")) : decideGate(evidence), report = foldReports(reports, evidence, result);
 
-  if (format === "text") write(1, `${summary(evidence, report, reports).join("\n")}\n`);
+  if (format === "text") write(1, `${summary(evidence, report, reports, process.stdout.isTTY).join("\n")}\n`);
   else {
     const text = format === "markdown" ? releaseReport(report).markdown : format === "json" ? `${JSON.stringify(report, null, 2)}\n` : evaluationReportJUnit(report);
     if (output) await writeFile(output, text, { flag: "wx" }).catch(() => stop("Could not create the report file. Choose a new path that can be written."));
     else write(1, text);
   }
   if (report.changedRuns) say(changedNote(report.changedRuns));
-  const line = `${{ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." }[result.decision]} ${result.summary}`;
+  const word = ({ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." } as const)[result.decision], line = `${verdict(word, (format === "text" ? process.stdout : process.stderr).isTTY)} ${result.summary}`;
   if (format === "text") write(1, `\n${source ? `${source}\n` : ""}${line}\n`); else {
     // A CI log shows only this, so it names what failed as well.
-    for (const text of [...summary(evidence, report, reports), ...(source ? [source] : []), line]) say(text);
+    for (const text of [...summary(evidence, report, reports, process.stderr.isTTY), ...(source ? [source] : []), line]) say(text);
   }
   return result.exitCode;
 }

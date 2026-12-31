@@ -120,11 +120,9 @@ Use a non-2xx HTTP response for request or agent failures when possible. A 200 r
 
 Replay should exercise the agent with as few side effects as possible. Before wiring the replay endpoint, inspect the agent's production entry point and extract the smallest reusable agent-running function you can.
 
-Before invoking the agent, set:
+Send the trace to the address in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Run Phantom sets it, with its own port, for each replay server that it starts. The OpenTelemetry SDKs and the helpers from `runphantom connect` read it by themselves. If the agent's exporter has a fixed address, let this variable win.
 
-```typescript
-process.env.RUNPHANTOM_LOCAL_DEBUGGER = "http://localhost:5947/v1/";
-```
+Do not set the variable in the code. A fixed address loses the trace when Run Phantom uses another port. Only when you start the server by hand, set it in that terminal to `http://127.0.0.1:5947/v1/traces`.
 
 Do not pass `replayRunId` through an environment variable.
 
@@ -132,7 +130,10 @@ Pass `request.context`, `request.messages`, `request.systemPrompt`, `request.use
 
 When `systemPrompt` or `model` is absent, use the one that the code uses now. A fix check leaves them out so that a changed prompt or model is tested.
 
-For trace stitching, pass `request.replayRunId` through the SDK metadata surface.
+Run Phantom finds the replayed run by its ID. Without it, the replay ends with "did not receive a replay trace". Set it on every step of the run that you can:
+
+- OpenTelemetry, and the helpers from `runphantom connect`: the attribute `runphantom.replay.run_id` with the value of `request.replayRunId`. With a helper, add it to the attributes of each `step`.
+- Vercel AI SDK: the key `"runphantom.replayRunId"` in `experimental_telemetry.metadata`, next to `"runphantom.eventName"`.
 
 ### 5. Standard Message Format
 

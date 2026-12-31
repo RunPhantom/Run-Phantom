@@ -3,6 +3,7 @@ import path from "path";
 import os from "os";
 import net from "net";
 import { spawn } from "child_process";
+import { commandEnvironment } from "./evaluations/command-environment";
 import { answersWithout, listStartedAgents, rememberStartedAgent, stopStartedAgents } from "./replay-processes";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
@@ -400,9 +401,14 @@ function resolveAgentCwd(projectCwd: string, agentCwd: string | undefined): stri
   return path.resolve(projectCwd, agentCwd);
 }
 
+/** A process reports its folder without symlinks, and on macOS /tmp is one. */
+function realPath(folder: string): string {
+  try { return fs.realpathSync(folder); } catch { return path.resolve(folder); }
+}
+
 function samePath(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
-  return path.resolve(a) === path.resolve(b);
+  return realPath(a) === realPath(b);
 }
 
 function healthMatchesAgent(eventName: string, expected: AgentConfig, actual: AgentConfig | null): actual is AgentConfig {
@@ -449,16 +455,31 @@ async function validateReplayAgentStartup(
   const alreadyHealthy = await findHealthyAgent(eventName, config);
   if (alreadyHealthy) return { config: alreadyHealthy, attemptedStart: false, logPath: replayLogPath(config) ?? undefined };
 
-  const logPath = (await spawnReplayCommand(eventName, config))?.logPath ?? replayLogPath(config) ?? undefined;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  const started = await spawnReplayCommand(eventName, config), logPath = started?.logPath ?? replayLogPath(config) ?? undefined;
+  const startedAt = Date.now();
+  let elsewhere: AgentConfig | undefined;
+  const mayStillAnswer = async () => {
+    if (Date.now() < startedAt + timeoutMs) return true;
+    elsewhere = (await discoverReplayAgents())[normalizeEventName(eventName)];
+    return !elsewhere && Date.now() < startedAt + SLOW_START_MS && (await listStartedAgents(STATE_DIR)).some(agent => agent.pid === started?.pid);
+  };
+  while (await mayStillAnswer()) {
     await new Promise(resolve => setTimeout(resolve, 300));
     const healthy = await findHealthyAgent(eventName, config);
     if (healthy) return { config: healthy, attemptedStart: true, logPath };
   }
 
+  if (started?.pid) await stopStartedAgents(STATE_DIR, started.pid);
+  if (elsewhere) {
+    throw new Error(
+      `Agent "${eventName}" answers at ${elsewhere.url}, but its /health names another folder.\n` +
+        `  /health: ${elsewhere.cwd}\n` +
+        `  agents.yaml: ${config.cwd}\n` +
+        `Make both the same, stop that server if you started it yourself, then run \`runphantom replay register\` again.`,
+    );
+  }
   throw new Error(
-    `Agent "${eventName}" in ${config.configPath ?? "agents.yaml"} did not become healthy within ${Math.round(timeoutMs / 1000)}s.\n` +
+    `Agent "${eventName}" in ${config.configPath ?? "agents.yaml"} did not become healthy within ${Math.round((Date.now() - startedAt) / 1000)}s.\n` +
       `  command: ${config.command}\n` +
       `  cwd: ${config.cwd}\n` +
       (logPath ? `  log: ${logPath}\n` : "") +
@@ -686,7 +707,7 @@ function replayLogPath(config: AgentConfig): string | null {
 
 async function spawnReplayCommand(eventName: string, config: AgentConfig): Promise<{ logPath: string; pid: number | undefined } | null> {
   if (!config.cwd || !config.command) return null;
-  const parsed = parseReplayCommand(config.command);
+  const parsed = parseReplayCommand(config.command), exporterUrl = resolveReplayTraceExporterUrl();
   const logPath = path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const out = fs.openSync(logPath, "a");
@@ -697,10 +718,7 @@ async function spawnReplayCommand(eventName: string, config: AgentConfig): Promi
       shell: false,
       detached: true,
       stdio: ["ignore", out, out],
-      env: {
-        ...process.env,
-        RUNPHANTOM_LOCAL_DEBUGGER: resolveReplayTraceExporterUrl(),
-      },
+      env: { ...commandEnvironment(process.env, { origin: new URL(exporterUrl).origin }), RUNPHANTOM_LOCAL_DEBUGGER: exporterUrl },
     });
   } catch (err) {
     fs.closeSync(out);

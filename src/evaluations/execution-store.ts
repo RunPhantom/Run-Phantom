@@ -12,7 +12,7 @@ const { MAX_RESULT_BYTES } = EVALUATION_LIMITS;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const RETAINED_CAP = 32 * 1024 * 1024;
 const HISTORY_LIMIT = 20;
-const FREE_SPACE = "Delete a dataset that has saved executions, or clear all runs, and try again.";
+const FREE_SPACE = "Delete a dataset that has saved executions, and try again.";
 function encoded(value: DatasetExecution): string {
   const data = JSON.stringify(value);
   if (Buffer.byteLength(data) > L.MAX_RECORD_BYTES) throw new EvaluationError("Execution exceeds its retained bound", 413);
