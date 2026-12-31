@@ -351,6 +351,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- The trusted browser says why it refuses a page that still holds the pairing snippet,
+  and what to do.
 - Steps that start in the same millisecond are listed in the order of their recorded
   nanoseconds, on the page, in the terminal, in search and in exports.
 - `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be

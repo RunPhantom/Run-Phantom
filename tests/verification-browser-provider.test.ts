@@ -58,6 +58,21 @@ describe.skipIf(!process.env.RUNPHANTOM_TEST_BROWSER_MODULE)("actual optional br
       await worker.close(); expect(worker.proof.reaped).toBe(true); expect(() => process.kill(worker.proof.workerPid, 0)).toThrow();
     } finally { await provider.close(); rmSync(root, { recursive: true, force: true }); }
   }, 25000);
+  test("a page that still holds the pairing snippet is refused with that reason", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rp-browser-paired-")); let snippet = "", asked = 0;
+    const control = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { asked++; return new Response(""); } });
+    const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/" ? new Response(`<!doctype html><title>App</title>${snippet}`, { headers: { "content-type": "text/html" } }) : new Response(null, { status: 404 }) });
+    const provider = new BrowserProvider({ moduleEntry: process.env.RUNPHANTOM_TEST_BROWSER_MODULE, cachePath: process.env.RUNPHANTOM_TEST_BROWSER_CACHE, artifactRoot: fixtureRoot(path.join(root, "artifacts")), controlOrigins: [control.url.origin] });
+    try {
+      for (const paired of [true, false]) {
+        snippet = paired ? `<script type="module" src="${control.url.origin}/api/verification/sdk.js"></script>` : "";
+        const worker = await provider.start("owned"), reply = await worker.request("open", 0, { engine: "chromium", url: app.url.href, recordVideo: false }, 20000);
+        expect(reply.ok, reply.reason).toBe(!paired); if (paired) expect(reply.reason).toContain("Take the pairing snippet out of the page");
+        await worker.close();
+      }
+      expect(asked).toBe(0);
+    } finally { await provider.close(); await Promise.all([control.stop(true), app.stop(true)]); rmSync(root, { recursive: true, force: true }); }
+  }, 60000);
   test("explicit attached opaque page selects one identical tab and detach preserves the user browser", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rp-browser-attach-")), fixture = trustedBrowserFixture(), sentinelFixture = trustedBrowserFixture(), staleFixture = trustedBrowserFixture();
     const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening"); const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));

@@ -58,7 +58,7 @@ export async function runBrowserWorker(): Promise<void> {
   } catch { process.exitCode = 1; return; }
   delete process.env.RUNPHANTOM_BROWSER_WORKER;
   let runtime: PW | null = null, server: PW | null = null, browser: PW | null = null, context: PW | null = null, page: PW | null = null, recording: PW | null = null;
-  let generation = 0, origin: string | null = null, currentAction: string | undefined, busy = false, closing = false;
+  let generation = 0, askedControl = false, origin: string | null = null, currentAction: string | undefined, busy = false, closing = false;
   let documentEpoch = 0, transport: ReturnType<typeof createBrowserTransport> | undefined;
   let lastNavigation: BrowserTransportRequest | undefined;
   let ownedDocumentKey: string | undefined;
@@ -112,6 +112,7 @@ export async function runBrowserWorker(): Promise<void> {
     const selectedContext: PW = selected.context();
     coverage = { network: host.ownership === "owned", console: true, dom: true, state: false, signal: false, route: true };
     listen(selected, "request", (request: PW) => {
+      if (host.controlOrigins.some(control => String(request.url()).startsWith(`${control}/`))) askedControl = true;
       if (request.isNavigationRequest() && request.frame() === selected.mainFrame()) {
         lastNavigation = request as BrowserTransportRequest;
         if (initialNavigation) {
@@ -505,7 +506,8 @@ export async function runBrowserWorker(): Promise<void> {
       if (["open", "list", "select"].includes(frame.operation)) startup = operation;
       void operation.then(result => send({ kind: "reply", id: frame.id, ok: true, result })).catch(async () => {
         if (frame.operation === "open" || frame.operation === "list") await closeRuntime();
-        send({ kind: "reply", id: frame.id, ok: false, reason: frame.operation === "open" || frame.operation === "list" ? "Browser engine or policy is unavailable" : "Browser operation is unavailable" });
+        send({ kind: "reply", id: frame.id, ok: false, reason: frame.operation !== "open" && frame.operation !== "list" ? "Browser operation is unavailable"
+          : askedControl ? "The page tried to reach Run Phantom's own address, which the trusted browser forbids. Take the pairing snippet out of the page, then open it again." : "Browser engine or policy is unavailable" });
       }).finally(() => { busy = false; });
     }
     if (input.length > L.FRAME_BYTES) stop();
