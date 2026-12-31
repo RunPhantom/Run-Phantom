@@ -1,5 +1,5 @@
 import type { ReviewCall } from "./evidence";
-import { isRunner, toolWords, words } from "./wording";
+import { effectOf, isRunner, singular, toolWords, words } from "./wording";
 
 type Args = Record<string, unknown>;
 const isObject = (value: unknown): value is Args => !!value && typeof value === "object" && !Array.isArray(value);
@@ -125,6 +125,26 @@ export function maybeDone(failed: ReviewCall, lookup: ReviewCall, calls: readonl
     const fresh = record.ids.filter(({ parts, value }) => !known.has(value) && kinds.some(word => parts.includes(word)) && !seenBefore(value, failed.at, calls));
     return fresh.length > 0 && holdsAll(given, record, asked) && !isOther(record, failed, known) && fresh.some(({ value }) => !said.includes(value));
   });
+}
+
+const REFERENCE = /(?:^|_)(?:id|reference|ref|number|confirmation|receipt)$/, LOOKS_LIKE_ID = /^(?=.*\d)[\w-]{2,}$/, ONLY_READS = /^\W*(?:returns?|shows?|reads?|views?|displays?|gets?|fetch(?:es)?|retrieves?|looks? up|lists?)\b/i;
+const SAYS_CHANGE = /\b(?:new|after|into|trad|buy|sell|creat|add|mak|start|submit|regist|rais|chang|updat|sav)\w*/i;
+const referencesOf = (call: ReviewCall): string[] => scalars(call.result).flatMap(([key, value]) => REFERENCE.test(key) || LOOKS_LIKE_ID.test(plain(value)) ? [plain(value)] : []);
+const tokensOf = (value: unknown): string[] => scalars(value).flatMap(([, item]) => [plain(item), ...String(item).toLowerCase().split(/[^\p{L}\p{N}_-]+/u)]);
+/**
+ * `open_record` shows what is there, and `open_ticket` makes something. The later of two equal calls only read when it still
+ * gives every reference of the earlier one and work ran in between that returned each new one. Where the tool says of itself
+ * that it reads, and nothing about a change, any work in between will do.
+ */
+export function onlyShowsAgain(earlier: ReviewCall, later: ReviewCall, calls: readonly ReviewCall[], description: string): boolean {
+  const before = new Set(referencesOf(earlier)), now = new Set(referencesOf(later)), { objects } = toolWords(later.name);
+  const between = calls.filter(call => call.at > earlier.at && call.at < later.at && call.name !== later.name && call.failure === null && effectOf(call.name, call.args) !== "read");
+  if (!between.length || ![...before].every(item => now.has(item))) return false;
+  if (ONLY_READS.test(description) && !SAYS_CHANGE.test(description) && !words(description).slice(1).map(singular).some(word => !objects.includes(word) && toolWords(word).effect === "write")) return true;
+  const returned = new Set(between.flatMap(call => tokensOf(call.result))), asked = scalars(later.args).map(([, value]) => plain(value)), added = [...now].filter(item => !before.has(item));
+  // An entry that repeats the input of this call may be its own work. A short number is in many answers by chance.
+  return added.every(item => item.length > (/\D/.test(item) ? 1 : 2) && returned.has(item))
+    && !recordsIn(later.result).some(({ fields }) => { const values = [...fields.values()]; return values.some(value => added.includes(value)) && asked.length > 0 && asked.every(value => values.includes(value)); });
 }
 const sameValues = (a: unknown, b: unknown): boolean => { const given = new Set(strings(b).map(text => text.trim().toLowerCase())); return strings(a).some(text => text.trim().length > 1 && given.has(text.trim().toLowerCase())); };
 

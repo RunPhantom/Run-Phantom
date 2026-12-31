@@ -19,7 +19,7 @@ export function temporaryWorkspace(): () => void {
 export interface Step { tool: string; args?: unknown; result?: unknown; error?: string; /** Leaves the step out of the trace, as many SDKs do. The answer is still in the next model call. */ unrecorded?: true; /** No answer anywhere. */ unanswered?: true; /** Neighbours with the same number were requested by one model call. */ group?: number }
 export interface Scene {
   id?: string; user?: string; system?: string; steps?: Step[]; reply?: string | null; finish?: string;
-  tools?: string[]; history?: unknown[]; ended?: boolean; root?: boolean; failed?: string;
+  tools?: Array<string | { name: string; description: string }>; history?: unknown[]; ended?: boolean; root?: boolean; failed?: string;
   /** Extra user messages, placed before the step with this index. */
   says?: Record<number, string>;
 }
@@ -39,7 +39,7 @@ export function captureScene({ id = "run", user = "How many packs of agarose are
   const model = (name: string, parts: unknown[], reason: string) => {
     spans.push({ id: name, parent, name: "chat", type: "LLM_GENERATION", start: at, end: at + 5, attributes: {
       "gen_ai.operation.name": "chat", "gen_ai.input.messages": JSON.stringify(input), "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts, finish_reason: reason }]), "gen_ai.response.finish_reasons": JSON.stringify([reason]),
-      ...(system ? { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: system }]) } : {}), ...(tools ? { "gen_ai.tool.definitions": JSON.stringify(tools.map(tool => ({ type: "function", name: tool }))) } : {}) } });
+      ...(system ? { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: system }]) } : {}), ...(tools ? { "gen_ai.tool.definitions": JSON.stringify(tools.map(tool => ({ type: "function", ...(typeof tool === "string" ? { name: tool } : tool) }))) } : {}) } });
     at += 10; input.push({ role: "assistant", parts });
   };
   for (let from = 0, to = 0; from < steps.length; from = to) {
