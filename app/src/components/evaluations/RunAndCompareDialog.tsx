@@ -16,6 +16,7 @@ import { DisabledReason, Field, Select } from "./field";
 import { batchName } from "./overview-model";
 import { sentText } from "./judge-text";
 import { StartExperiment } from "./StartExperiment";
+import { moment } from "../../utils/dates";
 
 type Source = "agent" | "captured";
 /** The other side of the comparison: an experiment, "approved", or nothing. */
@@ -24,7 +25,6 @@ const SOURCE_KEY = "runphantom.evaluations.run-source";
 function savedSource(): Source { try { return localStorage.getItem(SOURCE_KEY) === "agent" ? "agent" : "captured"; } catch { return "captured"; } }
 function saveSource(source: Source) { try { localStorage.setItem(SOURCE_KEY, source); } catch { /* The choice lasts for this window only. */ } }
 
-const stamp = () => new Date().toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const BASELINE_OPTIONS = 20, AUTOMATIC_WAIT_MS = 10_000;
 function finishedPasses(experiments: readonly ExperimentSummary[]): ReadonlyMap<string, number> {
   const finished = new Map<string, number>();
@@ -60,7 +60,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const capabilities = useQuery({ queryKey: ["evaluations", "execution-capabilities"], queryFn: ({ signal }) => executionApi.capabilities(signal), retry: false, gcTime: 0, staleTime: 0 });
   const ready = capabilities.data?.endpoints.some(item => item.available) ?? false;
   const [source, setSource] = useState<Source>(() => candidates ? "captured" : savedSource());
-  const [suggested] = useState(() => `${revision.datasetName.slice(0, 80)} · ${stamp()}`), [typed, setName] = useState<string | null>(null);
+  const [suggested] = useState(() => `${revision.datasetName.slice(0, 80)} · ${moment(Date.now())}`), [typed, setName] = useState<string | null>(null);
   const [caseChoice, setCaseChoice] = useState("all"), [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosenBaseline, setChosenBaseline] = useState<string | null>(null);
   const [batch, setBatch] = useState<{ value: ExecutionBatch; against: Against } | null>(null), [waitingFor, setWaitingFor] = useState<{ experiment: Experiment; against: Against } | null>(null);

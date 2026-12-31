@@ -14,6 +14,7 @@ import { copyCaseExtras } from "../../../src/evaluations/case-extras";
 import { EVALUATION_LIMITS } from "../../../src/evaluations/protocol";
 import { ReviewRunsButton } from "../components/run-review/ReviewRunsButton";
 import { exportRowsJson } from "./table-model";
+import { day } from "../utils/dates";
 
 const MAX_CASES = EVALUATION_LIMITS.MAX_CASES;
 /** Deletes in flight at once; a select-all over thousands of rows must not open thousands of requests. */
@@ -138,7 +139,7 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
   useEffect(() => {
     if (!open) return;
     setError(null); setDone(null); setBusy(false);
-    setName(`Runs ${new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" })}`);
+    setName(`Runs ${day(Date.now())}`);
   }, [open]);
   const [touched, setTouched] = useState(false);
   useEffect(() => { if (open) { setTouched(false); setTarget("new"); } }, [open]);

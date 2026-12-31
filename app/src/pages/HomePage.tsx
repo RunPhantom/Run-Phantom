@@ -20,6 +20,7 @@ import { ActivityPanel, AgentsPanel, ModelsPanel, NeedsALookPanel, RunsOverTimeP
 import { useFailureReport } from "./overview/failure-groups";
 import { HomeEmptyState } from "./overview/HomeEmptyState";
 import { WINDOW_COPY, headlineParts, headlineText, isWorkspaceEmpty, runsLink, widerWindowForRuns } from "./overview/home-model";
+import { clockWithSeconds } from "../utils/dates";
 
 // /api/overview aggregates every run in the window (p95 ~50 ms at 5,000 runs over 30d), and a streaming
 // agent emits a WebSocket frame per token, so live refreshes are throttled harder than the Runs list's 400 ms.
@@ -212,7 +213,7 @@ export function HomePage() {
             </div>
             <p className="flex items-center gap-1.5 text-12 text-rp-ink-subtle">
               <Clock3 aria-hidden="true" className="size-3.5" />
-              Counted by start time · updated {new Date(data.asOf).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+              Counted by start time · updated {clockWithSeconds(data.asOf)}
               {overview.isFetching && <RefreshCw aria-label="Refreshing" className="size-3.5 animate-spin motion-reduce:animate-none" />}
             </p>
           </div>

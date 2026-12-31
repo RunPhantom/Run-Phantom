@@ -6,7 +6,8 @@ import { experimentPath } from "../../pages/evaluations/legacy-path";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { measurement } from "./SnapshotPreview";
-import { moment, Outcome } from "./outcome";
+import { Outcome } from "./outcome";
+import { moment } from "../../utils/dates";
 
 function mark({ changes, version }: MarkedHistoryEntry): string {
   const words = [changes.includes("input") && "Input", changes.includes("checks") && "Checks"].filter(Boolean);

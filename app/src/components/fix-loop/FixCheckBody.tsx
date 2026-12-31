@@ -12,7 +12,8 @@ import { FixCheckResult } from "./FixCheckResult";
 import { again, FixCheckSetup } from "./FixCheckSetup";
 import { StatusMark } from "./StatusMark";
 import { checkKey, overviewKey, POLL_MS } from "./use-overview";
-import { VERDICT_STATUS, when } from "./words";
+import { VERDICT_STATUS } from "./words";
+import { moment } from "../../utils/dates";
 
 /** The daemon answered that the result was removed, for example with its run. That is not the same as no answer. */
 const isGone = (error: unknown) => error instanceof ApiError && (error.status === 410 || error.status === 404);
@@ -60,5 +61,5 @@ function Earlier({ checks, current, onShow }: { checks: FixLoopOverview["checks"
   if (!others.length) return null;
   return <details className="border-t border-rp-line-muted px-5 py-3 sm:px-6"><summary className="flex min-h-9 cursor-pointer items-center text-[13px] font-medium text-rp-ink-soft [@media(pointer:coarse)]:min-h-11">{current === null ? "Earlier checks" : "Other checks"} of this run ({others.length})</summary>
     <ul className="mt-1">{others.map(check => <li key={check.id}><button type="button" onClick={() => onShow(check.id)} className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center gap-3 rounded-control px-2 text-left text-[13px] hover:bg-rp-row-hover">
-      <StatusMark status={check.status === "running" ? "running" : VERDICT_STATUS[check.result.verdict]} word="none" /><span className="min-w-0 flex-1 py-1.5"><span className="block text-rp-ink">{check.status === "running" ? "Running" : check.result.headline}</span><span className="block break-words text-xs text-rp-ink-muted">{check.caseName ?? "Checks written for this run"}</span></span><span className="text-xs text-rp-ink-muted">{when(check.createdAt)}</span></button></li>)}</ul></details>;
+      <StatusMark status={check.status === "running" ? "running" : VERDICT_STATUS[check.result.verdict]} word="none" /><span className="min-w-0 flex-1 py-1.5"><span className="block text-rp-ink">{check.status === "running" ? "Running" : check.result.headline}</span><span className="block break-words text-xs text-rp-ink-muted">{check.caseName ?? "Checks written for this run"}</span></span><span className="text-xs text-rp-ink-muted">{moment(check.createdAt)}</span></button></li>)}</ul></details>;
 }

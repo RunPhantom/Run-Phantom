@@ -286,10 +286,6 @@ export function modelCell(row: RunListRow): CellText {
   return { text: others.size > 0 ? `${text} +${others.size}` : text, title: row.models.length > 1 ? row.models.join(", ") : model };
 }
 
-export function absoluteTime(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
 /** CSV-free export: the rows exactly as the API returned them, so nothing is re-derived or rounded. */
 export function exportRowsJson(rows: readonly RunListRow[], exportedAt: number): string {
   return `${JSON.stringify({ format: "runphantom-runs/v1", exportedAt: new Date(exportedAt).toISOString(), runs: rows }, null, 2)}\n`;

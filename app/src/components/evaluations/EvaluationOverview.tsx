@@ -6,8 +6,9 @@ import { ago, plural, runDisplayName, runQuestion, runStatus } from "../../utils
 import type { Run } from "../../utils/types";
 import { COMPARE_PATH, datasetPath, experimentPath, withQuery } from "../../pages/evaluations/legacy-path";
 import { batchName, datasetRows, EXPERIMENT_LIST_LIMIT, percent } from "./overview-model";
-import { day, Outcome } from "./outcome";
+import { Outcome } from "./outcome";
 import { useOverview } from "./use-experiments";
+import { day } from "../../utils/dates";
 
 /** The run status without its "Run" prefix, so pickers read "Completed" beside "Completed · 1 tool error". */
 export function runOutcome(run: Run): string {

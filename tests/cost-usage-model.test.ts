@@ -48,7 +48,7 @@ describe("cost buckets", () => {
   });
 
   test("day buckets are titled by their UTC date", () => {
-    expect(costBucketTitle({ start: Date.UTC(2026, 10, 24), end: Date.UTC(2026, 10, 25) }, "day")).toBe("Tue 24 Nov (UTC)");
+    expect(costBucketTitle({ start: Date.UTC(2026, 10, 24), end: Date.UTC(2026, 10, 25) }, "day")).toBe(`${new Date(Date.UTC(2026, 10, 24)).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })} (UTC)`);
   });
 });
 

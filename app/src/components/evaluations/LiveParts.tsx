@@ -4,7 +4,8 @@ import { Check, CircleHelp, X } from "lucide-react";
 import type { StandingRun, StandingTrendDetail } from "../../api/evaluations-f";
 import { LIVE_PATH, NEW_CASE_PATH, withQuery } from "../../pages/evaluations/legacy-path";
 import { ChartFrame, StackedBars } from "../charts";
-import { count, fullTime, liveRunPath, PATTERNS_PATH, runStatusWords, shortTime, trendParts, trendTotals } from "./live-model";
+import { count, liveRunPath, PATTERNS_PATH, runStatusWords, shortTime, trendParts, trendTotals } from "./live-model";
+import { fullTime, weekdayAndDay } from "../../utils/dates";
 
 export function LiveNavigation() {
   return <nav aria-label="Live checks" className="evaluation-subnavigation">
@@ -40,12 +41,11 @@ const SERIES = [
   { id: "fail", label: "Failed", color: "var(--rp-chart-fail)" }, { id: "pass", label: "Passed", color: "var(--rp-chart-ok)" },
   { id: "unknown", label: "Could not check", color: "var(--rp-chart-warn)" }, { id: "missed", label: "Missed", color: "var(--rp-chart-history)" },
 ] as const;
-const dayTitle = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
 export function LiveTrendChart({ trend, name }: { trend: StandingTrendDetail; name: string }) {
   const totals = trendTotals(trend), restarted = trend.changedAt === null ? null : trend.days.filter(day => day.start <= trend.changedAt!).length - 1;
   const values = trend.days.map(day => [day.fail, day.pass, day.inconclusive, day.missed]);
   const shown = SERIES.map((series, index) => ({ series, index })).filter(({ index }) => index < 2 || values.some(day => day[index] > 0));
-  const title = (index: number) => dayTitle.format(trend.days[index].start + 43_200_000);
+  const title = (index: number) => weekdayAndDay(trend.days[index].start + 43_200_000);
   const summary = `${name}, last ${trend.days.length} days: ${trendParts(totals).map(part => part.text).join(", ")}.`;
   return <ChartFrame interactive summary={summary} legend={shown.map(({ series }) => ({ label: series.label, color: series.color }))}
     table={{ caption: summary, columns: ["Day", ...shown.map(({ series }) => series.label)], rows: values.map((day, index) => [title(index), ...shown.map(({ index: at }) => count(day[at]))]) }}>

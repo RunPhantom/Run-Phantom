@@ -40,6 +40,7 @@ import "./settings.css";
 import { fetchPrices, modelPricingConsentEnabled, setModelPricingConsent } from "../utils/costs";
 import { LIST_PRICES, PRICE_TABLE_AS_OF } from "../../../src/pricing/list-prices";
 import { PROVIDER_CHECK_COOLDOWN_MS, type ProviderCheckResult } from "../../../src/provider-connection-protocol";
+import { clockWithSeconds } from "../utils/dates";
 
 type Tab = "agents" | "keys" | "debug";
 
@@ -466,7 +467,7 @@ function ConnectionCheck({ label, configured, state, onCheck }: { label: string;
               <span className="min-w-0 break-words">
                 <span className="text-rp-ink">{result.message}</span>
                 {result.latencyMs !== null && <span className="ml-1.5 font-mono text-rp-ink-muted">{result.latencyMs} ms</span>}
-                <span className="ml-1.5 text-rp-ink-muted">· checked {new Date(result.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
+                <span className="ml-1.5 text-rp-ink-muted">· checked {clockWithSeconds(result.checkedAt)}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
                 {result.providerMessage && <span className="mt-0.5 block text-rp-ink-muted">{label} said: {result.providerMessage}</span>}
               </span>
             </span>

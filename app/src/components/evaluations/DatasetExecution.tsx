@@ -9,6 +9,7 @@ import { DisabledReason, Field, Select } from "./field";
 import { ExecutionResults } from "./ExecutionResults";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { executionCandidates, matchesRevision } from "./execution-candidates";
+import { moment } from "../../utils/dates";
 
 export type DatasetExecutionClient = typeof datasetExecutionApi;
 type ExecutionProps = {
@@ -21,7 +22,6 @@ type ReadAction = "refresh" | "cancel" | "download" | "propose";
 type Action = "setup" | "history" | "start" | ReadAction;
 type View = { kind: "setup"; capabilities: ExecutionCapabilities } | { kind: "history"; history: ExecutionHistory };
 const active = (item: Pick<Execution, "status">) => item.status === "queued" || item.status === "running";
-const historyTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 function checkIdentity(item: Execution, revision: DatasetRevision, id: string) {
   if (item.id !== id || !matchesRevision(item, revision)) {
@@ -167,7 +167,7 @@ function DatasetExecutionForm({ revision, client = datasetExecutionApi, onUseCap
       : <Field label="Saved execution" hint={view.history.truncated ? "Showing the latest executions for this revision." : undefined}>
         <Select className="truncate" disabled={busy} value={execution?.id ?? ""} onChange={event => read(event.target.value)}>
           {view.history.items.map(item => <option key={item.id} value={item.id}>
-            {item.id.slice(0, 8)} · {historyTime.format(item.createdAt)} · {item.endpointName} · {item.id === execution?.id ? execution.status : item.status}
+            {item.id.slice(0, 8)} · {moment(item.createdAt)} · {item.endpointName} · {item.id === execution?.id ? execution.status : item.status}
           </option>)}
         </Select>
       </Field>)}

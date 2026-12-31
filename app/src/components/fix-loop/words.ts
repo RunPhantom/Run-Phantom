@@ -19,7 +19,6 @@ export function duration(ms: number): string {
 /** Unlike crypto.randomUUID, this also works on a page that another computer opened over plain HTTP. */
 export const operationKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
 export const dollars = (value: number) => value > 0 && value < 0.0001 ? "under $0.0001" : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
-export const when = (time: number) => new Date(time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Unknown unless the cost of every run is known. A part of a cost would read as the whole. */
 export function costOfRuns(repeats: readonly FixCheckRepeat[]): string {
