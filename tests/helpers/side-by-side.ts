@@ -14,7 +14,7 @@ const groups: Record<string, string[]> = {
   "short files 1": [
     "claims-migration", "state-dir-permissions", "evaluation-w3-storage", "coding-hooks-cli-messages", "prompt-registry", "evaluation-run-review-shapes", "team-storage-limits",
     "evaluation-candidates", "pricing-analytics", "coding-hooks-management", "team-import-boundary", "verification-flow-repair-backend", "run-outline-limit", "evaluation-w3-b-context",
-    "evaluation-w3-g-judge", "runs-cli", "setup-command", "pricing-analytics-storage",
+    "evaluation-w3-g-judge", "runs-cli", "setup-command", "pricing-analytics-storage", "install-script",
   ],
   "short files 2": [
     "coding-hooks-replay-authority", "cli-dispatch", "prompt-registry-migration", "coding-hooks-projection", "external-evidence-supervisor", "typed-team-search", "review-queue-migration", "team-auth",
