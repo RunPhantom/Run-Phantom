@@ -26,9 +26,8 @@ const hex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, "0")).join("");
 /** Objects become JSON, because Run Phantom can not read a tool result like "[object Object]". */
 function text(v: unknown): string {
-  if (typeof v === "string") return v;
-  try { return JSON.stringify(v) ?? ""; } catch { /* Circular data, or a BigInt. */ }
-  try { return String(v); } catch { return "(not readable)"; }
+  try { if (typeof v === "object" && !(v instanceof Error)) return v ? JSON.stringify(v) : ""; } catch { /* Circular data, or a BigInt. */ }
+  try { return String(v ?? ""); } catch { return "(not readable)"; }
 }
 const value = (v: unknown) => (Number.isInteger(v) ? { intValue: String(v) } : { stringValue: text(v) });
 export function message(role: string, content: unknown): string {
@@ -112,15 +111,15 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def text(v):
     """Objects become JSON, because Run Phantom can not read a tool result like "{'ok': False}"."""
-    if isinstance(v, str):
-        return v
     try:
-        return json.dumps(v, default=str)
-    except Exception:  # Circular data.
-        try:
-            return str(v)
-        except Exception:
-            return "(not readable)"
+        if isinstance(v, (dict, list, tuple)):
+            return json.dumps(v, default=str)
+    except Exception:
+        pass  # Circular data.
+    try:
+        return "" if v is None else str(v)
+    except Exception:
+        return "(not readable)"
 
 def value(v):
     return {"intValue": str(v)} if type(v) is int else {"stringValue": text(v)}
