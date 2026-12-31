@@ -38,6 +38,7 @@ const groups: Record<string, string[]> = {
   "short files with deadlines 3": [
     "evaluation-w3-c-baselines", "qualification-browser-engines", "coding-hooks-cursor-runtime", "settings-data-api", "evaluation-run-review-judge",
     "evaluation-outdated-results", "verification-electron-terminal", "review-queue-server", "claims-store",
+    "agent-chat-access",
   ],
   "short files with deadlines 4": [
     "saved-runs-client", "qualification/assembly-executor", "coding-hooks-cursor-process", "change-context-git-fixture", "live-detail-identity", "team-review-queue-http",

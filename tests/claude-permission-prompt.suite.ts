@@ -123,6 +123,8 @@ test("the permission prompt tool is served only to the side pane and never grant
       for (const [toolName, input] of requests) {
         const decision = await decide(client, toolName, input);
         expect(decision).toEqual({ behavior: "deny", message: expect.stringContaining(toolName) });
+        const namesSwitch = String(decision.message).includes('"Let Claude Code change files and run commands without asking"');
+        expect(namesSwitch).toBe(toolName !== "AskUserQuestion");
       }
     } finally {
       await close();

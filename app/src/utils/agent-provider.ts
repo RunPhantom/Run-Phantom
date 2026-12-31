@@ -1,4 +1,5 @@
 export type AgentProviderId = "claude" | "codex" | "opencode";
+export type SwitchableProviderId = Exclude<AgentProviderId, "opencode">;
 
 export function isAgentProvider(value: unknown): value is AgentProviderId {
   return value === "claude" || value === "codex" || value === "opencode";

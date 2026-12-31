@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
 import { LocalAgentSetupCTA } from "../components/LocalAgentSetupCTA";
 import { SecretInput } from "../components/SecretInput";
+import { AgentAccessSwitch } from "../components/AgentAccessSwitch";
 import { LocalAgentSection } from "../components/settings/LocalAgentSection";
 import { ModelJudgeSection } from "../components/settings/ModelJudgeSection";
 import {
@@ -55,7 +56,7 @@ const TAB_HASH: Record<Tab, string> = { keys: "#keys", agents: "#agents", debug:
 function hashTab(hash: string): Tab | null {
   if (hash === "#pricing" || hash === "#providers" || hash === TAB_HASH.keys) return "keys";
   if (hash === "#data" || hash === TAB_HASH.debug) return "debug";
-  if (hash === "#local-agent" || hash === TAB_HASH.agents) return "agents";
+  if (hash === "#local-agent" || hash === "#chat-agent" || hash === TAB_HASH.agents) return "agents";
   return null;
 }
 
@@ -119,7 +120,7 @@ export function SettingsPage() {
   }, [location.hash]);
 
   const sectionMap: Record<Tab, () => ReactNode> = {
-    agents: () => <><AgentEndpointsSection /><LocalAgentSection /></>,
+    agents: () => <><AgentEndpointsSection /><LocalAgentSection /><ChatAgentSection /></>,
     keys: () => <><KeysSection /><ModelJudgeSection /></>,
     debug: () => <DataAndDebugSection />,
   };
@@ -639,7 +640,7 @@ function KeysSection() {
         <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
         <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
           <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
-          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
+          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs and the files of the project. If you allow it under Agent endpoints, they can also change files and run commands.</li>
           <li>When a coding agent asks Run Phantom about a run, content of that run goes to OpenAI or Anthropic, even if the run used a local or another server. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
           <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
           <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
@@ -703,6 +704,19 @@ function formatBytes(bytes: number): string {
 }
 
 const KEPT_COPIES = <>Datasets, experiments, conversations and saved runs can hold copies of text from your runs. Those copies stay. To erase everything, run <code className="font-mono text-12 text-rp-ink">runphantom reset</code> in your terminal.</>;
+
+function ChatAgentSection() {
+  return (
+    <section id="settings-chat-agent" aria-labelledby="settings-chat-agent-heading" className="scroll-mt-6 border-t border-rp-line pt-6">
+      <h3 id="settings-chat-agent-heading" className="rp-subsection-title">Chat beside each page</h3>
+      <p className="settings-description mt-2">Claude Code and Codex can read your runs and the files of the project. Choose here whether they may do more. A change counts from your next message.</p>
+      <div className="mt-3 space-y-3">
+        <AgentAccessSwitch provider="claude" />
+        <AgentAccessSwitch provider="codex" />
+      </div>
+    </section>
+  );
+}
 
 function DataAndDebugSection() {
   const queryClient = useQueryClient();
