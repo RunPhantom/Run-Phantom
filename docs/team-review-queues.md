@@ -50,6 +50,6 @@ receipts while keeping dataset revisions. Deleting a dataset removes all its
 frozen revisions, and its receipts can no longer reopen those deleted revisions.
 Deleting the project removes all of its review storage.
 
-The Team database upgrades atomically to schema version 4 using its existing
+The Team database upgrades atomically to schema version 5 using its existing
 strict catalog validation. Existing Team evidence and prompt storage remains in
 the same database and preserves its prior schema objects and rows.

@@ -1,0 +1,5 @@
+prompts: ['{{run_id}}']
+providers: [{ id: file://replay.mjs, config: { tools: 'file://{{tools_file}}' } }]
+tests: file://tests.mjs
+defaultTest: { options: { provider: { id: 'openai:chat:gpt-6-luna', config: { reasoning_effort: low, maxRetries: 5 } } } }
+tracing: { enabled: true, otlp: { http: { port: 14318 } } }

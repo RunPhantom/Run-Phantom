@@ -113,18 +113,12 @@ a claim that the entire database scan has a global row cap. Successful responses
 contain only `id`, `revision`, `createdAt`, at most 50 entries and `truncated`, within
 128 KiB. Selected revisions still use the canonical digest-checked store read.
 
-The owned workspace uses the V1 cobalt/white palette, licensed self-hosted Syne
-headings and existing Inter text. Its controls support keyboard focus, native file
-selection, touch targets, reduced motion and narrow layouts. Browser checks use
-actual migrated storage, report workers, real HTTP bytes and persisted output;
-touch emulation and a 200% CSS zoom/reflow probe are distinct from native browser
-zoom qualification. The full global shell/theme composition remains separate.
+The workspace can be used with a keyboard, by touch, with reduced motion and on a
+narrow screen.
 
 Current daemon measurements expose wall-clock acquisition, queue, worker lifetime,
 publication and total operation timing. Worker lifetime includes process startup
 and teardown, not just parsing. These timings become unavailable after restart;
-CPU and RSS remain unavailable. Durable decode/parse/normalize clocks, project
-role integration, finding comparisons, a second registered reader, cross-version
-rollback and native-platform qualification are separate gates. See
-[evidence import contract](evidence-import.md) for the exact wire and lifecycle
-rules. Source browser checks do not replace copied-application qualification.
+CPU and memory use are not measured. To compare the findings of two reports, use
+the **Compare findings** tab under **Reports**. See the
+[evidence import contract](evidence-import.md) for the exact format and rules.

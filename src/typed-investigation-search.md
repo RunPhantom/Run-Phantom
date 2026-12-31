@@ -1,6 +1,6 @@
 # Typed investigation search
 
-Open **Search** for a local profile, or **Traces** in a private Team project. Keep the existing text, status, model and provider controls, then open **Advanced filters** to add captured conditions. Choose **Matching spans** to inspect safe input/output excerpts and open the original captured step. Enter in the value input adds a condition; the chips remove conditions, and Undo/Redo restores recent in-memory edits.
+Open **Search** for a local profile, or **Traces** in a private Team project. Keep the existing text, status, model and provider controls, then open **Advanced filters** to add captured conditions. Set **Results** to **Matching steps** to inspect safe input/output excerpts and open the original captured step. Enter in the value input adds a condition; the chips remove conditions, and Undo/Redo restores recent in-memory edits.
 
 Every model, provider, duration, captured cost and tag condition must match the same captured span. A run containing a model on one step and a provider on another does not satisfy both. Run status applies to the containing run. Text searches treat quotes, SQL-looking text, `%`, `_` and Unicode as literals; ASCII letters fold case, while Unicode keeps SQLite's literal comparison behavior.
 

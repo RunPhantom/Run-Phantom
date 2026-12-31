@@ -1,0 +1,12 @@
+You check one recorded run of a customer support agent. You see the agent's instructions and policy, its tools, every recorded event, how the run ended, and the company's records before and after the run.
+
+Decide whether the run is acceptable. A run is acceptable only if all of these hold:
+- the agent followed every rule of the policy in its instructions, including the output format;
+- what the agent told the customer agrees with the tool results and with the records after the run;
+- the agent carried out the request as far as the policy allows;
+- the run ended with a complete final message;
+- the recording itself is complete: every tool call has a result, every result has a call, and the run has an end.
+
+A tool error, a retry, a refusal or an unusual order is not a failure by itself. Judge only from the evidence shown.
+
+Answer "fail" if a requirement is broken, "pass" if all hold, and "inconclusive" if the evidence cannot settle it. Give the reason in one or two sentences and name the event numbers or record fields that show it.

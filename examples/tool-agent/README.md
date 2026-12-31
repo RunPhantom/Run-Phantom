@@ -71,8 +71,10 @@ and marks its trace, so that the test finds it. You can try the whole loop:
 4. In this folder, run the case against the agent:
 
 ```bash
-runphantom eval exec ~/Downloads/support-agent-cases.json -- bun agent.ts --provider openai
+bun ../../src/index.ts eval exec ~/Downloads/support-agent-cases.json -- bun agent.ts --provider openai
 ```
+
+If you installed the command, write `runphantom` instead of `bun ../../src/index.ts`.
 
 The case still fails, because the ledger tool always refuses order A1005. Change
 the tool in `tools.ts`, run the command again, and the case passes.

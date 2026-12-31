@@ -1,6 +1,6 @@
 # Captured agent definition versions
 
-Run Phantom can compare the configuration captured with an agent span independently of its request, output and action correspondence. In an existing run comparison, expand **Captured definitions** to inspect each source span, its exact prompt hash, component hashes, and a complete semantic version when the evidence supports one. Source links open the original span and preserve its captured input and output.
+Run Phantom can compare the configuration captured with an agent span independently of its request, output and action correspondence. In an existing run comparison, expand a capture under **Captured definitions** to inspect each source span, its exact prompt hash, component hashes, and a complete semantic version when the evidence supports one. Source links open the original span and preserve its captured input and output.
 
 Hashes describe observed configuration. Equal hashes do not establish invocation identity, equivalent runs, independent trials or a successful fix. Definition metadata does not change evaluation rules, comparison counts or machine verdicts.
 

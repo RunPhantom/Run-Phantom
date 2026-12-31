@@ -158,20 +158,25 @@ Unknown usage is displayed as **Unavailable**. Cache and reasoning details are n
 
 ## Tool policies
 
-Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
-For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
-`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
-will hide duplicates. Leave the argument blank to limit the tool across the whole run.
-A maximum permits zero calls. Pair with **Required** if at least one must occur.
+Choose **A tool is called at most a number of times** to count one named tool, including
+attempts that returned errors. For instance, set the tool to `refund`, **At most** to `1`,
+and **With the same (optional)** to `refundRequest.id`. Use a stable string shared by
+retries. A different ID on every attempt will hide duplicates. Leave it empty to count
+every call to that tool in the run. This check also passes with zero calls. Add
+**A tool is called** if at least one must occur.
 
 A missing, redacted or non-string grouping value makes the check inconclusive unless a
 known group already exceeds the limit. The group values stay out of check results.
 This checks captured attempts. Confirm durable writes separately with a server receipt.
 
-**Exact order and counts** requires the entire named sequence without extra calls.
-Overlapping intervals cannot establish exact order. **Same calls in any order** allows
-parallel calls and preserves repeated names. **Allowed tools only** permits any number of
-calls from a closed list. Existing ordered subsequences still allow extra calls.
+For a list of tools, add **A tool is called** and pick a **Condition**:
+
+- **are the exact calls, in order** requires the entire named sequence without extra
+  calls. Steps that overlap in time cannot establish an exact order.
+- **are the exact calls, in any order** allows parallel calls and preserves repeated names.
+- **are the only tools that may be called** permits any number of calls from a closed list.
+- **are called in this order** still allows extra calls.
+
 Older installations may reject datasets containing these newer rules.
 
 Tool names must fit in 128 UTF-8 bytes on a single line with no leading or

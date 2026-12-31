@@ -2,7 +2,7 @@
   "name": "@runphantom/core",
   "version": "0.1.0",
   "private": true,
-  "description": "Run Phantom is a local-first debugger for inspecting, replaying, and fixing AI-agent runs.",
+  "description": "A debugger and evaluation tool for AI agents that runs on your own computer.",
   "license": "MIT",
   "maintainers": [
     {

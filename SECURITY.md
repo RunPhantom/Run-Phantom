@@ -30,9 +30,9 @@ server.
 
 ## Scope
 
-Run Phantom is a local-first debugger. Its daemon listens on `127.0.0.1` and stores
-traces and provider keys on the user's machine. Issues we especially want to hear
-about include:
+Run Phantom is a debugger and evaluation tool that runs on the user's machine. Its
+daemon listens on `127.0.0.1` and stores traces and provider keys there. Issues we
+especially want to hear about include:
 
 - provider API keys reaching the browser, logs, exported traces or other storage
   outside the local secret store;
