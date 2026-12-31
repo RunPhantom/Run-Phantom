@@ -36,7 +36,7 @@ const BROWSE_COLUMNS: readonly RunsTableColumn[] = ["status", "run", "model", "d
 const MATCH_COLUMNS: readonly RunsTableColumn[] = ["status", "run", "model", "tokens", "cost", "errors", "started"];
 const NO_IDS: ReadonlySet<string> = new Set();
 const SEARCH_TRACKS: Partial<Record<RunsTableColumn, string>> = {
-  run: "minmax(300px, 3fr)",
+  run: "minmax(280px, 3fr)",
 };
 const noop = () => undefined;
 const matchSnippet = (row: SearchResultRow) => row.match ? <RunMatchSnippet match={row.match} matchedSpans={row.matched_span_count} inline /> : null;
