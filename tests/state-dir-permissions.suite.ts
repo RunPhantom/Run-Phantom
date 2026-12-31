@@ -19,6 +19,20 @@ test.skipIf(process.platform === "win32")("a new state folder is private to the 
   expect(statSync(path.dirname(dbPath)).mode & 0o777).toBe(0o700);
 });
 
+test.skipIf(process.platform === "win32").each(["missing", "open to others"])("a command that comes before the first start leaves the state folder private: %s", async before => {
+  const home = mkdtempSync(path.join(root, "home-")), folder = path.join(home, ".runphantom");
+  if (before !== "missing") { mkdirSync(folder); chmodSync(folder, 0o755); }
+  const child = Bun.spawn([process.execPath, "--no-env-file", path.join(import.meta.dir, "..", "src", "index.ts"), "replay", "register"], { cwd: home, env: { ...process.env, HOME: home }, stdout: "ignore", stderr: "ignore" });
+  await child.exited;
+  expect(mode(folder)).toBe(0o700);
+});
+
+test.skipIf(process.platform === "win32")("help makes no state folder", async () => {
+  const home = mkdtempSync(path.join(root, "home-"));
+  await Bun.spawn([process.execPath, "--no-env-file", path.join(import.meta.dir, "..", "src", "index.ts"), "start", "--help"], { cwd: home, env: { ...process.env, HOME: home }, stdout: "ignore", stderr: "ignore" }).exited;
+  expect(existsSync(path.join(home, ".runphantom"))).toBe(false);
+});
+
 const dbModule = JSON.stringify(path.join(import.meta.dir, "..", "src", "db.ts"));
 const mode = (file: string) => statSync(file).mode & 0o777;
 

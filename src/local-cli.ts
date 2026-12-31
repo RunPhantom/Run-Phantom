@@ -11,6 +11,7 @@ import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
+import { ensurePrivateFolder } from "./owner-file";
 import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
 import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon, type RecordedDaemon } from "./daemon-process";
 
@@ -844,8 +845,15 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
   }
 }
 
+/** The commands that write to the state folder. `setup` makes the folder itself, because it writes nothing when it finds no coding agent. */
+function writesState([top, verb]: string[]): boolean {
+  return top === undefined || ["open", "connect", "start", "serve", "mcp", "sync"].includes(top)
+    || top === "replay" && verb === "register" || top === "hooks" && verb === "install";
+}
+
 (async () => {
-  const top = process.argv[2];
+  const top = process.argv[2], args = process.argv.slice(2);
+  if (writesState(args) && !args.some(arg => arg === "-h" || arg === "--help" || arg.startsWith("--print"))) ensurePrivateFolder(STATE_DIR);
   switch (top) {
     case undefined:
       process.exit(await cmdRunPhantomDefault());

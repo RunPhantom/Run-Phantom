@@ -25,3 +25,12 @@ export function readOwnerFile(file: string, maxBytes: number, refused: () => Err
     return bytes;
   } finally { fs.closeSync(fd); }
 }
+
+/** Makes the folder, and closes one of this user that others can open. A folder that cannot be changed stays as it is; whoever writes to it reports that. */
+export function ensurePrivateFolder(folder: string): void {
+  try {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const { mode, uid } = fs.statSync(folder);
+    if (process.platform !== "win32" && uid === process.getuid?.() && mode & 0o077) fs.chmodSync(folder, mode & 0o700);
+  } catch { /* As above. */ }
+}
