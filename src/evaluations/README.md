@@ -196,7 +196,7 @@ Saving a dataset edit appends a new revision; concurrent edits use an expected-v
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
 Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
-attempt limits use `toolcount:2`, tool-call budgets use `toolbudget:1`, and
+attempt limits use `toolcount:2`, or `toolcount:3` for each value of an argument, tool-call budgets use `toolbudget:1`, and
 JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
 error checks retain `code:2`. Tool paths, limits, values and answer shapes use
 `calls:2`, `limit:2`, `value:2` and `shape:2`. A text that must not appear uses `forbidden:1`, or
@@ -208,7 +208,7 @@ nothing in a list before. Other tool paths stay on `calls:2`. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
 The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,
-`toolargs:2`, `toolcount:1`, `trajectory:1`, `calls:1`, `limit:1`, `value:1` and
+`toolargs:2`, `toolcount:1`, `toolcount:2`, `trajectory:1`, `calls:1`, `limit:1`, `value:1` and
 `shape:1` results. A regrade does not certify older tool evidence: a run saved before
 Run Phantom looked for a model call keeps its recorded failures, and any check that
 needs an absent tool asks for a new run. Comparisons and repeated trials require the same

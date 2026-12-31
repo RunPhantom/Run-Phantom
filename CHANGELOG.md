@@ -355,6 +355,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   not be checked for tokens, failed steps or its reply, and the reason said that the
   tokens were not reported. The tokens of the Vercel AI SDK, which adds them up on a
   step around its requests, now count once and can be limited too.
+- **At most N calls** for each value of an argument now counts numbers too, so a second
+  refund for order `4471` is found whether the agent sends a number or a text. Such a
+  check could not decide anything before. Checks that use it have a new version, so
+  approve a baseline with one of them again.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

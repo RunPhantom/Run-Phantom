@@ -34,12 +34,13 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
       const args = tool.arguments;
       const selected = args?.status === "available" && args.source !== null
         ? selectPath(args.value, rule.groupBy) : undefined;
-      if (!selected?.found || typeof selected.value !== "string" || !selected.value.trim()
-        || UNAVAILABLE_EVIDENCE.test(selected.value) || hidesArgument(snapshot, args?.value, rule.groupBy)) {
+      const value = typeof selected?.value === "number" ? String(selected.value) : selected?.value;
+      if (!selected?.found || typeof value !== "string" || !value.trim()
+        || UNAVAILABLE_EVIDENCE.test(value) || hidesArgument(snapshot, args?.value, rule.groupBy)) {
         missingKeys++;
         continue;
       }
-      key = selected.value;
+      key = value;
     }
     const ids = groups.get(key) ?? [];
     ids.push(tool.spanId);
@@ -49,7 +50,7 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   const observedMax = largest.length;
   const evidence = toolEvidence(snapshot), missingCalls = mayHaveMoreRuns(evidence, rule.name);
   const status = observedMax > rule.max ? "fail" : missingKeys || missingCalls ? "inconclusive" : "pass";
-  const reason = status === "inconclusive" ? missingCalls ? `${doubtReason(evidence, [rule.name])}.` : `A call to ${shown(rule.name)} has no readable text in ${shown(rule.groupBy)}, so repeats cannot be counted.`
+  const reason = status === "inconclusive" ? missingCalls ? `${doubtReason(evidence, [rule.name])}.` : `A call to ${shown(rule.name)} has no readable text or number in ${shown(rule.groupBy)}, so repeats cannot be counted.`
     : `${shown(rule.name)} was called ${plural(observedMax, "time")}${rule.groupBy ? ` with the same ${shown(rule.groupBy)}` : ""}. The limit is ${rule.max}.`;
   return { status, reason, actual: { observedMax, missingKeys }, spanIds: largest };
 }

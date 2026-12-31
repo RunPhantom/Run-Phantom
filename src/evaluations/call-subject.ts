@@ -8,7 +8,7 @@ const NOT_THE_WORK = /(?:user|member|customer|account|person|patient|student|tea
 
 /**
  * The path of the one ID of the work in the input of a call, or of its only value. Null when there are several, or when the path cannot be
- * written or the value is not text, which a count for each value cannot group by.
+ * written or the value is neither text nor a number, which a count for each value cannot group by.
  */
 function pathOfTheWork(input: unknown): string | null {
   const ids: Array<{ path: string; usable: boolean }> = [], all: typeof ids = [];
@@ -17,7 +17,7 @@ function pathOfTheWork(input: unknown): string | null {
       for (const [key, item] of Object.entries(value)) visit(item, path ? `${path}.${key}` : key, written && key !== "" && !key.includes("."));
       return;
     }
-    const leaf = { path, usable: written && path !== "" && typeof value === "string" && value.trim() !== "" };
+    const leaf = { path, usable: written && path !== "" && (typeof value === "number" || typeof value === "string" && value.trim() !== "") };
     all.push(leaf);
     if (/(?:^|[._])id$|Id$|ID$/.test(path) && !NOT_THE_WORK.test(path)) ids.push(leaf);
   };

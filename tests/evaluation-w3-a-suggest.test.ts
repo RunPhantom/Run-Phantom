@@ -55,6 +55,11 @@ describe("suggested checks", () => {
     expect(chosen(twice, good)).toEqual([repeat, called]);
     expect([evaluateRule(repeat, twice).status, evaluateRule(repeat, good).status]).toEqual(["fail", "pass"]);
   });
+  test("an order number is an ID as well", () => {
+    const order = toolCall("issue_refund", { orderId: 4471, amountUsd: 129 }), repeat: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 };
+    expect(chosen(runWith([order, order]))).toEqual([repeat, called]);
+    expect(evaluateRule(repeat, runWith([order, order])).status).toBe("fail");
+  });
   test("a second call with other values is found by comparing with the good run", () => {
     expect(chosen(runWith([lookup, policy, refund(), refund({ amountUsd: 5 })]), good)).toEqual([{ kind: "toolCount", name: "issue_refund", groupBy: "", max: 1 }, called]);
     expect(chosen(twice, twice)).toEqual([]);
