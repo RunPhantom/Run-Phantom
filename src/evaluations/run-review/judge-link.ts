@@ -1,5 +1,5 @@
 import { getEffectiveSecret } from "../../secret-store";
-import { callCeiling, callCounter, consentedJudge } from "../judge-consent";
+import { callCeiling, callCounter, consentedJudge, type Judge } from "../judge-consent";
 import { judgeEvidence, requirementsRequest } from "../judge-request";
 import type { AgentContext, Snapshot } from "../protocol";
 import type { ExtensionContext } from "../extensions/types";
@@ -18,7 +18,7 @@ function withTools({ snapshot, tools }: JudgeView): Snapshot {
 }
 const seesInstructions = ({ snapshot: { context } }: JudgeView) => context?.systemPrompt.status === "available" && context.systemPrompt.values.length > 0;
 
-export const connectJudge = ({ spend, database }: Pick<ExtensionContext, "spend" | "database">): ReviewJudge => ({
+export const connectJudge = ({ spend, database }: Pick<ExtensionContext, "spend" | "database">, ask?: Judge): ReviewJudge => ({
   unavailable: () => getEffectiveSecret("openai") ? null : "Add an OpenAI key in Settings to use the AI review.",
   plan(rule, view) {
     const snapshot = withTools(view), evidence = judgeEvidence(rule, snapshot, snapshot.input);
@@ -26,8 +26,8 @@ export const connectJudge = ({ spend, database }: Pick<ExtensionContext, "spend"
     const { promptBytes, maxOutputTokens, system, userData } = requirementsRequest(rule, evidence), ceiling = callCeiling(rule, promptBytes, maxOutputTokens);
     return { gap: null, ceilingUsd: ceiling === null ? null : ceiling / 1_000_000, seesInstructions: seesInstructions(view), text: `${system}\n\n${JSON.stringify(JSON.parse(userData), null, 2)}` };
   },
-  open(operationId, consent) {
-    const judge = consentedJudge({ spend, consent, operationId, purpose: "judge", calls: callCounter(database) });
+  open(operationId, consent, calls = callCounter(database)) {
+    const judge = consentedJudge({ spend, consent, operationId, purpose: "judge", calls, ...(ask ? { judge: ask } : {}) });
     return (rule, view, signal) => { const snapshot = withTools(view); return judge(rule, snapshot, snapshot.input, { signal }); };
   },
   spent(operationId) {

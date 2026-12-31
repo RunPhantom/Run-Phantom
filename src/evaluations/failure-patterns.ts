@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { redactText } from "../verification/serialization";
 import { failureSignature, firstFailures, runFailureSignature, SIGNATURE_VERSION, withoutTraceback, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
-import type { Rule, RuleResult } from "./protocol";
+import type { RuleResult } from "./protocol";
 import { FAILURE_DAYS, FAILURE_LIMITS as F, type FailurePattern, type FailurePatterns, type UngroupedRun } from "./standing-protocol";
 import type { RunHead } from "./standing-runs";
 import type { StandingStore } from "./standing-store";
@@ -61,7 +61,7 @@ export function failureFields(span: Pick<SpanRow, "attributes" | "oversized" | "
 
 /** One line that fits a list. */
 const inOneLine = (message: string) => { const line = message.replace(/\s+/g, " ").trim(), letters = [...line.slice(0, 1_200)]; return letters.length > 300 ? `${letters.slice(0, 299).join("").trimEnd()}…` : line; };
-interface Failed { run: RunHead; signature: FailureSignature | null; checks: Array<{ id: string; name: string; rule: Rule }> }
+interface Failed { run: RunHead; signature: FailureSignature | null; checks: Array<NonNullable<FailurePattern["check"]> & { name: string }> }
 type Mark = Map<string, number>;
 
 export class FailurePatternReader {
@@ -102,7 +102,7 @@ export class FailurePatternReader {
         const check = checks.get(row.id);
         if (!check || check.revision !== row.revision) return [];
         return (JSON.parse(row.record) as { checks: RuleResult[] }).checks.flatMap((result, index) => result.status === "fail" && check.rules[index]
-          ? [{ id: check.id, name: check.name, rule: check.rules[index] }] : []);
+          ? [{ id: check.id, name: check.name, rule: check.rules[index], ...(check.rules[index].kind === "review" && typeof result.actual === "string" ? { problem: result.actual } : {}) }] : []);
       }) })) };
   }
 
@@ -128,12 +128,12 @@ export class FailurePatternReader {
           add(run, key, { source, agent, step, errorClass, errorCode, httpStatus, pattern, messageUse }, time);
         }
         const counted = new Set<string>();
-        for (const check of checks) {
-          const key = createHash("sha256").update(JSON.stringify([`standing-check:${SIGNATURE_VERSION}`, check.id, run.agent, check.rule])).digest("hex");
+        for (const { name, ...check } of checks) {
+          const key = createHash("sha256").update(JSON.stringify([`standing-check:${SIGNATURE_VERSION}`, check.id, run.agent, check.rule, ...(check.problem === undefined ? [] : [check.problem])])).digest("hex");
           // The error itself already has a pattern, and that one says more than "a step failed".
           if (counted.has(key) || check.rule.kind === "errors" && signature?.grouped) continue;
           counted.add(key);
-          add(run, key, { source: "standingCheck", agent: shownAgent(run.agent), step: check.name, errorClass: null, errorCode: null, httpStatus: null, pattern: null, messageUse: "absent", check: { id: check.id, rule: check.rule } });
+          add(run, key, { source: "standingCheck", agent: shownAgent(run.agent), step: name, errorClass: null, errorCode: null, httpStatus: null, pattern: null, messageUse: "absent", check });
         }
         if (signature && !signature.grouped) ungrouped.push({ runId: run.id, reason: REASONS[signature.reason] });
       }

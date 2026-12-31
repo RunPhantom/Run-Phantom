@@ -527,6 +527,10 @@ describe("a login inside a text", () => {
     const { system, userData } = judgePrompt({ rubric: "x" }, text, text);
     expect(JSON.parse(userData)).toEqual({ referenceInput: text, candidateOutput: text }); expect(system).not.toContain("[REDACTED]");
   });
+  test("a token that continues a sign-in is a login, unlike the token of a next page", () => {
+    const { userData } = judgePrompt({ rubric: "x" }, "q", '{"continuation_token":"AQABAAEAAAD-DLA3VO7QrddgJg7Wevr","next_page_token":"p2"}');
+    expect(userData).not.toContain("AQABAAEA"); expect(userData).toContain("p2");
+  });
   test("a score is asked for with a note about the hidden login", () => {
     const { system, userData } = judgePrompt({ rubric: "x" }, "q", `Use ${address}`);
     expect(userData).toContain("postgres://[REDACTED]@db.example/x"); expect(system).toContain("no fault of the agent");

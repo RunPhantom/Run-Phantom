@@ -4,8 +4,9 @@ import { captureCompletion } from "../spans/normalized";
 import { structurallyEqual } from "../verification/predicates";
 import { evaluatorVersion } from "./evaluator-versions";
 import { loadSnapshot } from "./loader";
-import { EVALUATION_LIMITS as L, type Rule, type RuleResult, type Snapshot, type Status } from "./protocol";
+import { EVALUATION_LIMITS as L, type RuleResult, type Snapshot, type StandingRule, type Status } from "./protocol";
 import { evaluateRule } from "./rules";
+import { REVIEW_VERSION, reviewByFacts, UNREAD } from "./standing-review";
 import type { RunHead } from "./standing-runs";
 import { EvaluationError } from "./validation-primitives";
 
@@ -40,22 +41,25 @@ export function readRunEvidence(db: Database, run: RunHead): RunEvidence | null 
   }
 }
 
-const unanswered = (rule: Rule, reason: string): RuleResult => ({ status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule), score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false });
-const notAsked = (rule: Rule) => unanswered(rule, "The model was not asked, because another check already decided this run.");
+const unanswered = (rule: StandingRule, reason: string): RuleResult => ({ status: "inconclusive", source: "code", evaluatorVersion: rule.kind === "review" ? REVIEW_VERSION : evaluatorVersion(rule), score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false });
+const notAsked = (rule: StandingRule) => unanswered(rule, "The model was not asked, because another check already decided this run.");
+/** Whether a model may be asked, and so whether limits are needed. */
+const asksModel = (rule: StandingRule): boolean => rule.kind === "rubric" || rule.kind === "review" && rule.askModel;
 /** The same answer for every rule, for a run that no rule could be applied to. */
-export function refusedOutcome(rules: readonly Rule[], reason: string, notFinished = false): StandingOutcome {
+export function refusedOutcome(rules: readonly StandingRule[], reason: string, notFinished = false): StandingOutcome {
   return { status: "inconclusive", notFinished, checks: rules.map(rule => unanswered(rule, reason)) };
 }
 /** The evaluator is the one experiments use. Only a run that ended can pass or fail. */
-export function evaluateStanding(rules: readonly Rule[], evidence: RunEvidence): StandingOutcome {
+export function evaluateStanding(rules: readonly StandingRule[], evidence: RunEvidence): StandingOutcome {
   if ("problem" in evidence) return refusedOutcome(rules, evidence.problem, evidence.notFinished);
   const checks = rules.map(rule => {
     if (rule.kind === "rubric") return notAsked(rule);
+    if (rule.kind === "review") return reviewByFacts(evidence.snapshot.runId);
     const result = evaluateRule(rule, evidence.snapshot);
     return structurallyEqual(result.expected, rule) ? { ...result, expected: null } : result;
   });
   // Nobody pays for an answer that cannot change the result.
-  const asks = rules.every((rule, index) => rule.kind === "rubric" || checks[index].status === "pass") && rules.some(rule => rule.kind === "rubric");
+  const asks = rules.some(asksModel) && rules.every((rule, index) => rule.kind === "rubric" || checks[index].status === "pass" || rule.kind === "review" && checks[index].status !== "fail" && checks[index].actual !== UNREAD);
   return { status: decided(checks), notFinished: false, checks, ...(asks ? { asks } : {}) };
 }
 export const decided = (checks: readonly RuleResult[]): Status => checks.some(check => check.status === "fail") ? "fail" : checks.every(check => check.status === "pass") ? "pass" : "inconclusive";

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, type RuleResult, type Status } from "../evaluations/protocol";
 import { snapshotRun } from "../evaluations/snapshot";
 import { boundRuleResult, evaluatorVersion, evaluateRule } from "../evaluations/rules";
-import { EvaluationError, fields, object, parseRule } from "../evaluations/validation";
+import { EvaluationError, fields, LIVE_CHECKS_ONLY, object, parseRule } from "../evaluations/validation";
 import { isSharedRule, TEAM_CHECK_FORMAT, TEAM_LIMITS as L, type Check, type CheckCreate, type CheckReport, type CheckSummary, type PageQuery } from "./protocol";
 import { TeamError } from "./errors";
 import { redactTeamText } from "./ingest";
@@ -31,6 +31,7 @@ export function parseCheckCreate(body: unknown): CheckCreate {
     return structuredClone(definition);
   } catch (error) {
     if (error instanceof TeamError) throw error;
+    if (error instanceof EvaluationError && error.message === LIVE_CHECKS_ONLY) throw new TeamError("invalid_request", LIVE_CHECKS_ONLY);
     throw new TeamError("invalid_request", "Check requires a safe name, project run identifiers and bounded deterministic rules");
   }
 }

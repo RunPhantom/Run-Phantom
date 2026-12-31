@@ -43,6 +43,7 @@ function parseRubricOptions(obj: Record<string, unknown>): Pick<RubricRule, "evi
 }
 /** The kinds that are read here. The others come from the registry of checks. */
 const OLDER_KINDS = ["output", "json", "jsonPath", "tools", "toolCount", "toolArgument", "budget", "errors", "rubric"] as const satisfies ReadonlyArray<Rule["kind"]>;
+export const LIVE_CHECKS_ONLY = "A review of every new run works only as a live check";
 export function parseRule(value: unknown): Rule {
   const obj = object(value, "rule");
   switch (obj.kind) {
@@ -111,6 +112,7 @@ export function parseRule(value: unknown): Rule {
       if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION && threshold !== 1) error("A rubric that is judged by requirement needs threshold 1");
       return rule;
     }
+    case "review": return error(LIVE_CHECKS_ONLY);
     default: return isNewCodeKind(obj.kind) ? checkFor(obj.kind).parse(obj) : error(`unknown kind of check. Use one of: ${[...OLDER_KINDS, ...availableChecks().map(check => check.kind)].join(", ")}`);
   }
 }

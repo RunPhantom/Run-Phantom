@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { RUN_REVIEW_LIMITS as L, type AiReview } from "./types";
 
 /** Written by this version of the reader. Another shape is treated as absent, so an old answer is never misread. */
-const FORMAT = 2;
+const FORMAT = 3;
 const isReview = (value: unknown, runId: string): value is AiReview => {
   const review = value as AiReview | null | undefined;
   return !!review && typeof review === "object" && review.runId === runId && typeof review.fingerprint === "string" && typeof review.model === "string" && [review.findings, review.met, review.unknown].every(Array.isArray);

@@ -7,6 +7,14 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Review every new run.** A ready-made live check looks for the problems that
+  **Review run** knows in every new run, without a key and without cost. It names
+  the problem and leads to the run. It can also ask a model, within limits for
+  each day, and shares its answers with **Review run**, so an answer is paid for
+  once. When the words of a reply leave open which work it means, the run
+  could not be checked until a model or a person has looked at it.
+- **Missing model calls.** **Review run** says when a tool ran and no recorded
+  model call asked for it, because then a part of the run was not recorded.
 - **Results as a table.** **Reports and CI** in an experiment now downloads a
   CSV file with one row for each case and run: input, response, the checks that
   did not pass and why, time, tokens, cost and your review.
@@ -332,6 +340,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **Review run** reports fewer problems that are none. When a refund times out and a
+  later lookup shows one like it, the review says that this could not be decided. And
+  "I've processed your refund for order 12" no longer counts as a claim that the order
+  was cancelled. When **Ask a model** reports
+  a problem, the model is asked once more, and only what it says both times is shown as
+  a problem. The highest price covers both calls.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.

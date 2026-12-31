@@ -44,6 +44,88 @@ export function doneByAnother(failed: ReviewCall, later: ReviewCall): boolean {
   // `create_order_v2` after `create_order`. A ticket about a failed refund is no refund.
   return from.verb === to.verb && from.objects.some(word => word.length > 2 && to.objects.includes(word)) && sameValues(failed.args, later.args);
 }
+const OPEN_END = /\btime[ds]?[ _-]?out\b|\b(?:did not|didn['’]t|not) (?:respond|answer)|\bno (?:response|answer|reply)\b|\bconnection\b|\bsocket\b|\bunreachable\b|\bbad gateway\b|\bECONN|\b50[234]\b/i;
+const NOT_DONE = /(?:^|[^a-z])(?:fail|error|reject|declin|cancel|denied|refused|void|revers|pending|processing|in[ _-]?progress|on[ _-]?hold|held|waiting|queued|draft|expired|incomplete|unsuccessful|unpaid|not[ _-])/i;
+/** `success: false` and `cancelled: true`. */
+const GOOD = /success|(?:^|_)(?:ok|valid|active|done|paid)$|complete|confirm|settled/, BAD = /cancel|fail|error|void|revers|reject|declin|expired|pending|deleted/;
+/** Only these leave a record that was not there before. After any other change, a lookup shows the same record as ever. */
+export const CREATES: ReadonlySet<string> = new Set("add book create file insert issue make open place post raise record register reserve schedule submit".split(" "));
+const IS_ID = /^(?:id|number|reference|ref)$/, WHEN = /(?:^|_)(?:at|on|date|time|timestamp|created|placed|issued|paid|ordered|booked)$/, REMARK = /(?:^|_)(?:reason|note|notes|comment|message|memo|(?:idempotency|request)_(?:key|id))$/;
+type Scalar = string | number | boolean;
+/** `fields` holds the values as `plain` writes them. */
+interface Found { fields: Map<string, string>; value: Args; parent: Found | null; ids: Array<{ parts: string[]; value: string }> }
+const isScalar = (value: unknown): value is Scalar => typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+const keyOf = (key: string) => words(key).map(word => word === "qty" ? "quantity" : word).join("_");
+/** "36.95" and 36.95 are the same, and so are "Oak" and " oak". */
+const plain = (value: Scalar): string => { const text = String(value).trim().toLowerCase(); return text !== "" && /^-?\d{1,15}(?:\.\d{1,6})?$/.test(text) ? String(Number(text)) : text; };
+function recordsIn(value: unknown, parent: Found | null = null): Found[] {
+  if (Array.isArray(value)) return value.flatMap(item => recordsIn(item, parent));
+  if (!isObject(value)) return [];
+  const entries = Object.entries(value), fields = new Map(entries.flatMap(([key, item]) => isScalar(item) ? [[keyOf(key), plain(item)] as const] : []));
+  const ids = entries.flatMap(([key, item]) => { const parts = words(key); return typeof item === "string" && IS_ID.test(parts.at(-1) ?? "") ? [{ parts, value: item }] : []; });
+  const own: Found = { fields, value, parent, ids };
+  return [own, ...entries.flatMap(([, item]) => isScalar(item) ? [] : recordsIn(item, own))];
+}
+const scalars = (value: unknown, key = ""): Array<[string, Scalar]> => isScalar(value) ? [[key, value]] : value && typeof value === "object" ? Object.entries(value).flatMap(([name, item]) => scalars(item, Array.isArray(value) ? key : keyOf(name))) : [];
+/** One long run compares many failed calls with the same answers, so each answer is read once. */
+const readRecords = new WeakMap<ReviewCall, { records: Found[]; asked: ReadonlyArray<readonly [string, string]>; all: ReadonlySet<string> }>(), firstSeen = new WeakMap<readonly ReviewCall[], Map<string, number>>();
+function recordsOf(lookup: ReviewCall) {
+  let read = readRecords.get(lookup);
+  if (!read) {
+    const records = recordsIn(lookup.result), asked = scalars(lookup.args).map(([key, value]) => [key, plain(value)] as const);
+    read = { records, asked, all: new Set([...asked.map(([, value]) => value), ...records.flatMap(({ fields }) => [...fields.values()])]) };
+    readRecords.set(lookup, read);
+  }
+  return read;
+}
+function seenBefore(value: string, at: number, calls: readonly ReviewCall[]): boolean {
+  let seen = firstSeen.get(calls);
+  if (!seen) { seen = new Map(); for (const call of calls) for (const text of strings(call.result)) if (!seen.has(text) || call.prior) seen.set(text, call.prior ? -1 : call.at); firstSeen.set(calls, seen); }
+  return (seen.get(value) ?? Infinity) <= at;
+}
+interface Given { key: string; value: string; type: string }
+const SAYS_LITTLE = new Set("id number name reference ref key code type value".split(" "));
+/** `from` and `from_account` ask for the same thing, and `customer_id` and `order_id` do not. */
+const alike = (a: string, b: string): boolean => a === b || a.split("_").some(word => !SAYS_LITTLE.has(word) && b.split("_").includes(word));
+/** Every value of the failed call is in the record, in what surrounds it or in the question. One other value makes it another record. */
+function holdsAll(given: readonly Given[], record: Found, asked: ReadonlyArray<readonly [string, string]>): boolean {
+  return given.every(({ key, value, type }) => {
+    const around: Array<[string, string]> = [];
+    for (let item: Found | null = record; item; item = item.parent) {
+      const same = item.fields.get(key);
+      if (same !== undefined) return same === value;
+      around.push(...item.fields);
+    }
+    if (REMARK.test(key) || asked.some(([name, text]) => text === value && alike(name, key))) return true;
+    const near = around.filter(([name]) => alike(name, key));
+    // A number under any other name is there by chance.
+    return near.length ? near.some(([, text]) => text === value) : type === "string" && around.some(([, text]) => text === value);
+  });
+}
+const DAY = 86_400_000;
+/** The record says that the work failed, still waits, or was done before this call. */
+function isOther(record: Found, failed: ReviewCall, given: ReadonlySet<string>): boolean {
+  return scalars(record.value).some(([key, value]) => typeof value === "boolean" ? value ? BAD.test(key) : GOOD.test(key) : typeof value === "string" && !given.has(value) && (value.length < 60 && !REMARK.test(key) && NOT_DONE.test(value)
+    || failed.startedAt !== null && WHEN.test(key) && /^\d{4}-\d{2}-\d{2}/.test(value) && Date.parse(value) < failed.startedAt - 2 * DAY));
+}
+/**
+ * After a timeout nobody knows whether the work was done. A lookup makes it likely when it gives a record of the same kind,
+ * with all values of that call and an ID that nothing had shown before. It stays a guess: someone else may have made that
+ * record. `calls`: the whole run and what is known of earlier turns. `said`: what the user wrote.
+ */
+export function maybeDone(failed: ReviewCall, lookup: ReviewCall, calls: readonly ReviewCall[], said: string): boolean {
+  const { verb, objects } = toolWords(failed.name);
+  if (!verb || verb !== "charge" && !CREATES.has(verb) || !failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
+  const values = scalars(failed.args), given = values.map(([key, value]): Given => ({ key, value: plain(value), type: typeof value })), known = new Set(values.map(([, value]) => String(value)));
+  // A charge leaves a `charge_id`. An `issue_id` after `issue_refund` is a ticket.
+  const kinds = verb === "charge" ? [verb] : objects;
+  const { records, asked, all } = recordsOf(lookup), needed = given.filter(({ key, type }) => type !== "boolean" && !REMARK.test(key));
+  if (!needed.some(({ value, type }) => type === "string" && value.length > 2) || !needed.every(({ value }) => all.has(value))) return false;
+  return records.some(record => {
+    const fresh = record.ids.filter(({ parts, value }) => !known.has(value) && kinds.some(word => parts.includes(word)) && !seenBefore(value, failed.at, calls));
+    return fresh.length > 0 && holdsAll(given, record, asked) && !isOther(record, failed, known) && fresh.some(({ value }) => !said.includes(value));
+  });
+}
 const sameValues = (a: unknown, b: unknown): boolean => { const given = new Set(strings(b).map(text => text.trim().toLowerCase())); return strings(a).some(text => text.trim().length > 1 && given.has(text.trim().toLowerCase())); };
 
 const FREE_TEXT = /^(?:patch|diff|code|script|command|cmd|input|sql|query|source|edits?|changes?)$/i;

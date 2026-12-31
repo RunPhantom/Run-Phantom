@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
+import type { CallCounter } from "../judge-consent";
+import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type JudgeUsage, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
@@ -19,7 +20,7 @@ export interface ReviewJudge {
   unavailable(): string | null;
   plan(rule: RubricRule, view: JudgeView): { gap: string } | { gap: null; ceilingUsd: number | null; seesInstructions: boolean; /** The request in words, exactly as the model gets it. */ text: string };
   /** One counter for the calls and one for the cost cover everything that shares an operation. */
-  open(operationId: string, consent: JudgeConsent): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
+  open(operationId: string, consent: JudgeConsent, calls?: CallCounter): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
   spent(operationId: string): { costUsd: number; unknownCostCalls: number; calls: number };
 }
 
@@ -69,6 +70,8 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   return { view, readable, refused: refusal(evidence), fingerprint: fingerprint(readable, view), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
 }
 
+/** The second call is made only when the first answer reports a problem. */
+export const CALLS_PER_RUN = 2;
 export type RunPlan = { reason: string } | { reason: null; rule: RubricRule; sees: Sees; seesInstructions: boolean; ceilingUsd: number | null; text: string };
 /** Sends as much evidence as can be read whole. A judge that sees part of a result could take the missing part for a fault. */
 export function planRun(judge: ReviewJudge, { view, readable, refused }: PreparedRun): RunPlan {
@@ -77,10 +80,25 @@ export function planRun(judge: ReviewJudge, { view, readable, refused }: Prepare
   let reason = "";
   for (const sees of order.slice(order.indexOf(readable))) {
     const rule = reviewRule(sees), plan = judge.plan(rule, view);
-    if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd, text: plan.text };
+    if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd === null ? null : plan.ceilingUsd * CALLS_PER_RUN, text: plan.text };
     reason ||= plan.gap;
   }
   return { reason: /complete, readable/i.test(reason) ? "This run is too long to send whole, or part of it cannot be read." : reason };
+}
+
+const readable = (result: RuleResult) => { const ids = new Set(result.requirements?.map(answer => answer.id)); return REVIEW_QUESTIONS.every(({ id }) => ids.has(id)); };
+export const reportsProblem = (result: RuleResult): boolean => readable(result) && !!result.requirements?.some(answer => answer.met === "no");
+const sum = (a: number | null, b: number | null) => a === null || b === null ? null : a + b;
+function bothUsages(a: JudgeUsage, b: JudgeUsage): JudgeUsage {
+  return { ...a, inputTokens: sum(a.inputTokens, b.inputTokens), outputTokens: sum(a.outputTokens, b.outputTokens), cacheReadTokens: sum(a.cacheReadTokens, b.cacheReadTokens), cacheWriteTokens: sum(a.cacheWriteTokens, b.cacheWriteTokens),
+    reasoningTokens: sum(a.reasoningTokens, b.reasoningTokens), costUsd: sum(a.costUsd, b.costUsd), costUnavailableReason: a.costUnavailableReason ?? b.costUnavailableReason };
+}
+/** A model that is asked twice often finds another fault the second time. Only what it reports both times counts. */
+export function confirmed(first: RuleResult, second: RuleResult): { result: RuleResult; unconfirmed: boolean } {
+  const usage = first.usage && second.usage ? bothUsages(first.usage, second.usage) : first.usage ?? second.usage;
+  if (!readable(second)) return { result: { ...first, ...(usage ? { usage } : {}) }, unconfirmed: true };
+  const again = new Map(second.requirements?.map(answer => [answer.id, answer.met]));
+  return { unconfirmed: false, result: { ...first, ...(usage ? { usage } : {}), requirements: first.requirements?.map(answer => answer.met !== "no" || again.get(answer.id) === "no" ? answer : { id: answer.id, met: "unknown" as const, note: "The model saw a problem here at first, and none when it was asked again." }) } };
 }
 
 export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; fingerprint: string; reviewedAt: number }): AiReview | { reason: string } {

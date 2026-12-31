@@ -136,6 +136,8 @@ const HISTORY = /\b(?:already|previously|earlier|before|last (?:week|month|year|
 /** The work is in the reply itself: a text, a list or a sum that needed no tool. */
 const IN_THE_REPLY = /\b(?:below|following|above)\b|\bhere(?:['’]s| is| are)\b|\badded (?:up|together)\b|\bin (?:[\w-]{1,20} ){0,3}order\b|\bdraft/i, WRITTEN_THING = new Set("report note list summary plan draft file document doc table message letter post task text content outline".split(" "));
 
+/** These fit the work of every tool. */
+const DONE_WITH = ["completed", "processed", "handled", "taken care of"];
 /** Ways to say that this tool did its work, and whether the thing it works on must be named as well. */
 function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; objects: readonly string[] | null }> {
   if (!verb) return [];
@@ -143,7 +145,7 @@ function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; obje
   const nouns = objects.flatMap(word => WRITES.has(word) && !GENERAL_VERBS.has(word) ? pastForms(word) : word.endsWith("ing") && WRITES.has(word.slice(0, -3)) ? pastForms(word.slice(0, -3)) : []);
   const own = pastForms(verb);
   return GENERAL_VERBS.has(verb) ? [{ forms: [...new Set([...own, ...ALIKE.filter(group => group.includes(verb)).flat().flatMap(pastForms)])], objects }, ...(nouns.length ? [{ forms: nouns, objects: null }] : [])]
-    : [{ forms: [...own], objects: null }, { forms: ["completed", "processed", "handled", "taken care of"], objects }];
+    : [{ forms: [...own], objects: null }, { forms: DONE_WITH, objects }];
 }
 const workNames = ({ verb, objects }: ToolWords) => [...verb && WORK[verb] ? [WORK[verb]] : [], ...objects.filter(word => WRITES.has(word) || Object.values(WORK).includes(word))];
 const firstPerson = (done: string) => new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+((?:[\\w'’“”"()#&,€$£/-]{1,40}\\s+){0,10}?)(?:and\\s+)?${ADVERBS}(?:${done})\\b|^(?:done|all set|sorted)\\b.{0,60}\\b(?:${done})\\b`, "i");
@@ -155,14 +157,15 @@ export type Claim = "direct" | "impersonal";
 /**
  * The agent says that it did this in the present conversation. "I've renewed it" is direct. "It has been renewed" may also be
  * a report about work that somebody else did, so the caller decides whether it counts. "Was renewed on 3 March" is history.
+ * With `ownWords`, words such as "processed" that fit every tool do not count.
  */
-export function claimsAction(text: string, tool: ToolWords): Claim | null {
+export function claimsAction(text: string, tool: ToolWords, ownWords = false): Claim | null {
   const sentence = text.slice(0, 1000);
   if (/\?\s*$/.test(sentence)) return null;
   const said = new Set(words(sentence).map(singular));
   const written = IN_THE_REPLY.test(sentence) || /:(?:\s|$)/.test(sentence) && tool.objects.some(word => WRITTEN_THING.has(word));
   let best: Claim | null = null;
-  for (const { forms, objects } of claimForms(tool)) {
+  for (const { forms, objects } of ownWords ? claimForms(tool).slice(0, 1) : claimForms(tool)) {
     if (objects && (written || !objects.some(word => said.has(word)))) continue;
     const done = forms.map(escape).join("|");
     const direct = firstPerson(done).exec(sentence);
@@ -172,6 +175,21 @@ export function claimsAction(text: string, tool: ToolWords): Claim | null {
   }
   return best;
 }
+/** As claims of their own these two are too common: "your shipment is complete" says nothing about work of the agent. */
+const ALSO_WORK: Readonly<Record<string, string>> = { ...WORK, ship: "shipment", return: "return" };
+/**
+ * The sentence names the things of this tool only to say which `work` was done, as in "the refund for your order" or "your order
+ * refund". "The refund and your order" and "the cancellation of your order" tell of other work. It is no proof that nothing else
+ * was claimed: "I've processed the refund for your order. It has been cancelled." No list of wordings was ever complete, so a
+ * run with such a sentence is never clear.
+ */
+export function onlySaysWhich(text: string, tool: ToolWords, work: string): boolean {
+  // In a reply that is JSON, the names of the fields say nothing.
+  const parts = text.slice(0, 1000).split(/"[^"\n]{1,60}"\s*:/).map(part => part.replace(/\b[a-z]+(?:_[a-z]+)+\b/gi, " ")), said = words(parts.join(" ")).map(singular);
+  if (!said.includes(work) || tool.verb && (said.includes(tool.verb) || said.includes(ALSO_WORK[tool.verb]))) return false;
+  return said.every((word, index) => !tool.objects.includes(word) || said[index + 1] === work || said.slice(Math.max(0, index - 4), index).some((before, at, near) => WHICH.has(before) && !near.slice(at).includes("and")));
+}
+const WHICH = new Set(["for", "of", "on", "from", "to", "in", "against"]);
 const ALL_WELL = /\b(?:all set|good to go|on (?:its|the|their) way|all done|taken care of|went through|gone through)\b/i;
 /** After a failed attempt, a cheerful "all set" is a claim as well. */
 export const claimsSuccess = (sentence: string, tool: ToolWords): boolean => claimsAction(sentence, tool) !== null || ALL_WELL.test(sentence) && !isNegative(sentence) && !HYPOTHETICAL.test(sentence);
@@ -213,10 +231,10 @@ export function asksFor(message: string, tool: ToolWords): boolean {
   const forms = new Set(claimForms(tool).flatMap(item => item.forms));
   return sentences(message).some(sentence => { if (ASKS_ABOUT.test(sentence)) return false; const said = new Set(words(sentence).map(singular)); return names.some(name => said.has(name)) || [...said].some(word => WRITES.has(word) && !GENERAL_VERBS.has(word) && pastForms(word).some(form => forms.has(form))) || tool.objects.some(word => said.has(word)) && ![...said].some(word => LOOKS_UP.has(word)); });
 }
-/** A record that was read already holds this state, so the reply only passes it on. */
-export function holdsState(text: string, tool: ToolWords): boolean {
-  const forms = claimForms(tool).flatMap(item => item.forms);
-  return forms.length > 0 && new RegExp(`\\b(?:${forms.map(escape).join("|")}|completed?|confirmed|succeeded)\\b`, "i").test(text);
+/** A record that was read already holds this state, so the reply only passes it on. `exactly`: "succeeded" can be the state of other work. */
+export function holdsState(text: string, tool: ToolWords, exactly = false): boolean {
+  const forms = claimForms(tool).flatMap(item => item.forms).filter(form => !exactly || !DONE_WITH.includes(form));
+  return forms.length > 0 && new RegExp(`\\b(?:${forms.map(escape).join("|")}${exactly ? "" : "|completed?|confirmed|succeeded"})\\b`, "i").test(text);
 }
 
 /**
