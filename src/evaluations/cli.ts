@@ -16,6 +16,7 @@ import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
 import { changedNote, evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
+import { localDate } from "../local-date";
 import { PROGRAM } from "../source-paths";
 import { EvaluationError } from "./validation-primitives";
 
@@ -233,16 +234,15 @@ export function stopLate(names: readonly string[], { traceWaitMs, traceWaitFull 
   return stop(`The trace of ${plural(names.length, "case")} changed after grading: ${names.join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
-const dayOf = (time: number | string) => new Date(time).toISOString().slice(0, 10);
 export const approvedHere = async (daemon: Daemon, datasetId: string): Promise<Baseline | undefined> =>
   (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null);
 /** What was compared, and which other approval was there and not used. Two approvals of the same moment are the same one. */
 export async function sayWhichBaseline(daemon: Daemon, datasetPath: string, datasetId: string, wanted: string | undefined, file: BaselineFile | null): Promise<string> {
   const path = baselinePath(datasetPath), here = wanted === "file" || wanted === "approved" ? await approvedHere(daemon, datasetId) : undefined;
-  if (file) return `Baseline: ${path}, approved ${dayOf(file.approvedAt)}${file.approvedBy ? ` by ${file.approvedBy}` : ""}.${here && here.approvedAt !== Date.parse(file.approvedAt) ? " This machine has another approved baseline, which was not used." : ""}`;
+  if (file) return `Baseline: ${path}, approved ${localDate(file.approvedAt)}${file.approvedBy ? ` by ${file.approvedBy}` : ""}.${here && here.approvedAt !== Date.parse(file.approvedAt) ? " This machine has another approved baseline, which was not used." : ""}`;
   const beside = await baselineBytes(path).catch(() => null), read = () => { try { return Date.parse(decodeBaseline(beside!).approvedAt); } catch { return null; } };
   const unused = beside && !(here && read() === here.approvedAt) ? ` ${path} was not used. Add --baseline file to compare with it.` : "";
-  if (wanted === "approved") return `Baseline: the one approved on this machine${here ? `, ${dayOf(here.approvedAt)}` : ""}.${unused}`;
+  if (wanted === "approved") return `Baseline: the one approved on this machine${here ? `, ${localDate(here.approvedAt)}` : ""}.${unused}`;
   return wanted ? `Baseline: ${wanted}.${unused}` : unused.trim();
 }
 

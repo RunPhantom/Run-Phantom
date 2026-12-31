@@ -11,7 +11,9 @@ const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(pat
 // A compiled binary can be tested with the same scenarios.
 const command = process.env.RUNPHANTOM_TEST_BINARY ? [process.env.RUNPHANTOM_TEST_BINARY] : [process.execPath, "--no-env-file", path.join(root, "src/index.ts")];
 const save = (value: unknown) => writeFileSync(target, JSON.stringify(value, null, 2));
-const start = (args: string[], url = origin()) => Bun.spawn([...command, "eval", ...args, "--url", url], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
+/** A place where it is another day than in UTC now, so that a date in UTC shows. */
+const elsewhere = new Date().getUTCHours() < 10 ? "Pacific/Pago_Pago" : "Pacific/Kiritimati", today = () => new Date().toLocaleDateString("sv-SE", { timeZone: elsewhere });
+const start = (args: string[], url = origin()) => Bun.spawn([...command, "eval", ...args, "--url", url], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH!, TZ: elsewhere } });
 async function evaluate(...args: string[]) {
   const child = start(args), [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err };
@@ -172,7 +174,7 @@ await play({
     await approve({ note: "First" });
     // Nothing is written without a clear yes.
     await expectCode(0, SAVE, /does not exist yet\.\nNothing was written/); assert.equal(existsSync(kept), false);
-    await expectCode(0, [...SAVE, "--apply", "--approved-by", "Dana"], /Saved .*refunds\.baseline\.json/);
+    await expectCode(0, [...SAVE, "--apply", "--approved-by", "Dana"], new RegExp(`approved ${today()} by Dana[^]*Saved .*refunds\\.baseline\\.json`));
     const text = readFileSync(kept, "utf8");
     await expectCode(0, [...SAVE, "--apply"], /already holds this baseline/); assert.equal(readFileSync(kept, "utf8"), text);
     for (const secret of ["Order 1", "Case 1", "local", directory, os.hostname(), (await datasets())[0].id]) assert.equal(text.includes(secret), false, secret);
@@ -183,14 +185,14 @@ await play({
       if (baseline === "file") await fresh();
       for (const [broken, code, words] of answers) { wrong = broken; await expectCode(code, [...GO, "--baseline", baseline], words); }
     }
-    const output = path.join(directory, "with-file.md"), shown = await expectCode(0, [...GO, "--baseline", "file", "--format", "markdown", "--output", output], /Baseline: .*refunds\.baseline\.json, approved \d{4}-\d\d-\d\d by Dana\.\nPassed/);
-    assert.match(readFileSync(output, "utf8"), /Compared with the baseline file that was approved on/); assert.doesNotMatch(readFileSync(output, "utf8") + shown.out, /Dana/);
+    const output = path.join(directory, "with-file.md"), shown = await expectCode(0, [...GO, "--baseline", "file", "--format", "markdown", "--output", output], new RegExp(`Baseline: .*refunds\\.baseline\\.json, approved ${today()} by Dana\\.\\nPassed`));
+    assert.match(readFileSync(output, "utf8"), new RegExp(`Compared with the baseline file that was approved on ${today()}\\.`)); assert.doesNotMatch(readFileSync(output, "utf8") + shown.out, /Dana/);
     // Neither baseline stands in for the other, and the one that is left out is named.
     await expectCode(2, [...GO, "--baseline", "approved"], /This machine has no approved baseline/);
     await expectCode(0, GO, /refunds\.baseline\.json was not used\. Add --baseline file/);
     wrong = ["Order 1"]; await approve(); wrong = [];
     await expectCode(0, [...GO, "--baseline", "file"], /This machine has another approved baseline, which was not used/);
-    await expectCode(0, [...GO, "--baseline", "approved"], /Baseline: the one approved on this machine.*refunds\.baseline\.json was not used/);
+    await expectCode(0, [...GO, "--baseline", "approved"], new RegExp(`Baseline: the one approved on this machine, ${today()}\\..*refunds\\.baseline\\.json was not used`));
 
     // A newer approval in the file is never replaced by an older one, and each changed verdict is named.
     await expectCode(0, SAVE, /changed {2}case-1, from pass to fail\n {2}changed {2}case-2, from fail to pass/); assert.equal(readFileSync(kept, "utf8"), text);

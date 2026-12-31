@@ -351,6 +351,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Dates in the terminal and in release reports are the dates on your clock, as on the
+  page. They were in UTC and could be a day off.
 - `runphantom eval` names the button that downloads the right dataset file when it gets
   an exported revision.
 - The OpenAI and Anthropic example servers listen on this computer only.
