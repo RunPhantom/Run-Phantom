@@ -5,7 +5,7 @@ import { Download, RefreshCw, Square } from "lucide-react";
 import type { DatasetExecution, AttemptStatus } from "../../../../src/evaluations/execution-protocol";
 import { fmt, plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
-import { ruleLabel } from "./RuleEditor";
+import { checkSentence } from "./check-text";
 import { judgeUsd } from "./JudgeCost";
 import { fullTime } from "../../utils/dates";
 
@@ -70,7 +70,7 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
           <details className="min-w-0"><summary className="cursor-pointer">Checks and attempts</summary>
             <ol className="space-y-2">
               {item.grading.checks.map((check, index) => <li key={index}>
-                <p className="font-medium">{OUTCOME_WORDS[check.status]} · {item.case.rules[index] ? ruleLabel(item.case.rules[index]) : check.evaluatorVersion}</p>
+                <p className="font-medium">{OUTCOME_WORDS[check.status]} · {item.case.rules[index] ? checkSentence(item.case.rules[index]) : check.evaluatorVersion}</p>
                 <p>{check.reason}</p>
                 {(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted && "Sensitive values were redacted. "}{check.truncated && "Some evidence was truncated."}</p>}
                 {check.expected != null && <p>Expected <code>{JSON.stringify(check.expected)}</code></p>}

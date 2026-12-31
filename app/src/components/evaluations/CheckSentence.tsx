@@ -3,7 +3,7 @@ import { Check, CircleHelp, Circle, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Rule, RuleResult, Snapshot, Status } from "../../../../src/evaluations/protocol";
 import { Button } from "../ui/button";
-import { checkSentence, expandRule, explainCheck, STATUS_WORDS, stepName, type CheckedRule } from "./check-text";
+import { checkSentence, expandRule, explainCheck, STATUS_WORDS, stepNames, type CheckedRule } from "./check-text";
 import { formFor } from "./rule-forms";
 import type { RunFacts } from "./run-facts";
 
@@ -16,9 +16,8 @@ function StatusMark({ status, children }: { status: Status | "waiting"; children
 
 /** Links to the steps that decided a result, by the name of the tool. */
 function StepLinks({ snapshot, spanIds, newTab }: { snapshot: Snapshot; spanIds: readonly string[]; newTab?: boolean }) {
-  const steps = spanIds.flatMap(id => { const name = stepName(snapshot, id); return name && name !== "Unavailable" ? [{ id, name, step: snapshot.tools.findIndex(tool => tool.spanId === id) + 1 }] : []; }).slice(0, 2);
-  const repeated = steps.length === 2 && steps[0].name === steps[1].name;
-  return <>{steps.map(({ id, name, step }) => <Link key={id} className="check-step-link" to={`/runs/${encodeURIComponent(snapshot.runId)}/span/${encodeURIComponent(id)}`} {...(newTab ? { target: "_blank", rel: "noreferrer" } : {})}>Open {name}{repeated && ` (step ${step})`}</Link>)}</>;
+  const names = stepNames(snapshot, spanIds), steps = spanIds.filter(id => names.has(id)).slice(0, 2);
+  return <>{steps.map(id => <Link key={id} className="check-step-link" to={`/runs/${encodeURIComponent(snapshot.runId)}/span/${encodeURIComponent(id)}`} {...(newTab ? { target: "_blank", rel: "noreferrer" } : {})}>Open {names.get(id)}</Link>)}</>;
 }
 
 export function CheckSentence({ id, rule, read, result, waiting, snapshot, facts, editing, showProblem, onEdit, onChange, onRemove, disabled, position }: {

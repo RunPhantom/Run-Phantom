@@ -7,7 +7,7 @@ import { useIsCompactWorkspace } from "../../hooks/use-mobile";
 import { Button } from "../ui/button";
 import { CaseOutcomes } from "../verification/RunOutcomes";
 import { JudgeResult } from "./JudgeResult";
-import { ruleLabel } from "./RuleEditor";
+import { checkSentence, stepNames } from "./check-text";
 import { measurement, SnapshotPreview } from "./SnapshotPreview";
 import { Outcome } from "./outcome";
 import { checkGroup, type CaseRow, type CheckGroup } from "./results-model";
@@ -21,10 +21,10 @@ const toolOf = (rule: Rule) => rule.kind === "toolArgument" ? `${rule.name} argu
 
 /** One check with everything that is known about its answer. A comparison is often shared, so there it names no tool argument or result. */
 export function CheckDetail({ check, result, index, before = null, shared = false }: { check: RuleResult; result: CaseResult; index: number; before?: Status | null; shared?: boolean }) {
-  const rule = result.case.rules[index], hidden = shared && readsArguments(rule), step = (spanId: string) => result.snapshot.tools.find(tool => tool.spanId === spanId)?.name;
+  const rule = result.case.rules[index], hidden = shared && readsArguments(rule), steps = stepNames(result.snapshot, check.spanIds);
   return <li className="case-check" data-group={checkGroup(rule)} data-outcome={check.status}>
     <div className="flex items-start justify-between gap-3">
-      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{!rule ? "Retained check" : hidden ? toolOf(rule) : ruleLabel(rule)}</p>
+      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{!rule ? "Retained check" : hidden ? toolOf(rule) : checkSentence(rule)}</p>
       <span className="case-check-verdict">{before && before !== check.status && <><Outcome status={before} /><span aria-hidden="true">→</span><span className="sr-only">then</span></>}<Outcome status={check.status} /></span>
     </div>
     <p className="text-rp-ink-muted [overflow-wrap:anywhere]">{check.reason}</p>
@@ -33,7 +33,7 @@ export function CheckDetail({ check, result, index, before = null, shared = fals
     {!hidden && <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
       <div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.expected)}</dd></div>
       <div><dt className="font-medium">Actual</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.actual)}</dd></div></dl></details>}
-    {!!check.spanIds.length && <p className="flex flex-wrap gap-x-4">{check.spanIds.map((spanId, at) => <Link key={spanId} to={stepPath(result.runId, spanId)}>Open {step(spanId) ?? (spanId === result.snapshot.output.spanId ? "the response step" : `step ${at + 1}`)}</Link>)}</p>}
+    {!!check.spanIds.length && <p className="flex flex-wrap gap-x-4">{check.spanIds.map((spanId, at) => <Link key={spanId} to={stepPath(result.runId, spanId)}>Open {steps.get(spanId) ?? (spanId === result.snapshot.output.spanId ? "the response step" : `step ${at + 1}`)}</Link>)}</p>}
   </li>;
 }
 
