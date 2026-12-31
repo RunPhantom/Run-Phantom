@@ -35,7 +35,8 @@ const SENSITIVE_KEY =
  * against. Every existing caller wants `isSensitiveKey`.
  */
 export function defaultIsSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY.test(key);
+  // The "ssn" inside businessName and className is no number of a person.
+  return SENSITIVE_KEY.test(key.replace(/(?<=[a-z])ssN(?=[a-z])/g, 'ss_N'));
 }
 
 /**
@@ -146,6 +147,19 @@ export function resetActiveRedactionPolicy(): void {
 export function isSensitiveKey(key: string): boolean {
   return activePolicy === undefined ? defaultIsSensitiveKey(key) : activePolicy.isSensitiveKey(key);
 }
+
+/** Names that measure something. `tokens` are counted, unless they are the tokens of a sign-in, and `token_count` says so itself. */
+const MEASURE = /(?:^|[_.-])tokens(?:$|[_.-])|(?:^|[_.-])token_details?$|[_.-](?:counts?|total|usage|used|left|remaining|limit|budget|length|size|attempts|retries|age|days|hours|minutes|seconds|ttl|at|expir(?:y|es|ation)|expires_in)$/i;
+const SIGN_IN = /(?:access|refresh|auth|bearer|api|id|session|csrf|client)[_-]?tokens(?:$|[_.-])/i;
+const AMOUNT = /^[~<>≈+-]{0,2}\d[\d.,_]{0,20}(?:[km%]|m?s)?(?:\/\d[\d.,_]{0,20})?$/i, DATE = /^\d{4}-\d\d-\d\d(?:[T ][\d:.]{4,16}(?:Z|[+-]\d\d:?\d\d)?)?$/;
+/** The marks behind a number in a sentence. */
+const END_MARKS = /[.!?:;)\]*`]+$/;
+const isAmount = (value: unknown): boolean => value === null || typeof value === 'number' || typeof value === 'string' && [AMOUNT, DATE].some(kind => kind.test(value.replace(END_MARKS, '')))
+  || !!value && typeof value === 'object' && Object.values(value).every(isAmount);
+/** Whether this is a number, a time or a date under a name that measures something, such as `total_tokens` or `password_changed_at`. */
+export const isMeasured = (key: string, value: unknown): boolean => MEASURE.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2')) && !SIGN_IN.test(key) && isAmount(value);
+/** Whether a field holds a credential, under the policy in force. */
+export const isSensitiveField = (key: string, value?: unknown): boolean => isSensitiveKey(key) && !isMeasured(key, value);
 
 /** A path segment name that is typically followed by a single-use secret token in the NEXT segment. */
 const SENSITIVE_PATH_SEGMENT =
@@ -394,8 +408,8 @@ const FIELD = /(\\{0,7}["'])([A-Za-z_][A-Za-z0-9_.-]{0,63})\1\s{0,8}:\s{0,8}(\\{
 const BARE_VALUE = /[^\s,;&"'<>\\]*/y;
 const REST_OF_LINE = /[^\r\n]*/y;
 const QUOTED_VALUE_LENGTH = 4096;
-const namesCredential = (key: string): boolean => defaultIsSensitiveKey(key) || /[-_]pass$/i.test(key);
-const isCount = (key: string, value: string): boolean => /tokens$|tokens?[-_]count$/i.test(key) && /^\d+$/.test(value) || /[-_]pass$/i.test(key) && /^\d{1,4}$/.test(value);
+export const namesCredential = (key: string): boolean => defaultIsSensitiveKey(key) || /[-_]pass$/i.test(key);
+export const isCount = (key: string, value: unknown): boolean => isMeasured(key, value) || /[-_]pass$/i.test(key) && /^\d{1,4}$/.test(String(value));
 
 /**
  * Where a quoted value ends. Its own quotes carry `escapes` backslashes, and one inside it carries more: `"` holds `\"`, and `\"` holds
@@ -414,9 +428,9 @@ function quotedValueEnd(text: string, start: number, delimiter: string): number 
 }
 
 /** `n === 1 ? "token" : "tokens"` is a choice and no field. */
-const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
+export const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
 /** These name a credential and hold none: a kind, the place on a list, or what happened to it. */
-const NO_LOGIN = /type$|(?:next|prev(?:ious)?)[-_]?page[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
+export const NO_LOGIN = /type$|(?:next|prev(?:ious)?)[-_]?page[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
 function scrubNamedFields(text: string, onlyData = false): string {
   let out = '';
@@ -443,7 +457,7 @@ function scrubNamedFields(text: string, onlyData = false): string {
   return out + text.slice(position);
 }
 /** The name and password in an address of any kind, such as that of a database. A number and a slash are a port. */
-const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
+export const URL_LOGIN = /\b(?!(?:https?|wss?):)([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/@:"'<>]{0,256}:(?!\d{1,5}\/)[^\s"'<>]{1,256}@/gi;
 
 /** Logins in data: a field of JSON or of a dictionary, or in an address. Code such as `api_key=key` stays whole, because a reader could take a mark in it for a fault. */
 export const scrubLogins = (text: string): string => scrubNamedFields(text, true).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
