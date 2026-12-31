@@ -351,6 +351,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`
+  on macOS. When `/health` names another folder, the error shows both.
 - **Check my fix** finds the trace of a replay server that was built from the guide,
   on every port. Run Phantom gives the server its trace address in the variables that
   the guide and the snippets read. A replay without a trace leaves no empty failed run.
