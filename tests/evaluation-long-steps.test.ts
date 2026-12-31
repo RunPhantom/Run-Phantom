@@ -100,6 +100,22 @@ describe("a reply that is not kept says why", () => {
       expect(run.warnings).toContain(LONG); expect(run.warnings.join()).not.toContain("not recorded");
     }
   });
+  test("a reply of 70 KB that only the last model call states, below one agent or several", () => {
+    const long = `${REPLY} ${"x".repeat(70 * KB)}`, silent = (id: string, parent?: string): Step => ({ id, parent, at: [1, 60], attributes: { "openinference.span.kind": "AGENT" } }), [, ask, answer] = openInference(KB);
+    const said = { ...answer, attributes: { ...answer.attributes, "output.value": long, "llm.output_messages.0.message.content": long } };
+    for (const steps of [[silent("root"), ask, said], [silent("root"), silent("second"), ask, { ...said, parent: "second" }]]) expect(reasons(snapshot(...steps))).toEqual(checks.map(() => ["inconclusive", LONG]));
+    // A picture is no reply, whatever its size.
+    const picture = snapshot(silent("root"), ask, { ...said, attributes: { ...said.attributes, "llm.model_name": "gpt-image-1" } });
+    expect(evaluateRule(checks[0], picture).reason).not.toBe(LONG);
+  });
+  test("a graph or an agent that repeats a long conversation around a short reply", () => {
+    const state = J({ messages: [{ type: "human", content: context(70 * KB) }, { type: "ai", content: REPLY }] }), [, ask, answer] = openInference(KB);
+    for (const kind of ["CHAIN", "AGENT"]) {
+      const run = snapshot({ id: "root", at: [1, 60], attributes: { "openinference.span.kind": kind, "output.value": state } }, ask, answer);
+      expect(reasons(run)).toEqual(checks.map(() => ["inconclusive", "A step around the model calls is longer than 64 KB, so it is not certain what the response is. Record the reply on one step around your agent."]));
+      expect(statuses(run, [...TOKENS, NO_ERROR])).toEqual(["pass", "pass", "pass", "fail", "pass"]);
+    }
+  });
   test("a reply of 16 KB is checked, and a forbidden text in the part that is kept still fails", () => {
     for (const steps of places(REPLY.padEnd(L.MAX_TEXT_BYTES, "x"))) expect(reasons(snapshot(...steps)).map(([status]) => status)).toEqual(["pass", "pass", "pass"]);
     expect(evaluateRule(says("notContains", "refunded"), snapshot(...genAi(KB, { reply: `${REPLY} ${"x".repeat(17 * KB)}` }))).status).toBe("fail");

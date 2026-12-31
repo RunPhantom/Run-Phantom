@@ -396,9 +396,11 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const safeOutput = sanitizeSnapshotText(selected?.output);
   redacted ||= safeOutput.redacted; truncated ||= safeOutput.truncated;
   const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
-  // Without a selected step, the one that would hold the reply tells whether it was too long to load.
-  const isLong = selected ? safeOutput.truncated && bytes(selected.output ?? "") > L.MAX_TEXT_BYTES : !!(speaker ?? (agentRoots.length ? undefined : lastCall))?.row.unavailable?.output;
-  const unkept = safeOutput.redacted ? "redacted" as const : isLong ? "long" as const : undefined;
+  // Without a selected step, the one that would hold the reply tells whether it was too long to load. Beside a last call with a text, a long agent step can hold the whole conversation.
+  const isLong = selected ? safeOutput.truncated && bytes(selected.output ?? "") > L.MAX_TEXT_BYTES
+    : !lastCall?.output && (!!speaker?.row.unavailable?.output || !!lastCall?.row.unavailable?.output && !isReplyless(lastCall.facts) && !agentsWith("output").length);
+  const isOuterLong = !selected && generations.some((view) => ancestry.get(view.row.id)!.some((ancestor) => ancestor.facts && !isRead(ancestor)));
+  const unkept = safeOutput.redacted ? "redacted" as const : isLong ? "long" as const : isOuterLong ? "outer" as const : undefined;
   if (selected && !unkept && (safeOutput.truncated || safeOutput.value === null)) warn("The response was hidden, shortened or not recorded.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
