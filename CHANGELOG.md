@@ -351,6 +351,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **Check my fix** finds the trace of a replay server that was built from the guide,
+  on every port. Run Phantom gives the server its trace address in the variables that
+  the guide and the snippets read. A replay without a trace leaves no empty failed run.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

@@ -156,6 +156,7 @@ await run({
     assert.match(silent.problem!, /Stopped after 1 of 5/);
     assert.match(silent.repeats[0].problem!, /No database/);
     assert.equal(calls.length - before, 1, "it does not go on acting on real data without evidence");
+    assert.deepEqual(db().query("SELECT id FROM runs WHERE id NOT IN (SELECT run_id FROM spans)").all(), [], "no empty run stays under Runs");
   },
   async done() {
     const runId = await captured({ steps: [{ name: "issue_refund", error: "Ledger is closed" }] });
@@ -598,7 +599,7 @@ await run({
       assert.equal(await agentProcess(), null);
       behave(passing);
       for (const slowHealth of ["0", "8000"]) {
-        const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/`, SLOW_HEALTH_MS: slowHealth } });
+        const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${daemon.port}/v1/traces`, SLOW_HEALTH_MS: slowHealth } });
         try {
           while (!await agentProcess()) await Bun.sleep(50);
           behave(failing);
@@ -612,7 +613,7 @@ await run({
 
       // Somebody else's process is still loading when the check starts, and takes the port before the new one does.
       behave({ ...passing, startMs: 4_000 });
-      const loading = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/` } });
+      const loading = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${daemon.port}/v1/traces` } });
       try {
         await Bun.sleep(1_500);
         behave({ ...failing, startMs: 4_000 });

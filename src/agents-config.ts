@@ -3,6 +3,7 @@ import path from "path";
 import os from "os";
 import net from "net";
 import { spawn } from "child_process";
+import { commandEnvironment } from "./evaluations/command-environment";
 import { answersWithout, listStartedAgents, rememberStartedAgent, stopStartedAgents } from "./replay-processes";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
@@ -686,7 +687,7 @@ function replayLogPath(config: AgentConfig): string | null {
 
 async function spawnReplayCommand(eventName: string, config: AgentConfig): Promise<{ logPath: string; pid: number | undefined } | null> {
   if (!config.cwd || !config.command) return null;
-  const parsed = parseReplayCommand(config.command);
+  const parsed = parseReplayCommand(config.command), exporterUrl = resolveReplayTraceExporterUrl();
   const logPath = path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const out = fs.openSync(logPath, "a");
@@ -697,10 +698,7 @@ async function spawnReplayCommand(eventName: string, config: AgentConfig): Promi
       shell: false,
       detached: true,
       stdio: ["ignore", out, out],
-      env: {
-        ...process.env,
-        RUNPHANTOM_LOCAL_DEBUGGER: resolveReplayTraceExporterUrl(),
-      },
+      env: { ...commandEnvironment(process.env, { origin: new URL(exporterUrl).origin }), RUNPHANTOM_LOCAL_DEBUGGER: exporterUrl },
     });
   } catch (err) {
     fs.closeSync(out);

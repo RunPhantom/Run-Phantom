@@ -12,6 +12,8 @@ runphantom replay register --cwd=/path/to/agent-project
 
 A run must also say which agent made it. Set the attribute `runphantom.event.name` on the first span of each run, with the name that the agent has in `.runphantom/agents.yaml`. The OpenTelemetry attribute `gen_ai.agent.name` is not used for this, because one run can hold several agents. A run that was recorded without the name cannot be checked this way, so record the failure again.
 
+Each new run must carry the `replayRunId` that your server received, in the attribute `runphantom.replay.run_id`. Your server gets the address for its trace in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Without the ID or the trace, the answer is **Could not check**.
+
 ## Check it
 
 1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. The button also appears on a run that completed with a tool error.
