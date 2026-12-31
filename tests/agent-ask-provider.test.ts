@@ -136,7 +136,7 @@ describe("ask-agent model override provider routing", () => {
       { role: "user", content: `My key is ${key}` },
       { role: "assistant", content: [{ type: "thinking", thinking: `Use ${key}`, signature: "signed" }, { type: "thinking", thinking: "Look it up", signature: "signed" },
         { type: "text", text: `Trying ${token}` }, { type: "tool_use", id: "toolu_1", name: "login", input: { user: "ada", password } }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, image] }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, { type: "json", rows: [{ url: `mysql://ada:${password}@db.internal/app` }] }, image] }] },
     ], undefined);
     const db = getDrizzleDb().$client, { input_payload } = db.query("SELECT input_payload FROM spans WHERE id='generation'").get() as { input_payload: string };
     db.query("UPDATE spans SET input_payload=? WHERE id='generation'").run(JSON.stringify({ ...JSON.parse(input_payload), system: "Database: postgres:" + `//ada:${password}@db.internal/app` }));
@@ -148,7 +148,7 @@ describe("ask-agent model override provider routing", () => {
     for (const secret of [key.slice(0, 14), token, password]) expect(sent).not.toContain(secret);
     expect(calls[0].body.system).toContain("db.internal/app");
     expect(calls[0].body.messages[1].content).toEqual([{ type: "thinking", thinking: "Look it up", signature: "signed" }, { type: "text", text: expect.stringContaining("Trying ") }, { type: "tool_use", id: "toolu_1", name: "login", input: { user: "ada", password: "[REDACTED]" } }]);
-    expect(calls[0].body.messages[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text" }, image] });
+    expect(calls[0].body.messages[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text" }, { type: "json" }, image] });
   });
   test("unsupported explicit model families never fall back to the trace provider or contact either endpoint", async () => {
     seed("anthropic", "claude-haiku-4-5");

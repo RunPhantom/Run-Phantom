@@ -60,22 +60,12 @@ function relativeTargets(predicate) {
 var REDACTED_VALUE = "[REDACTED]";
 var SENSITIVE_KEY = /password|passwd|passcode|secret|(?:(?:access|refresh|auth|bearer|api|id|session|csrf|client)[-_]?tokens?|(?:^|[-_])tokens?(?=$|[-_]))|session[-_]?id|(?:^|[-_])(?:sid|pwd|jwt)(?=$|[-_])|authorization|(?:^|[-_])(?:set[-_])?cookie(?=$|[-_])|api[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|credit[-_]?card|card[-_]?number|cvv|cvc|ssn|(?:^|[-_])(?:signature|sig)$|(?:^|[-_])credential$|x-(?:amz|goog)-(?:signature|credential|security-token)$/i;
 function defaultIsSensitiveKey(key) {
-  return SENSITIVE_KEY.test(key.replace(/(?<=[a-z])ssN(?=[a-z])/g, "ss_N"));
+  return SENSITIVE_KEY.test(key);
 }
 var activePolicy;
 function isSensitiveKey(key) {
   return activePolicy === undefined ? defaultIsSensitiveKey(key) : activePolicy.isSensitiveKey(key);
 }
-var TOKEN_COUNT = /(?:^|\.|(?:^|[_.-])(?:input|output|prompt|completion|candidates|total|max|min|cached?|reasoning|thinking|read|write|creation|audio|text|image|num|new|budget|prediction|used|remaining|context|estimated)[_.-])tokens(?:$|[_.-](?:count|details?|usage|used|left|remaining|limit|budget|per_(?:second|minute|hour|day))$)|(?:^|[_.-])token_(?:count|details?|usage|limit|budget)$/i;
-var COUNT = /^~?(?:\d{1,7}|\d{1,3}(?:[,_]\d{3}){1,3})$/;
-function withoutEndMarks(text) {
-  let end = text.length;
-  while (end > 0 && ".!?:;)]*`".includes(text[end - 1]))
-    end--;
-  return text.slice(0, end);
-}
-var isMeasured = (key, value) => TOKEN_COUNT.test(key) && (value === null || typeof value === "number" && COUNT.test(String(value)) || typeof value === "string" && COUNT.test(withoutEndMarks(value)) || !!value && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([name, inner]) => isMeasured(name, inner)));
-var isSensitiveField = (key, value) => isSensitiveKey(key) && !isMeasured(key, value);
 var SENSITIVE_PATH_SEGMENT = /^(reset|verify|verification|confirm|activate|invite|magic|magiclink|token|key|oauth|unsubscribe|password)$/i;
 var PATH_TOKEN_MIN_LENGTH = 12;
 function decodedUrlName(name) {
@@ -247,7 +237,7 @@ function boundedString(value, state, max) {
   return truncated;
 }
 function sanitize(value, state, depth, key) {
-  if (key !== undefined && (isSensitiveField(key, value) || key === "urlRaw")) {
+  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw")) {
     state.redacted = true;
     return REDACTED_VALUE;
   }
@@ -495,8 +485,8 @@ function sanitizeWithReport(value, options = {}) {
 function redactUnnamed(text, isSensitive) {
   return scrubKnownSecrets(text).replace(/\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+[^\s"'&,;}]+/gi, `authorization: ${REDACTED_VALUE}`).replace(/\b(Bearer|Basic)\s+(?=[A-Za-z0-9._~+/=-]{16,})(?=[A-Za-z0-9._~+/=-]*[\d._~+/=-])[A-Za-z0-9._~+/=-]+/gi, (_match, scheme) => `${scheme} ${REDACTED_VALUE}`).replace(/https?:\/\/[^\s<>"']+/gi, (url) => redactUrl(url, isSensitive));
 }
-function redactText(text, isSensitive = isSensitiveField) {
-  return redactUnnamed(text, isSensitive).replace(/(^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g, (match, prefix, key, separator, value) => isSensitive(key, value) ? `${prefix}${key}${separator}${REDACTED_VALUE}` : match);
+function redactText(text, isSensitive = isSensitiveKey) {
+  return redactUnnamed(text, isSensitive).replace(/(^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g, (match, prefix, key, separator) => isSensitive(key) ? `${prefix}${key}${separator}${REDACTED_VALUE}` : match);
 }
 
 // src/verification/build/source.ts

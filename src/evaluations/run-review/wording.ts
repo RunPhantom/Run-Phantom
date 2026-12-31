@@ -39,32 +39,10 @@ export function isRunner(name: string): boolean {
   const all = words(name);
   return all.length === 1 && SHELLS.has(all[0]) || all.some(word => RUNS.has(word)) && all.some(word => RUN_THINGS.has(singular(word)));
 }
-const TRIALS = new Set("test pytest vitest jest lint linter eslint ruff typecheck tsc mypy build compile ci".split(" ")), BESIDE_TRIALS = new Set("run rerun execute exec npm pnpm yarn bun cargo go make unit integration e2e smoke all code project app".split(" "));
-/**
- * `run_tests` and `npm_lint` tell whether the work is good. When they fail, a file that is read afterwards does not make
- * up for it. `test_connection` and `run_speed_test` are other work, so every word of the name has to fit.
- */
-export function isTrial(name: string): boolean {
-  const all = words(name.split(/__|[./:]/).at(-1) || name).map(singular);
-  return all.some(word => TRIALS.has(word)) && all.every(word => TRIALS.has(word) || BESIDE_TRIALS.has(word));
-}
-/** "cd app && npx vitest run src/a.test.ts | tail -5" comes down to "npx vitest run". */
-function taskOf(args: unknown): string[] {
-  const part = (commandIn(args) ?? "").slice(0, 4000).split(/&&|\|\||[;|\n]/).filter(text => text.trim() && !READ_COMMAND.test(text)).at(-1) ?? "";
-  return part.trim().split(/\s+/).filter(word => !/^-|[/.]\w|^\w+=|[<>&]/.test(word)).slice(0, 3);
-}
-/** One program alone, such as `python`, may do anything. */
-export function sameCommand(a: unknown, b: unknown): boolean {
-  const written = commandIn(a)?.trim();
-  if (written && written === commandIn(b)?.trim()) return true;
-  const [short, long] = [taskOf(a), taskOf(b)].sort((one, other) => one.length - other.length);
-  return short.length > 0 && (short.length > 1 || long.length === 1) && short.every((word, index) => word === long[index]);
-}
 const READ_COMMAND = /^\s*(?:\w+=\S* )*(?:cat|ls|head|tail|grep|egrep|rg|find|wc|pwd|cd|test|which|tree|stat|file|du|df|ps|date|whoami|git (?:status|diff|log|show|branch|blame|ls-files|rev-parse)|Get-Content|Get-ChildItem)\b/, CHANGES_FILES = />(?!&)|\s-(?:delete|exec)\b/;
-const commandIn = (args: unknown): string | undefined => typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
 /** Only a single insert surely does more when it runs twice. Anything unclear stays unknown. */
 function effectOfText(args: unknown): ToolWords["effect"] {
-  const text = commandIn(args);
+  const text = typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
   if (!text || text.length > 20_000) return "unknown";
   if (/^\s*insert\s+into\b/i.test(text) && !/\bon conflict\b|\bnot exists\b|\bignore\b/i.test(text)) return "write";
   if (/^\s*(?:select|show|describe|explain)\s/i.test(text)) return "read";

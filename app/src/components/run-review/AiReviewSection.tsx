@@ -137,7 +137,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
 
 export function AiAnswers({ review, stale, onLeave, newTab }: { review: AiReview; stale: boolean; onLeave: () => void; newTab: boolean }) {
   return <div className="run-review-answers">
-    {stale && <p className="run-review-warning">What would be sent has changed since this answer. Ask again for a current one.</p>}
+    {stale && <p className="run-review-warning">This run changed after the model read it. Ask again for a current answer.</p>}
     {review.unconfirmed && <p className="run-review-warning">The model could not be asked a second time, so {review.findings.length === 1 ? "this problem rests" : "these problems rest"} on one answer.</p>}
     {review.findings.length > 0 && <ul className="run-review-findings">{review.findings.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} newTab={newTab} />)}</ul>}
     {review.met.length > 0 && <ul className="run-review-areas" aria-label="Answered yes">{review.met.map(text => <li key={text} data-state="clear"><Check aria-hidden="true" /><p>{text}</p></li>)}</ul>}

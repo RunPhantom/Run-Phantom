@@ -352,13 +352,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
-- **A failed test run stays a failure until it passes.** **Review run** said that
-  a later look at a file made up for a failed test run, build or lint. It no
-  longer does, so a reply that hides such a failure is reported. When the same
-  check runs again and passes, the first failure is only a note, also for a
-  command in a shell.
-- **A rule in a reply is no wrong number.** "Older than 30 days" was compared with
-  a field such as `days: 45` and reported as a number that differs from it.
 - Replay and **Check my fix** start only the command in the `.runphantom/agents.yaml`
   of a registered project. Before, a program on a local port could name a command for
   itself, and Run Phantom ran it later. An agent that already runs still works without
@@ -458,8 +451,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.
-- A model judge also reads a run whose text gives a limit of tokens, such as "Set
-  max_tokens: 4096." Such a run could not be judged before.
 - A click on a run further down the list in **Runs** and **Search** always opens it. The
   first click could jump back to the top of the list instead.
 - A reply that arrives late no longer pulls you back to a page you have left. This

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { ApiError, apiJson, apiJsonOrNull, jsonInit } from "./request";
-import { maskForSummary, PROVIDER_SUMMARY, summaryContent, type ProviderSummaryConsent, type ProviderSummaryResult } from "../../../src/summary-protocol";
-import { quotedQuestion } from "../utils/run-summary";
+import { PROVIDER_SUMMARY, type ProviderSummaryConsent, type ProviderSummaryResult } from "../../../src/summary-protocol";
+import { scrubSecretText } from "../../../src/verification/redaction";
 import type { LiveEvent, Run, Span, SubAgent } from "../utils/types";
 export const SAVED_RUNS_REFRESH_EVENT = "runphantom:saved-runs:updated";
 
@@ -495,20 +495,18 @@ export function savedLocalSummary(event: SavedEvent): string | null {
   return savedSummarySource(event) === "local" && event.summary ? event.summary : null;
 }
 
-/** Exactly what a provider summary sends; shown before the user confirms. Each field is masked before it is cut, because half a key is not recognized. */
+/** Exactly what a provider summary sends, after the same scrub and cap the daemon applies; shown before the user confirms. */
 export function providerSummaryContent(event: SavedEvent): string {
   const max = PROVIDER_SUMMARY.maxFieldChars;
-  const input = event.user_input ? maskForSummary(event.user_input) : null;
-  // The stored summary quotes the start of the request as it was written, so a key can be cut there as well.
-  const steps = event.user_input && input ? savedLocalSummary(event)?.replace(quotedQuestion(event.user_input), () => quotedQuestion(input)) : savedLocalSummary(event);
+  const steps = savedLocalSummary(event);
   const content = [
     `Event: ${event.event_name}`,
     steps ? `Recorded steps: ${steps}` : null,
-    input ? `User: ${input.slice(0, max)}` : null,
-    event.assistant_output ? `Assistant: ${maskForSummary(event.assistant_output).slice(0, max)}` : null,
+    event.user_input ? `User: ${event.user_input.slice(0, max)}` : null,
+    event.assistant_output ? `Assistant: ${event.assistant_output.slice(0, max)}` : null,
     event.signals?.length ? `Signals: ${event.signals.map(s => s.name).join(", ")}` : null,
   ].filter(Boolean).join("\n\n");
-  return summaryContent(content);
+  return scrubSecretText(content).slice(0, PROVIDER_SUMMARY.maxContentChars);
 }
 
 /** Sends the run excerpt to the provider only after the user confirmed in the UI. */
