@@ -61,8 +61,17 @@ export function compileChangeGitFixture() {
       }
     };
     return { directory, executable: (mode: Mode) => executables.get(mode)!, assertClosed,
-      async close(waitMs?: number) { try { await assertClosed(waitMs); } finally { rmSync(directory, { recursive: true, force: true }); } } };
+      async close(waitMs?: number) { try { await assertClosed(waitMs); } finally { await removeWhenFree(directory); } } };
   } catch (error) { rmSync(directory, { recursive: true, force: true }); throw error; }
+}
+
+/** Windows keeps the folder of a program busy for a moment after the program has ended. */
+async function removeWhenFree(directory: string, deadline = performance.now() + 5000) {
+  for (;;) {
+    try { return rmSync(directory, { recursive: true, force: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EBUSY" || performance.now() >= deadline) throw error; }
+    await Bun.sleep(100);
+  }
 }
 
 async function main() {
