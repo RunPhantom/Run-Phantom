@@ -456,16 +456,21 @@ async function validateReplayAgentStartup(
   if (alreadyHealthy) return { config: alreadyHealthy, attemptedStart: false, logPath: replayLogPath(config) ?? undefined };
 
   const started = await spawnReplayCommand(eventName, config), logPath = started?.logPath ?? replayLogPath(config) ?? undefined;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  const startedAt = Date.now();
+  let elsewhere: AgentConfig | undefined;
+  const mayStillAnswer = async () => {
+    if (Date.now() < startedAt + timeoutMs) return true;
+    elsewhere = (await discoverReplayAgents())[normalizeEventName(eventName)];
+    return !elsewhere && Date.now() < startedAt + SLOW_START_MS && (await listStartedAgents(STATE_DIR)).some(agent => agent.pid === started?.pid);
+  };
+  while (await mayStillAnswer()) {
     await new Promise(resolve => setTimeout(resolve, 300));
     const healthy = await findHealthyAgent(eventName, config);
     if (healthy) return { config: healthy, attemptedStart: true, logPath };
   }
 
-  const elsewhere = (await discoverReplayAgents())[normalizeEventName(eventName)];
+  if (started?.pid) await stopStartedAgents(STATE_DIR, started.pid);
   if (elsewhere) {
-    if (started?.pid) await stopStartedAgents(STATE_DIR, started.pid);
     throw new Error(
       `Agent "${eventName}" answers at ${elsewhere.url}, but its /health names another folder.\n` +
         `  /health: ${elsewhere.cwd}\n` +
@@ -474,7 +479,7 @@ async function validateReplayAgentStartup(
     );
   }
   throw new Error(
-    `Agent "${eventName}" in ${config.configPath ?? "agents.yaml"} did not become healthy within ${Math.round(timeoutMs / 1000)}s.\n` +
+    `Agent "${eventName}" in ${config.configPath ?? "agents.yaml"} did not become healthy within ${Math.round((Date.now() - startedAt) / 1000)}s.\n` +
       `  command: ${config.command}\n` +
       `  cwd: ${config.cwd}\n` +
       (logPath ? `  log: ${logPath}\n` : "") +

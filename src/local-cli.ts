@@ -9,7 +9,7 @@ import { RUNPHANTOM_BIND_HOST } from "./local-access";
 import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { stopRunPhantomStartup } from "./runphantom-startup";
-import { registerReplayProject } from "./agents-config";
+import { registerReplayProject, setActiveDaemonPort } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
 import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon, type RecordedDaemon } from "./daemon-process";
@@ -764,6 +764,7 @@ USAGE
         }
       }
       try {
+        setActiveDaemonPort((await selectConfiguredRunPhantomPort()).port);
         const result = await registerReplayProject(cwd);
         console.log("Registered replay project:");
         console.log(`  path: ${result.cwd}`);

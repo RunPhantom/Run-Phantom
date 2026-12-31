@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -100,3 +100,34 @@ describe("CLI dispatch compatibility", () => {
     expect(result.stdout).toContain("Exact daemon port (default: 5947).");
   }, CLI_TEST_TIMEOUT_MS);
 });
+
+/** Takes a free port of the replay range, and answers /health after a while. */
+const REPLAY_AGENT = `import { writeFileSync } from "node:fs";
+const { AFTER, FOLDER } = JSON.parse(await Bun.file("agent.json").text());
+writeFileSync("started.json", JSON.stringify({ pid: process.pid, traces: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }));
+await Bun.sleep(AFTER);
+for (let port = 61044; port >= 61020; port--) try { Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json({ ok: true, eventName: FOLDER.name, port, cwd: FOLDER.cwd ?? process.cwd(), command: "bun agent.ts" }) }); break; } catch {}
+`;
+test("replay register waits for a slow agent, tells it this port, and ends an agent that it refuses", async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "runphantom-register-"))), started: number[] = [];
+  const register = async (name: string, port: number, after: number, cwd?: string) => {
+    const folder = path.join(home, name); mkdirSync(path.join(folder, ".runphantom"), { recursive: true });
+    writeFileSync(path.join(folder, "agent.ts"), REPLAY_AGENT); writeFileSync(path.join(folder, "agent.json"), JSON.stringify({ AFTER: after, FOLDER: { name, cwd } }));
+    writeFileSync(path.join(folder, ".runphantom", "agents.yaml"), `${name}:\n  cwd: ${JSON.stringify(folder)}\n  command: bun agent.ts\n`);
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RUNPHANTOM|OTEL)_/.test(key)));
+    const child = Bun.spawn([process.execPath, path.join(root, "src/index.ts"), "replay", "register", `--cwd=${folder}`], { env: { ...inherited, HOME: home, USERPROFILE: home, RUNPHANTOM_PORT: String(port) }, stdout: "pipe", stderr: "pipe" });
+    const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    const agent = existsSync(path.join(folder, "started.json")) ? JSON.parse(readFileSync(path.join(folder, "started.json"), "utf8")) as { pid: number; traces: string } : null;
+    if (agent) started.push(agent.pid);
+    return { code, error, agent };
+  };
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const [first, second] = [0, 0].map(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })), ports = [first.port!, second.port!];
+  await Promise.all([first.stop(true), second.stop(true)]);
+  try {
+    const [slow, wrong] = await Promise.all([register(`slow-${process.pid}`, ports[0], 11_000), register(`wrong-${process.pid}`, ports[1], 0, "/somewhere/else")]);
+    expect(slow.code, slow.error).toBe(0);
+    expect(slow.agent!.traces).toContain(`:${ports[0]}/v1/traces`); expect(alive(slow.agent!.pid)).toBe(true);
+    expect(wrong.code).toBe(1); expect(wrong.error).toContain("/health: /somewhere/else"); expect(alive(wrong.agent!.pid)).toBe(false);
+  } finally { for (const pid of started) if (alive(pid)) process.kill(pid); rmSync(home, { recursive: true, force: true }); }
+}, 60_000);

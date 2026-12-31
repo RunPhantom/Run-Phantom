@@ -367,6 +367,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   sure, it says so and ends with an error instead of **not running**.
 - `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`
   on macOS. When `/health` names another folder, the error shows both.
+  It waits for a slow agent, uses the port of `RUNPHANTOM_PORT`, and ends an agent that
+  it could not register.
 - **Check my fix** finds the trace of a replay server that was built from the guide,
   on every port. Run Phantom gives the server its trace address in the variables that
   the guide and the snippets read. A replay without a trace leaves no empty failed run.
