@@ -1,4 +1,4 @@
-import { REVIEW_LIMITS as L, type ReviewDraft, type ReviewItem, type ReviewMutation } from "../../../../src/review-queues/protocol";
+import { REVIEW_LIMITS as L, type ReviewDraft, type ReviewField, type ReviewItem, type ReviewMutation, type ReviewSchema } from "../../../../src/review-queues/protocol";
 import { ReviewRequestError, type ReviewQueuesClient } from "./client";
 interface ReviewAcknowledgment {
   id: string; queueId: string; revision: number; state: ReviewItem["state"];
@@ -113,6 +113,15 @@ export class ReviewDrafts {
   }
   discard(id: string): void { const entry = this.entries.get(id); if (entry?.busy) throw new Error("Wait for the save acknowledgment before discarding."); clearTimeout(entry?.timer); this.entries.delete(id); this.changed(); }
   dispose(): void { for (const entry of this.entries.values()) clearTimeout(entry.timer); }
+}
+export interface TargetProblem { key: string; message: string }
+/** What still stops an approval, with the field to go to. The server refuses the same drafts without naming the field. */
+export function targetProblem({ fields }: ReviewSchema, { target }: ReviewDraft): TargetProblem | null {
+  const blank = (field: ReviewField) => target[field.key] === undefined || target[field.key] === "";
+  const field = fields.find(item => item.required && blank(item)) ?? (fields.every(blank) ? fields[0] : undefined);
+  if (field) return { key: field.key, message: `${field.type === "string" || field.type === "number" ? "Fill in" : "Choose a value for"} “${field.label}” before you approve.` };
+  const outside = fields.find(({ key, minimum, maximum }) => { const value = target[key]; return typeof value === "number" && (value < (minimum ?? value) || value > (maximum ?? value)); });
+  return outside ? { key: outside.key, message: `“${outside.label}” must be ${[outside.minimum !== undefined && `at least ${outside.minimum}`, outside.maximum !== undefined && `at most ${outside.maximum}`].filter(Boolean).join(" and ")}.` } : null;
 }
 export function allowsReviewShortcut(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.isComposing || (!event.metaKey && !event.ctrlKey)) return false;

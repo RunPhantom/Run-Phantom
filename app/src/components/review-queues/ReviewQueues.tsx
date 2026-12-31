@@ -22,8 +22,11 @@ import { Field } from "./fields";
 import { evaluationsApi, type Dataset } from "../../api/evaluations";
 import { createDatasetOnce } from "../evaluations/case-save";
 import { reviewQueuesApi as api, ReviewRequestError, type ReviewQueue, type ReviewCounts, type ReviewItem, type ReviewDraft, type ReviewSchema, type PromotionReceipt, type ReviewPage } from "./client";
-import { ReviewDrafts, allowsReviewShortcut } from "./drafts";
+import { ReviewDrafts, allowsReviewShortcut, targetProblem, type TargetProblem } from "./drafts";
 import { ReviewTargetEditor, reviewTextarea } from "./ReviewTargetEditor";
+import { useRunDetail } from "../../hooks/use-runs";
+import { runPath, traceSpanPath } from "../../utils/navigation";
+import { failureSentence } from "../run-detail/trace-model";
 import { QueueSchemaEditor, defaultQueueSchema } from "./QueueSchemaEditor";
 import type { ReviewCursor, PromotionRequest } from "../../../../src/review-queues/protocol";
 const panel = "rp-fade-rise min-w-0 rounded-lg border border-rp-line bg-rp-surface p-5 sm:p-6";
@@ -160,6 +163,12 @@ function ReviewQueuesEmptyState({ onCreate }: { onCreate: () => void }) {
   </section>;
 }
 
+/** The words of the run page. Nothing is shown for a run without a failed step. */
+function FailedStep({ runId, onOpen }: { runId: string; onOpen: () => void }) {
+  const run = useRunDetail(runId).data, failure = run && failureSentence(run.spans, runStatus(run.run).status === "failed" ? "failed" : "other");
+  return failure && <p className="mt-3 break-words text-[13px] leading-5 text-rp-ink">{failure.text} <Link className="font-medium text-rp-blue underline underline-offset-4" to={traceSpanPath("/runs", runId, failure.spanId)} onClick={onOpen}>Open this step</Link></p>;
+}
+
 function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; /** The item was asked for, so the page goes to it. */ showItem: boolean; onDirty: (count: number, inFlight: number, adding: boolean, notAdded: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
   const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>(() => placeOf(queue.id)?.cursor ?? { limit: 50 });
   const [history, setHistory] = useState<ReviewCursor[]>(() => placeOf(queue.id)?.history ?? []), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
@@ -201,7 +210,9 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
   useEffect(() => { if (shown.current || !item) return; shown.current = true; itemHead.current?.scrollIntoView({ block: "start" }); itemHead.current?.focus({ preventScroll: true }); }, [item]);
   const datasetName = newDataset ?? `${item?.source.runName ?? queue.name} cases`.slice(0, MAX_DATASET_NAME);
   const perform = useCallback(async (action: () => Promise<void>) => { notAdded.current = 0; setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
-  const approve = useCallback(async () => { if (!item) return; await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, state, perform, onChanged]);
+  const [problem, setProblem] = useState<TargetProblem | null>(null);
+  useEffect(() => setProblem(null), [centerId]);
+  const approve = useCallback(async () => { if (!item || !draft) return; const missing = targetProblem(queue.schema, draft); setProblem(missing); if (missing) { setError(""); return; } await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, draft, queue.schema, state, perform, onChanged]);
   const turnPage = useCallback((direction: -1 | 1) => {
     if (direction < 0 && history.length) { setCursor(history[history.length - 1]!); setHistory(prior => prior.slice(0, -1)); }
     else if (direction > 0 && page?.nextCursor) { setHistory(prior => [...prior, cursor].slice(-20)); setCursor({ limit: 50, ...page.nextCursor }); }
@@ -221,7 +232,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     const focused = document.activeElement;
     if (centerId && focused?.matches("[data-review-item]") && !focused.matches('[aria-current="true"]')) document.querySelector<HTMLElement>('[data-review-item][aria-current="true"]')?.focus({ preventScroll: true });
   }, [centerId]);
-  const edit = (next: ReviewDraft) => { if (!item) return; notAdded.current = 0; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
+  const edit = (next: ReviewDraft) => { if (!item) return; notAdded.current = 0; try { state.edit(item, next); setError(""); setNotice(""); setProblem(null); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
   const choose = async (id: string) => { if (busy) return; notAdded.current = 0; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
   const disabled = busy || !!pending?.approving || item?.state !== "draft";
@@ -267,6 +278,12 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
   };
   const rate = (choice: "pass" | "fail") => { if (draft && verdict) edit({ ...draft, target: { ...draft.target, [verdict.key]: verdict[choice] } }); };
   const hasItem = () => !!item && !busy;
+  /** Back must return to this item. The address is changed in place, because a navigation would start the page again. */
+  const rememberPlace = () => {
+    if (!item) return;
+    const place: Place = { queueId: queue.id, cursor, history };
+    window.history.replaceState({ ...window.history.state, reviewPlace: place }, "", `/review-queues?${new URLSearchParams({ queueId: queue.id, itemId: item.id })}`);
+  };
   useRegisterShortcuts([
     { id: "review:next", keys: "j", scope: "Review queue", description: "Next item", when: () => !!centerId && !busy, handler: () => void step(1).catch(failure => setError(errorText(failure))) },
     { id: "review:previous", keys: "k", scope: "Review queue", description: "Previous item", when: () => !!centerId && !busy, handler: () => void step(-1).catch(failure => setError(errorText(failure))) },
@@ -277,10 +294,8 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     ] : []),
     { id: "review:open-run", keys: "o", scope: "Review queue", description: "Open the captured run", when: hasItem, handler: () => {
       if (!item) return;
-      // Back must return to this item. The address is changed in place, because a navigation would start the page again.
-      const place: Place = { queueId: queue.id, cursor, history };
-      window.history.replaceState({ ...window.history.state, reviewPlace: place }, "", `/review-queues?${new URLSearchParams({ queueId: queue.id, itemId: item.id })}`);
-      navigate(`/runs/${encodeURIComponent(item.source.runId)}`);
+      rememberPlace();
+      navigate(runPath(item.source.runId));
     } },
     { id: "review:approve", keys: "mod+enter", scope: "Review queue", description: "Approve this item, when no text box is in use" },
   ], [verdict?.key]);
@@ -297,7 +312,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     <ReviewIntake queueId={queue.id} busy={busy} onStored={stored} />
     <FailurePicker busy={busy} onAdd={runs => void addFailures(runs)} />
     </section>
-    {error && <p role="alert" className={`${alertBox} max-h-60 overflow-auto whitespace-pre-line`}>{error}</p>}
+    {error && ![...state.entries.values()].some(value => value.error === error) && <p role="alert" className={`${alertBox} max-h-60 overflow-auto whitespace-pre-line`}>{error}</p>}
     <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}${notice ? ` · ${notice}` : ""}` : notice || "All changes saved"}</p>
     {!!state.entries.size && <section aria-label="Unsaved drafts" className={`${panel} space-y-3`}>
     <h2 className="text-sm font-semibold">Unsaved drafts</h2>{[...state.entries].map(([id, value]) => <div key={id} className="flex flex-wrap items-center gap-2 text-xs">
@@ -330,9 +345,9 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     </div>
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
     <section className={panel} aria-label="Captured run">
-    <h2 className={heading}>Captured run</h2>
+    <div className="flex items-center justify-between gap-3"><h2 className={heading}>Captured run</h2><Button asChild variant="outline" size="sm" className="max-md:min-h-11"><Link to={runPath(item.source.runId)} onClick={rememberPlace}>Open run</Link></Button></div>
     <p className="mt-2 break-all text-xs text-rp-ink-muted">{item.source.runName} · <span className="rp-meta">{item.source.runId}</span></p>
-    <p className="mt-1 break-all text-xs text-rp-ink-muted">Response <span className="rp-meta">{item.source.resolvedOutputSpanId ?? "unavailable"}</span></p>{(!item.source.complete || item.source.redacted || item.source.truncated) && <p role="status" className="mt-3 rounded-md border border-rp-warning-border bg-rp-warning-soft px-3 py-2 text-xs leading-5 text-rp-warning">Source evidence is incomplete, redacted or truncated. The expected values are the ones you enter.</p>}<h3 className={evidenceLabel}>Captured input</h3>
+    <p className="mt-1 break-all text-xs text-rp-ink-muted">Response <span className="rp-meta">{item.source.resolvedOutputSpanId ?? "unavailable"}</span></p>{(!item.source.complete || item.source.redacted || item.source.truncated) && <p role="status" className="mt-3 rounded-md border border-rp-warning-border bg-rp-warning-soft px-3 py-2 text-xs leading-5 text-rp-warning">Source evidence is incomplete, redacted or truncated. The expected values are the ones you enter.</p>}<FailedStep runId={item.source.runId} onOpen={rememberPlace} /><h3 className={evidenceLabel}>Captured input</h3>
     <pre className={`${evidenceWell} max-h-48`}>{item.source.input ?? "Input unavailable"}</pre>
     <h3 className={evidenceLabel}>Captured response</h3>
     <pre className={`${evidenceWell} max-h-80`}>{item.source.output ?? "Response unavailable"}</pre>{item.source.warnings.length > 0 && <ul className="mt-3 list-inside list-disc text-xs text-rp-ink-muted">{item.source.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}</section>
@@ -342,7 +357,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     <Field label="Case name">
     <Input disabled={disabled} maxLength={128} value={draft.name} onChange={event => edit({ ...draft,name:event.target.value })} />
     </Field>
-    <ReviewTargetEditor schema={queue.schema} draft={draft} disabled={disabled} onChange={edit} />
+    <ReviewTargetEditor schema={queue.schema} draft={draft} disabled={disabled} problem={problem} onChange={edit} />
     <Field label="Reference input (optional)">
     <textarea disabled={disabled} className={reviewTextarea} maxLength={4096} value={draft.input ?? ""} onChange={event => edit({ ...draft,input:event.target.value || null })} />
     </Field>
