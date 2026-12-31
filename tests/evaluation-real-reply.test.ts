@@ -49,14 +49,18 @@ describe("a run whose last model call asked for a tool", () => {
 
 describe("a reply that the capture cut", () => {
   const cut = messages(says(LONG)).slice(0, 110), whole = messages(says(LONG));
-  test("decides no check of the reply and is not shown to a judge", () => {
+  test("decides no check of the reply, and a judge is told that it is only the start", () => {
     const start = LONG.slice(0, 80), raw = JSON.stringify({ choices: [{ message: { role: "assistant", content: LONG }, finish_reason: "stop" }] }).slice(0, 110);
     const inference = (output: string | null) => [root(output), span("chat", "LLM_GENERATION", { "openinference.span.kind": "LLM", "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": start, "output.value": raw })];
-    for (const captured of [capture(root(), chat(cut)), capture(...inference(null)), capture(...inference(start)), capture(root(start), chat(whole)), capture(root(`${LONG.slice(0, 60)}...`), chat(whole)), capture(root(`${LONG.slice(0, 60)}…`), chat(whole))]) {
+    for (const [index, captured] of [capture(root(), chat(cut)), capture(...inference(null)), capture(...inference(start)), capture(root(start), chat(whole)), capture(root(`${LONG.slice(0, 60)}...`), chat(whole)), capture(root(`${LONG.slice(0, 60)}…`), chat(whole))].entries()) {
       expect(captured.output).toMatchObject({ doubt: "cut", complete: false });
       expect(all(captured, REPLY)).toEqual(open(REPLY));
       expect(evaluateRule(without, captured).reason).toContain("The captured reply was cut");
-      expect(judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT).gap).toContain("was cut");
+      const evidence = judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT);
+      // The first three hold JSON that was cut, and nobody knows what its lost part held.
+      if (index < 3) { expect(evidence.gap).toContain("could not make sure"); continue; }
+      if (evidence.gap !== null) throw new Error(evidence.gap);
+      expect(evidence.record.notRecorded).toContain("Only the start of the reply was recorded."); expect(evidence.missing?.reason).toContain("was cut");
     }
   });
   test("is cut as well after a comma, and broken JSON of the model stays a failure", () => {

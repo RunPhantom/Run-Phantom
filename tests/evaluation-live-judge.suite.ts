@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { evaluateRubric } from "../src/evaluations/judge";
 import type { LiveJudging, Rule } from "../src/evaluations/protocol";
 import type { StandingCheckView, StandingPreview } from "../src/evaluations/standing-protocol";
-import { agentRoot, LiveDaemon, root, runId, totals } from "./helpers/evaluation-w3-f";
+import { openai } from "./helpers/evaluation-w3-b";
+import { agentRoot, LiveDaemon, modelCall, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
 
 const NONE = { pass: 0, fail: 0, inconclusive: 0, missed: 0, waiting: 0, notFinished: 0 };
 const api = "/api/evaluations/standing-checks";
@@ -65,6 +66,36 @@ test("nobody pays for a run that another check already failed, or that did not f
   await judged(id);
   expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1, inconclusive: 1, notFinished: 1 });
   expect(requests).toEqual([]);
+});
+
+const written: Rule = { ...polite, model: "gpt-6-luna", threshold: 1, evidence: { toolPath: true, toolResults: true }, requirements: [{ id: "policy", text: "The policy was read before the refund." }] };
+test("a run that broke off is asked about, although no other check can pass it, and only a failure stands", async () => {
+  let met = "no";
+  live.judge = (rule, snapshot, input, options) => evaluateRubric(rule, snapshot, input, { ...options, fetch: (async (_url: unknown, init: RequestInit) => { requests.push(String(init.body)); return openai([{ id: "R1", note: "n", step: 0, met }]); }) as typeof fetch });
+  await live.restart();
+  const { id } = await create([{ kind: "output", operation: "notContains", value: "cannot" }, written], everyRun);
+  const crash = () => [root("support-agent", { error: "Out of memory", attributes: agentRoot("support-agent", null) }), { id: "refund", parent: "root", at: 2, attributes: tool("issue_refund") }];
+  await live.ingest("broken", crash()); live.pass(2_000); await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1 }); expect(requests).toHaveLength(1); expect(requests[0]).toContain("the run ended with an error"); expect((await live.trend(id)).judging).toMatchObject({ calls: 1 });
+  met = "yes"; await live.ingest("liked", crash()); live.pass(2_000); await judged(id);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1, inconclusive: 1 });
+  // The same run once more is not paid for again.
+  await live.ingest("liked", crash()); live.pass(2_000); await judged(id); expect(requests).toHaveLength(2);
+});
+test("a password in arguments that are too long to keep never leaves, also when the reply repeats it", async () => {
+  live.judge = (rule, snapshot, input, options) => evaluateRubric(rule, snapshot, input, { ...options, fetch: (async (_url: unknown, init: RequestInit) => { requests.push(String(init.body)); return openai([{ id: "R1", note: "n", step: 0, met: "yes" }]); }) as typeof fetch });
+  await live.restart(); const { id } = await create([written], everyRun);
+  const login = (args: object, reply: string) => [root("support-agent", { attributes: agentRoot("support-agent", reply) }), { id: "login", parent: "root", at: 2, attributes: { ...tool("login"), "ai.toolCall.args": JSON.stringify(args) } }, { ...modelCall, at: 20 }];
+  const note = "The customer wrote again. ".repeat(420);
+  await live.ingest("leaky", login({ password: "hunter2-blue", note }, "Signed in with hunter2-blue.")); live.pass(2_000); await judged(id);
+  expect(requests).toEqual([]); expect(totals(await live.trend(id))).toEqual({ ...NONE, inconclusive: 1 });
+  await live.ingest("clean", login({ user: "mira", note }, "Signed in.")); live.pass(2_000); await judged(id);
+  expect(requests).toHaveLength(1); expect(requests[0]).toContain("The arguments of login in step 2 were shortened.");
+});
+test("a model that likes a run that failed cannot make it pass", async () => {
+  const { id } = await create([polite], everyRun);
+  await live.ingest("failed", [root("support-agent", { error: "Out of memory" })]); live.pass(2_000); await judged(id);
+  expect(requests).toHaveLength(1); expect(totals(await live.trend(id))).toEqual({ ...NONE, inconclusive: 1 });
 });
 
 test("only the chosen share is asked about, the same runs every time, and the others are in no number", async () => {

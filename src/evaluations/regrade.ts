@@ -108,6 +108,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
 
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
   let calls = 0, cost: number | null = 0, ceiling: number | null = 0;
+  const cannotPass: RegradePlan["judge"]["cannotPass"] = [];
   const targets = new Map<string, RegradePlan["judge"]["targets"][number]>();
   const receives = (rule: Rule) => {
     if (rule.kind !== "rubric") return;
@@ -135,6 +136,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
         cost = cost === null || known === null ? null : cost + known;
         // The same request as a real call, so a limit made from this covers every one of them. A check that sends nothing costs nothing.
         const most = planCheck(rule, { ...saved, case: item, inputMatch: "match" });
+        if (most.gap === null && most.missing) cannotPass.push({ caseId: item.id, caseName: item.name, check: index, reason: most.missing });
         ceiling = ceiling === null || most.gap === null && most.ceiling === null ? null : ceiling + (most.gap === null ? most.ceiling! : 0);
       });
     }
@@ -150,7 +152,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0, maximumCostUsd: ceiling === null ? null : ceiling / 1_000_000, targets: [...targets.values()] } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0, maximumCostUsd: ceiling === null ? null : ceiling / 1_000_000, targets: [...targets.values()], cannotPass } } };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {

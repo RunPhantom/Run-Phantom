@@ -8,6 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { useReturnFocus } from "../ui/confirm-dialog";
 import { Field } from "./field";
+import { CannotPass } from "./JudgeConsentPanel";
 import { ceilUsd, judgeConsentText, promptJudgeText, tooManyCalls, usd } from "./judge-text";
 import { message } from "./outcome";
 
@@ -58,7 +59,8 @@ export function RegradeDialog({ experiment, mode, onClose, onStarted }: { experi
           {line("Input changed, will show as could not check", inputs)}{line("Needs a new run, will show as could not check", waiting)}
           {!changed.length && !added.length && !data.removedCases.length && !inputs.length && !waiting.length && <li>{plural(data.cases.length, "case")}, all with usable saved evidence.</li>}</ul>
           {reasons.map(reason => reason && <p key={reason} className="evaluation-meta">{reason}</p>)}
-          {!!calls && <JudgeLimit calls={calls} targets={data.judge.targets} promptRun={experiment.origin === "promptRun"} estimate={data.judge.estimatedCostUsd} maximum={data.judge.maximumCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
+          {!!calls && <JudgeLimit calls={calls} targets={data.judge.targets} promptRun={experiment.origin === "promptRun"} estimate={data.judge.estimatedCostUsd} maximum={data.judge.maximumCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}
+          <CannotPass checks={data.judge.cannotPass} /></>}
         {error && <p role="alert" className="text-rp-danger">{error}</p>}
         {!!calls && !consent && <p id={reasonId} className="evaluation-hint">{isPriced(data!.judge.targets) ? "Set a limit up to $5 and tick the box to continue." : "Tick the box to continue."}</p>}
       </div>

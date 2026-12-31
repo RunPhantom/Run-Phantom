@@ -7,12 +7,13 @@ import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
-import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
+import { agentModelCalls, asksOnlyForOutput, modelCallsOf, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
 import { countedCalls } from "../stats/run-facts";
 import { recordedBy, repeatedModelCalls, responseIdOf } from "../pricing/repeated-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
+import { saidBeforeEnd } from "./ending-words";
 import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { finishReasons } from "./run-review/conversation";
 import { askedCalls, asksFor, framedInput, handoffTool, readGraphSteps } from "./framework-tools";
@@ -26,7 +27,8 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { recordedEnd } from "../step-time";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
-import { addLongResults, addSnapshotExtras, type CapturedSpan } from "./snapshot-extras";
+import { holdsNothingHidden } from "./hidden-values";
+import { addLongResults, addSnapshotExtras, withoutLongResults, type CapturedSpan } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
 import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
@@ -350,7 +352,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
     && ancestry.get(view.row.id)!.every((ancestor) => ancestor.attrsAvailable));
 
-  let selected: SpanView | undefined;
+  let selected: SpanView | undefined, isUnclear = false;
   let source: Snapshot["output"]["source"] = "unavailable", overtaken: SpanView | undefined;
   if (outputSpanId !== undefined) {
     selected = byId.get(parseId(outputSpanId));
@@ -377,10 +379,10 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
       if (terminal.length === 1 && terminal[0].output !== null) {
         const author = (isGraph ? authorInGraph : authorOf)(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
         if (author) { selected = author; source = "terminalGeneration"; }
-        else warn("The result of the run does not show which model call wrote the reply. Choose the response step.");
+        else { isUnclear = true; warn("The result of the run does not show which model call wrote the reply. Choose the response step."); }
       }
-      else warn("It is not clear which step holds the reply of the agent. Choose the response step.");
-    } else warn("Details of some steps are missing, so it is not clear which model call belongs to the main agent. Choose the response step.");
+      else { isUnclear = leaves.filter((view) => view.output !== null).length > 1; warn("It is not clear which step holds the reply of the agent. Choose the response step."); }
+    } else { isUnclear = true; warn("Details of some steps are missing, so it is not clear which model call belongs to the main agent. Choose the response step."); }
   }
   const safeOutput = sanitizeSnapshotText(selected?.output);
   redacted ||= safeOutput.redacted; truncated ||= safeOutput.truncated;
@@ -556,11 +558,18 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   // Either agent can have had the last word, so both have to have finished.
   const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
+  // Only a run with a gap keeps these two, so a complete one is saved as before.
+  const otherReplies = source === "terminalGeneration" || !selected ? (innerAgent ? [innerAgent] : agentRoots).filter((view) => view.row.unavailable?.output || !!view.output?.trim() && view.output.trim() !== selected?.output?.trim()) : [];
+  const elsewhere = complete && ending === "finished" && selected ? undefined : otherReplies.some((view) => !view.complete) ? "unended" as const : otherReplies.length || !selected && (isUnclear || isGraph && replyAround(views, ancestry).value !== null) ? "unclear" as const : undefined;
+  const isBeforeEnd = source === "terminalGeneration" && (!!elsewhere || saidBeforeEnd(ending));
+  // Words after the last tool are what the agent answered, even if the run then broke.
+  const isLast = isBeforeEnd && !!safeOutput.value?.trim() && !elsewhere && ending !== "unanswered" && !modelCallsOf(requests).find(({ span }) => span.id === selected!.row.id)?.asked.length && !/^(?:tool|function)/i.test(finishReasons(selected!.attrs).at(-1) ?? "")
+    && toolRows.every((view) => view.started !== null && view.started < selected!.started!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
-      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric([...counted], "inputTokens"), outputTokens: metric([...counted], "outputTokens"), totalTokens: metric([...counted], "totalTokens"),
+      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}), ...(isLast ? { lastWords: true as const } : isBeforeEnd ? { at: selected!.started! } : {}), ...(elsewhere ? { elsewhere } : {}) },
+    tools, toolsComplete, ...(tools.length < toolRows.length && (missing || crowded) ? { toolsCut: true as const } : {}), ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric([...counted], "inputTokens"), outputTokens: metric([...counted], "outputTokens"), totalTokens: metric([...counted], "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd, ...(costEstimated ? { costEstimated: true as const } : {}), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
@@ -587,7 +596,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   }
   while (size > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
-    if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; }
+    if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; if (snapshot.metrics.toolCalls === null) snapshot.toolsCut = true; }
     else snapshot.models.pop();
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
     size = bytes(JSON.stringify(snapshot));
@@ -609,5 +618,16 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
     if (definitions) snapshot.agentDefinitions = definitions;
   }
   addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
-  return addLongResults(snapshot, steps, sanitizeSnapshotText);
+  addLongResults(snapshot, steps, sanitizeSnapshotText);
+  const isWhole = snapshot.complete && snapshot.toolsComplete && snapshot.output.complete && snapshot.output.at === undefined && snapshot.tools.every((tool) => tool.arguments?.status === "available" && tool.result?.status === "available");
+  if (!isWhole && holdsNothingHidden(captured, selected?.row.id ?? null)) {
+    snapshot.nothingHidden = true;
+    // The exporter can keep the text of a model without its request for a tool, so a tool that began later tells as well. One inside the call can have run before the text.
+    if (source === "terminalGeneration" && !snapshot.output.lastWords && toolRows.some((view) => !(view.started! < selected!.started!) && !ancestry.get(view.row.id)!.includes(selected!))) snapshot.output.at = selected!.started!;
+    if (bytes(JSON.stringify(withoutLongResults(snapshot))) > L.MAX_SNAPSHOT || bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT_WITH_RESULTS) {
+      delete snapshot.nothingHidden;
+      if (!isBeforeEnd) delete snapshot.output.at;
+    }
+  }
+  return snapshot;
 }

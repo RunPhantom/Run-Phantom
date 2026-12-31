@@ -6,7 +6,7 @@ import { freezeExecution } from "../../src/evaluations/executor";
 import { evaluateRubric } from "../../src/evaluations/judge";
 import { loadSnapshot } from "../../src/evaluations/loader";
 import { previewMonitor } from "../../src/evaluations/monitor";
-import type { Rule } from "../../src/evaluations/protocol";
+import type { Rule, Snapshot } from "../../src/evaluations/protocol";
 import { releaseReport } from "../../src/evaluations/release-report";
 import { createEvaluationReport, evaluationReportJUnit } from "../../src/evaluations/report";
 import { createEvaluationService, type EvaluationService } from "../../src/evaluations/service";
@@ -24,6 +24,12 @@ export function withoutAdditions<T>(value: T): T {
   }
   for (const key of Object.keys(kept)) kept[key] = withoutAdditions(kept[key]);
   return kept as T;
+}
+
+/** The one new field of the run with more tool arguments than fit. Only its digest was saved, so nothing else can leave the field out. */
+function withoutMark({ nothingHidden, ...snapshot }: Snapshot): Omit<Snapshot, "nothingHidden"> {
+  if (nothingHidden !== true || !snapshot.tools.some(tool => tool.arguments?.status === "truncated")) throw new Error("Only a run that lost arguments may have the mark");
+  return snapshot;
 }
 
 /** Results of the build before the third evaluation wave. Never regenerate it from a later build. */
@@ -108,7 +114,7 @@ export async function buildFrozenResults() {
   try {
     seedRuns();
     const snapshots = Object.fromEntries(["baseline", "candidate", "plain", "unfinished", "withheld", "oversized", "requested"]
-      .map(id => { const snapshot = withoutAdditions(loadSnapshot(id)); return [id, { digest: sha(JSON.stringify(snapshot)), ...(id === "oversized" ? {} : { snapshot }) }]; }));
+      .map(id => { const snapshot = withoutAdditions(loadSnapshot(id)); return [id, id === "oversized" ? { digest: sha(JSON.stringify(withoutMark(snapshot))) } : { digest: sha(JSON.stringify(snapshot)), snapshot }]; }));
     const created = service.createDataset({ name: "Refunds" });
     const revision = service.updateDataset(created.datasetId, { expectedVersion: 1, cases });
     const start = (name: string, refund: string, hello: string) => service.start({ datasetId: revision.datasetId, name, allowModelJudges: true,

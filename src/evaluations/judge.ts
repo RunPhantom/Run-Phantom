@@ -2,10 +2,11 @@ import { isThinkingBlock } from "../prompts/comparison-types";
 import { getEffectiveSecret } from "../secret-store";
 import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { earlierMessages, judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
+import { earlierMessages, judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeEvidence, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { emptyReplyGap } from "./empty-reply";
+import { NOTHING_BROKEN } from "./ending-words";
 import { createHash } from "node:crypto";
 import { EvaluationError } from "./validation-primitives";
 import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type DatasetCase, type RubricRule, type Rule, type RuleResult, type Snapshot } from "./protocol";
@@ -248,14 +249,22 @@ export function named(label: string, texts: readonly string[]): string {
   const shown = texts.slice(0, MAX_NAMED).map(text => text.replace(/\.$/, "")).map(text => `“${[...text].length > MAX_NAMED_TEXT ? `${[...text].slice(0, MAX_NAMED_TEXT - 1).join("")}…` : text}”`), more = texts.length - shown.length;
   return ` ${label}: ${shown.join(", ")}${more ? ` and ${more} more` : ""}.`;
 }
-/** Names the requirements only. The judge's own words stay in the notes, which never reach a report. */
-export function requirementsVerdict(answers: readonly Answer[], systemPrompt: boolean, requirements: ReadonlyArray<{ id: string; text: string }>): Pick<RuleResult, "status" | "score" | "reason"> {
+const MAX_GAP = 240, INCOMPLETE = "Part of this run was not recorded.";
+/** Names the requirements only. The judge's own words stay in the notes, which never reach a report. With a part of the run missing, only a failure stands. */
+export function requirementsVerdict(answers: readonly Answer[], systemPrompt: boolean, requirements: ReadonlyArray<{ id: string; text: string }>, missing?: Extract<JudgeEvidence, { gap: null }>["missing"]): Pick<RuleResult, "status" | "score" | "reason"> {
   const written = new Map(requirements.map(item => [item.id, item.text])), texts = (met: Answer["met"]) => answers.filter(answer => answer.met === met).map(answer => written.get(answer.id) ?? answer.id);
   const broken = texts("no"), unknown = texts("unknown"), met = answers.length - broken.length - unknown.length;
   const status = broken.length ? "fail" : unknown.length ? "inconclusive" : "pass";
   const list = named("Not met", broken) + named("Cannot tell", unknown);
   const parts = [answers.length === 1 ? status === "pass" ? "Met." : status === "fail" ? "Not met." : "The judge could not tell."
     : `${met} of ${answers.length} requirements met.${Buffer.byteLength(list) <= MAX_NAMED_BYTES ? list : `${broken.length ? ` Not met: ${broken.length}.` : ""}${unknown.length ? ` Cannot tell: ${unknown.length}.` : ""}`}`];
+  if (missing) {
+    // A requirement that seems met can still be broken in the part that is missing, so nothing here counts it.
+    const without = systemPrompt ? "" : ` ${NO_SYSTEM_PROMPT}`;
+    if (status !== "fail") return { status: "inconclusive", score: null, reason: `${shorten(missing.reason, MAX_GAP)} ${INCOMPLETE} It cannot pass a check. ${NOTHING_BROKEN}` };
+    const reason = `${answers.length === 1 ? "Not met." : named("Not met", broken).trim()}${without}`, noted = `${reason} ${INCOMPLETE}`;
+    return { status, score: broken.length === answers.length ? 0 : null, reason: noted.length <= L.MAX_REASON ? noted : reason };
+  }
   return { status, score: status === "inconclusive" ? null : met / answers.length, reason: [...parts, ...(systemPrompt ? [] : [NO_SYSTEM_PROMPT])].join(" ") };
 }
 /** The steps behind the verdict, or the graded response when no step was cited. */
@@ -356,7 +365,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
       return parseAnswers(rule, envelope, evidence.spans);
     };
     const answers = await Promise.race([judge(), stopped]);
-    return finish(requirementsVerdict(answers, evidence.systemPrompt, judgedRequirements(rule)), answers);
+    return finish(requirementsVerdict(answers, evidence.systemPrompt, judgedRequirements(rule), evidence.missing), answers);
   } catch (error) {
     if (error instanceof EvaluationError && error.message === NOTHING_ANSWERS) sent = false;
     return unknown(error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : sent ? unexplained(answered) : "Model judge could not access valid configuration or evidence");

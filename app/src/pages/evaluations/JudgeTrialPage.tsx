@@ -5,7 +5,7 @@ import { evaluationsApi, type Status } from "../../api/evaluations";
 import { judgesApi, type JudgeAgreement, type JudgeTrial, type RubricRule } from "../../api/evaluations-b";
 import { ApiError } from "../../api/request";
 import { DisabledReason } from "../../components/evaluations/field";
-import { ConsentFields, MissingPrompts, type JudgeAllowance } from "../../components/evaluations/JudgeConsentPanel";
+import { CannotPass, ConsentFields, MissingPrompts, type JudgeAllowance } from "../../components/evaluations/JudgeConsentPanel";
 import { ceilUsd, sentText, usd } from "../../components/evaluations/judge-text";
 import { buildRubric, newRubricDraft, RubricForm, rubricLabel, type RubricDraft } from "../../components/evaluations/rule-forms/rubric";
 import { judgeInputs } from "../../../../src/evaluations/judge-request";
@@ -116,6 +116,7 @@ function NewTrial() {
               {data && rule && !data.blocked && data.eligible > 0 && data.eligible <= MAX_CASES && <div className="judge-consent">
                 <p className="font-medium">{plural(data.calls, "judge call")}{rule.provider === "local" ? ", not priced" : data.estimatedCostUsd === null ? "" : `, at most ${usd(ceilUsd(data.estimatedCostUsd))}`}</p>
                 <p className="text-xs text-rp-ink-muted">{rule.provider === "local" ? "Stays on this machine: " : "Sends "}{sentText(judgeInputs(rule, evaluatorVersion(rule)))}.</p>
+                <CannotPass checks={data.cannotPass} />
                 <MissingPrompts names={data.withoutSystemPrompt} />
                 <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => { if (value) setFailure(null); setAllowance(value && { key: consentKey, value }); }} />
               </div>}

@@ -20,7 +20,7 @@ function localProblem({ provider, model }: RubricRule): string | null {
 /** Why this check could judge no run at all at the moment. */
 export const judgeProblem = (rule: RubricRule): string | null => missingKey(rule) ?? localProblem(rule);
 /** Why this check would send nothing, or the most it can cost. Builds the same request that a run sends. */
-export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }: JudgedCase): { gap: string } | { gap: null; ceiling: number | null; systemPrompt: boolean; evidence: boolean } {
+export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }: JudgedCase): { gap: string } | { gap: null; ceiling: number | null; systemPrompt: boolean; evidence: boolean; /** What the recording lacks. */ missing?: string } {
   if (inputMatch !== "match" || item.input === null) return { gap: inputMatch === "mismatch" ? "The input of this run differs from the case" : "The input of the case or the run is not available" };
   if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION) {
     const evidence = judgeEvidence(rule, snapshot, item.input, item.expectedAnswer);
@@ -28,7 +28,7 @@ export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }
     const problem = localProblem(rule);
     if (problem) return { gap: problem };
     const { promptBytes, maxOutputTokens } = requirementsRequest(rule, evidence);
-    return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: evidence.systemPrompt, evidence: true };
+    return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: evidence.systemPrompt, evidence: true, ...(evidence.missing ? { missing: evidence.missing.reason } : {}) };
   }
   const gap = scoreGap(snapshot, item.input);
   if (gap !== null || rule.provider === "local" || snapshot.output.value === null) return { gap: gap ?? "The response of this run is not complete" };
@@ -39,12 +39,13 @@ const usd = (microusd: number | null): number | null => microusd === null ? null
 
 export function estimateJudges(cases: readonly JudgedCase[]): JudgeEstimate {
   interface Target { provider: RubricRule["provider"]; model: string; calls: number; ceiling: number | null; sends: Set<JudgeInput> }
-  const targets = new Map<string, Target>(), notSent: JudgeEstimate["notSent"] = [], withoutSystemPrompt = new Set<JudgedCase>();
+  const targets = new Map<string, Target>(), notSent: JudgeEstimate["notSent"] = [], cannotPass: JudgeEstimate["cannotPass"] = [], withoutSystemPrompt = new Set<JudgedCase>();
   for (const result of cases) result.case.rules.forEach((rule, check) => {
     if (rule.kind !== "rubric") return;
     const plan = planCheck(rule, result);
     const reason = plan.gap ?? missingKey(rule);
     if (plan.gap !== null || reason !== null) { notSent.push({ caseId: result.caseId, caseName: result.caseName, check, reason: reason! }); return; }
+    if (plan.missing) cannotPass.push({ caseId: result.caseId, caseName: result.caseName, check, reason: plan.missing });
     if (plan.evidence && !plan.systemPrompt) withoutSystemPrompt.add(result);
     const key = JSON.stringify([rule.provider, rule.model]), target = targets.get(key) ?? { provider: rule.provider, model: rule.model, calls: 0, ceiling: 0, sends: new Set<JudgeInput>() };
     target.calls++;
@@ -54,7 +55,7 @@ export function estimateJudges(cases: readonly JudgedCase[]): JudgeEstimate {
   });
   const rows = [...targets.values()];
   const total = rows.some(row => row.ceiling === null) ? null : rows.reduce((sum, row) => sum + row.ceiling!, 0);
-  return { calls: rows.reduce((sum, row) => sum + row.calls, 0), maximumCostUsd: usd(total), notSent, withoutSystemPrompt: [...withoutSystemPrompt].map(item => item.caseName),
+  return { calls: rows.reduce((sum, row) => sum + row.calls, 0), maximumCostUsd: usd(total), notSent, cannotPass, withoutSystemPrompt: [...withoutSystemPrompt].map(item => item.caseName),
     targets: rows.map(({ provider, model, calls, ceiling, sends }) => ({ provider, model, calls, maximumCostUsd: usd(ceiling), sends: [...sends] })) };
 }
 

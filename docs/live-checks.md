@@ -42,7 +42,7 @@ Add **A model judges the response** to a live check. Then set three things:
 - **Most it may cost per day, and most calls per day:** both are tested before each call, with the most that this call can cost. A day begins at midnight on this machine.
 - **What the model gets to read:** nothing is sent before you tick the box.
 
-A run waits for the model after its other checks passed. When one of them failed, or the run did not finish, the model is not asked and nothing is paid. A run that was not judged because of a limit counts as **missed**, never as passed. A run that was waiting when Run Phantom stopped is judged after the next start, if it arrived on the same day.
+A run waits for the model after its other checks passed. When one of them failed, or the run has no recorded end, the model is not asked and nothing is paid. A run that broke off or was not recorded in full cannot pass its other checks, so a judge with requirements or a general rubric is asked about it as well, within your limits. It can fail such a run and never pass it. See [Runs with a gap](evaluation-judges.md#runs-with-a-gap). A run that was not judged because of a limit counts as **missed**, never as passed. A run that was waiting when Run Phantom stopped is judged after the next start, if it arrived on the same day.
 
 Each answer shows its reason, and the card shows what today's calls cost. If the provider fails, the run is "could not be checked", with the reason. A run that gets more steps later is judged again, unless nothing changed that the model reads. After a restart of the daemon it can be asked once more about the same text. A call that the provider refuses, because the key is wrong or the quota is used up, counts as a call and costs nothing.
 

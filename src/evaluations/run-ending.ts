@@ -2,6 +2,7 @@ import { leavesRequestOpen, libraryConversation, libraryRequests } from "../span
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, lastMessageReasons, readFinish, readShown, readReply } from "./run-review/conversation";
+import { NOTHING_BROKEN, WHY } from "./ending-words";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
 import { responseIdOf } from "../pricing/repeated-calls";
 import { stopsInside } from "./unfinished-text";
@@ -360,14 +361,6 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
   return last && reply.unrecorded && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id) ? "unanswered" : "finished";
 }
 
-const WHY: Record<Exclude<RunEnding, "finished" | "unreadable">, string> = {
-  failed: "The run ended with an error",
-  modelFailed: "The last model call failed",
-  cutOff: "The reply was cut off, because the model reached its output limit",
-  unanswered: "The last model call asked for a tool, and no reply of the agent was recorded after it",
-  filtered: "The provider stopped the reply before it was complete",
-  paused: "The model stopped before it was done, and nothing went on with it",
-};
 export const UNKNOWN_ENDING = "This run was saved before Run Phantom recorded how a run ended. Run this case once more.";
 /** For saved evidence only. A run that is read now always has an ending. */
 export const endingUnknown = ({ ending, origin }: Pick<Snapshot, "ending" | "origin">): boolean => ending === undefined && origin !== "promptRun";
@@ -382,6 +375,8 @@ export function withholdPass(result: RuleResult, snapshot: Snapshot, frozen = fa
   if (result.status !== "pass") return result;
   const reason = endingGap(snapshot) ?? (frozen && endingUnknown(snapshot) ? UNKNOWN_ENDING : null);
   if (reason === null) return result;
+  // Requirements that seem met count for nothing here, because the agent did not get to its end. The answers themselves stay readable.
+  if (result.requirements) return { ...result, status: "inconclusive", score: null, reason: `${reason} ${NOTHING_BROKEN}` };
   // The answer of a judge was paid for, so its score and its notes stay readable. Its text gives way, because a reason that is too long is not kept at all.
   const said = [...result.reason], short = said.length > JUDGE_CHARACTERS ? `${said.slice(0, JUDGE_CHARACTERS).join("")}…` : result.reason;
   return result.source === "llm" ? { ...result, status: "inconclusive", reason: `${reason} The judge said: ${short}` } : { ...result, status: "inconclusive", score: null, reason };

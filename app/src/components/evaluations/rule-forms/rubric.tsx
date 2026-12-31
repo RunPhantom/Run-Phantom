@@ -51,13 +51,16 @@ function Warning({ children }: { children: string }) { return <p role="status" c
 function SourceEvidence({ rule, source, expectedAnswer }: { rule: RubricRule; source: Snapshot | null | undefined; expectedAnswer: string }) {
   if (!source) return <p className="rp-field-hint">Choose a source run to see whether its system prompt and tool steps were captured.</p>;
   const prompt = source.context?.systemPrompt, evidence = judgeEvidence(rule, source, source.input, expectedAnswer || undefined);
+  const missing = evidence.gap === null && evidence.missing ? <Warning>{`Part of this run was not recorded, so this check can fail on it but not pass. ${evidence.missing.reason}`}</Warning> : null;
   if (!prompt || prompt.status === "missing") return <>
     <Warning>{rule.requirements ? "This run has no system prompt. The judge will not see your agent's own rules and can miss when they are broken. Write every rule that matters as a requirement, or capture the system prompt."
       : "This run has no system prompt, so a general rubric cannot be judged on it. Write separate requirements, or capture the system prompt."}</Warning>
     {rule.requirements && evidence.gap !== null && <Warning>{`On this run the judge could not check this. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
+    {missing}
   </>;
   return <>
     {evidence.gap !== null && <Warning>{`On this run the judge could not check this. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
+    {missing}
     {prompt.status === "available" && <details className="judge-prompt"><summary>System prompt the judge will see</summary><pre tabIndex={0} aria-label="Captured system prompt">{prompt.values.join("\n\n")}</pre></details>}
   </>;
 }

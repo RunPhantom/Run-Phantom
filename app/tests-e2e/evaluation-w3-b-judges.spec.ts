@@ -5,7 +5,7 @@ import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
 import { reviewRuns } from "./evaluation-fixture";
 import { expect, test, type RunPhantomHandle } from "./fixtures";
 import { withAgent } from "./local-agent-fixture";
-import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "../../src/evaluations/protocol";
+import type { DatasetCaseDraft, DatasetRevision, Experiment, RegradePlan, RubricRule } from "../../src/evaluations/protocol";
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
 const LONG = "The reply names the new due date and explains why the loan could or could not be renewed, without promising anything that the library has not confirmed, and it stays polite when another member has reserved the same book.";
@@ -205,9 +205,10 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   const start = await openStart(page, url, revision.datasetId), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: /^Grade \d+ runs?$/ });
   await start.getByRole("textbox", { name: "Experiment name" }).fill("Hosted");
   await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.unrecorded));
-  await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response and your requirements.");
-  await expect(panel).toContainText("The arguments of renew_loan were not captured");
-  await expect(panel).toContainText("1 check cannot be judged and sends nothing");
+  await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response, your requirements, tool names, arguments and failures and tool results.");
+  // The judge is told what the step lacks, so this run counts as a call too.
+  await expect(panel).toContainText("2 judge calls"); await expect(panel).toContainText("The arguments of renew_loan were not captured");
+  await expect(panel).toContainText("1 check can fail but not pass, because a part of the run was not recorded");
   const limit = panel.getByRole("spinbutton", { name: "Cost limit (USD)" }); expect(Number(await limit.inputValue())).toBeGreaterThan(0);
   await panel.locator("summary").click(); await look(page, info, "consent");
   await limit.fill("9"); await expect(panel.getByRole("alert")).toContainText("Enter a limit from 0 to 5 USD"); await expect(panel.getByRole("checkbox", { name: /Send this to OpenAI/ })).toBeDisabled(); await expect(button).toBeDisabled();
@@ -222,7 +223,7 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   await secret(request, url, "delete");
   const sent = page.waitForRequest(item => item.method() === "POST" && item.url().endsWith("/api/evaluations/experiments"));
   await button.focus(); await page.keyboard.press("Enter");
-  expect((await sent).postDataJSON()).toMatchObject({ judgeConsent: { maxCalls: 1, maxCostUsd: .01 }, reuseJudgeResults: true });
+  expect((await sent).postDataJSON()).toMatchObject({ judgeConsent: { maxCalls: 2, maxCostUsd: .01 }, reuseJudgeResults: true });
   await openCase(page, "Renew", 20_000);
   await expect(page.getByRole("article", { name: "Renew: inconclusive" })).toContainText("Model judge provider key is not configured");
   await expect(page.getByRole("article", { name: "Renew: inconclusive" })).toContainText("Nothing was sent to a judge for this check.");
@@ -294,6 +295,22 @@ test("running an agent names everything that the judge receives, and judges each
       await expect.poll(async () => (await (await request.get(`${url}/api/evaluations/experiments`)).json() as Experiment[]).map(item => [item.status, item.verdict]), { timeout: 60_000 }).toEqual(Array.from({ length: 3 }, () => ["completed", "pass"]));
       expect(calls).toHaveLength(3); expect(judge.requests).toHaveLength(3);
     });
+  } finally { await judge.close(); }
+});
+
+test("what seems met in a run with a gap is not shown as a success, and every start names the gap", async ({ page, request, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
+  const { url } = runPhantom, judge = await localJudge(runPhantom), named = "1 check can fail but not pass, because a part of the run was not recorded";
+  try {
+    await ingest(request, url, TRACES.unrecorded); const revision = await dataset(request, url, [{ name: "Gap", sourceRunId: runId(TRACES.unrecorded), rules: [{ ...localRule(["The reply is polite."]), evidence: { toolPath: true } }] }]);
+    const { id, results: [{ caseId, checks: [check] }] } = await graded(request, url, revision, [runId(TRACES.unrecorded)], "Gap");
+    expect(judge.requests).toHaveLength(1); expect(check).toMatchObject({ status: "inconclusive", score: null }); expect(check.reason).not.toContain("requirements met");
+    await page.goto(`${url}/evaluations/experiments/${id}?case=${caseId}`); const answer = page.getByRole("list", { name: "Requirements" }).getByRole("listitem");
+    await expect(answer).toContainText("No fault seen"); await expect(answer).toHaveAttribute("data-met", "open"); await look(page, info, "gap-result");
+    expect((await request.post(`${url}/api/evaluations/experiments/${id}/reviews`, { data: { caseId, rating: "pass" } })).status()).toBe(201);
+    await page.goto(`${url}/evaluations/judge-trials?experiments=${id}`); await expect(page.getByText(named)).toBeVisible();
+    const plan = await (await request.get(`${url}/api/evaluations/experiments/${id}/regrade-plan`)).json() as RegradePlan; expect(plan.judge.cannotPass).toMatchObject([{ caseName: "Gap", check: 0 }]);
+    await page.goto(`${url}/evaluations/experiments/${id}`); await page.getByRole("button", { name: /^Regrade/ }).first().click(); await expect(page.getByRole("dialog").getByText(named)).toBeVisible(); await look(page, info, "gap-regrade");
   } finally { await judge.close(); }
 });
 

@@ -69,7 +69,7 @@ function asBefore(value: unknown): Record<string, any> {
  * What an earlier build made of the same runs. Three things were meant to change since: tool checks and a text that must not appear have a new version, and a run
  * without a recorded model call no longer reads as one that called no tools.
  */
-function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number }): unknown {
+function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number; unfinished: number }): unknown {
   if (Array.isArray(value)) return value.map(item => asEarlierBuild(item, seen));
   if (typeof value === "string") {
     // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
@@ -80,12 +80,21 @@ function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: num
   const { modelCallMissing, ...fields } = value as Record<string, unknown>;
   if (modelCallMissing) {
     seen.snapshots++;
+    // No model call was recorded, so the run has a gap, and a judge may only be asked because nothing in it is hidden.
+    expect(fields.nothingHidden).toBe(true); delete fields.nothingHidden;
     expect(fields).toMatchObject({ tools: [], toolsComplete: false, warnings: [expect.stringContaining("No model call was recorded")], metrics: { toolCalls: null } });
     Object.assign(fields, { toolsComplete: true, warnings: [], metrics: { ...fields.metrics as object, toolCalls: 0 } });
   }
   // An unfinished run without a model call used to report zero tool calls as well.
   const metrics = fields.metrics as { toolCalls?: number | null } | undefined;
   if (fields.complete === false && Array.isArray(fields.tools) && !fields.tools.length && metrics?.toolCalls === null) fields.metrics = { ...metrics, toolCalls: 0 };
+  // The agent step without an end holds a reply that nobody may use. A snapshot of a whole run gets none of these fields.
+  if (fields.complete === false && fields.runId === "unfinished") {
+    seen.unfinished++;
+    expect(fields).toMatchObject({ nothingHidden: true, output: { value: null, elsewhere: "unended" } });
+    delete fields.nothingHidden;
+    const { elsewhere: _elsewhere, ...output } = fields.output as Record<string, unknown>; fields.output = output;
+  }
   const earlier: Record<string, unknown> = Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, asEarlierBuild(item, seen)]));
   if ("digest" in earlier && earlier.snapshot) earlier.digest = createHash("sha256").update(JSON.stringify(earlier.snapshot)).digest("hex");
   return earlier;
@@ -95,11 +104,11 @@ describe("results saved before the third evaluation wave", () => {
   test("the same runs still give identical hashes, snapshots, verdicts, judge requests and reports, apart from new fields and listed wording", async () => {
     const built = asBefore(await buildFrozenResults()), { requested } = built.snapshots;
     // The one verdict that was meant to change: a tool the model asked for, without a recorded run, no longer reads as "no tool was called".
-    expect(requested.snapshot).toEqual({ ...frozen.snapshots.requested.snapshot, toolsComplete: false, unrecordedTools: ["issue_refund"],
+    expect(requested.snapshot).toEqual({ ...frozen.snapshots.requested.snapshot, toolsComplete: false, unrecordedTools: ["issue_refund"], nothingHidden: true,
       warnings: [expect.stringContaining("The model requested a tool that has no recorded execution (issue_refund)")], metrics: { ...frozen.snapshots.requested.snapshot.metrics, toolCalls: null } });
     built.snapshots.requested = frozen.snapshots.requested;
-    const seen = { versions: 0, snapshots: 0 }, comparable = asEarlierBuild(JSON.parse(JSON.stringify(built)), seen) as typeof built;
-    expect(Math.min(seen.versions, seen.snapshots)).toBeGreaterThan(0);
+    const seen = { versions: 0, snapshots: 0, unfinished: 0 }, comparable = asEarlierBuild(JSON.parse(JSON.stringify(built)), seen) as typeof built;
+    expect(Math.min(seen.versions, seen.snapshots, seen.unfinished)).toBeGreaterThan(0);
     // Compare sections first, so that a difference names the contract that moved.
     for (const key of Object.keys(frozen)) expect(comparable[key]).toEqual(frozen[key]);
     expect(JSON.stringify(comparable)).toBe(JSON.stringify(frozen));

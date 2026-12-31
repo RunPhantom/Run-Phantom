@@ -2,10 +2,12 @@ import type { Database } from "bun:sqlite";
 import { normalizeStoredSpan } from "../spans/normalize";
 import { captureCompletion } from "../spans/normalized";
 import { structurallyEqual } from "../verification/predicates";
-import { evaluatorVersion } from "./evaluator-versions";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
+import { judgeEvidence } from "./judge-request";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS as L, type RuleResult, type Snapshot, type StandingRule, type Status } from "./protocol";
 import { evaluateRule } from "./rules";
+import { endingGap } from "./run-ending";
 import { REVIEW_VERSION, reviewByFacts, UNREAD } from "./standing-review";
 import type { RunHead } from "./standing-runs";
 import { EvaluationError } from "./validation-primitives";
@@ -49,6 +51,12 @@ const asksModel = (rule: StandingRule): boolean => rule.kind === "rubric" || rul
 export function refusedOutcome(rules: readonly StandingRule[], reason: string, notFinished = false): StandingOutcome {
   return { status: "inconclusive", notFinished, checks: rules.map(rule => unanswered(rule, reason)) };
 }
+/** Whether no other check can pass this run while a judge can still fail it, because it broke off or a part of it was not recorded. */
+function onlyFails(rule: StandingRule, { snapshot }: { snapshot: Snapshot }): boolean {
+  if (rule.kind !== "rubric" || evaluatorVersion(rule) !== EVIDENCE_RUBRIC_EVALUATOR_VERSION) return false;
+  const evidence = judgeEvidence(rule, snapshot, snapshot.input);
+  return evidence.gap === null && (evidence.missing !== undefined || endingGap(snapshot) !== null);
+}
 /** The evaluator is the one experiments use. Only a run that ended can pass or fail. */
 export function evaluateStanding(rules: readonly StandingRule[], evidence: RunEvidence): StandingOutcome {
   if ("problem" in evidence) return refusedOutcome(rules, evidence.problem, evidence.notFinished);
@@ -59,7 +67,8 @@ export function evaluateStanding(rules: readonly StandingRule[], evidence: RunEv
     return structurallyEqual(result.expected, rule) ? { ...result, expected: null } : result;
   });
   // Nobody pays for an answer that cannot change the result.
-  const asks = rules.some(asksModel) && rules.every((rule, index) => rule.kind === "rubric" || checks[index].status === "pass" || rule.kind === "review" && checks[index].status !== "fail" && checks[index].actual !== UNREAD);
+  const broken = rules.some(rule => onlyFails(rule, evidence));
+  const asks = rules.some(asksModel) && rules.every((rule, index) => rule.kind === "rubric" || checks[index].status === "pass" || broken && checks[index].status === "inconclusive" || rule.kind === "review" && checks[index].status !== "fail" && checks[index].actual !== UNREAD);
   return { status: decided(checks), notFinished: false, checks, ...(asks ? { asks } : {}) };
 }
 export const decided = (checks: readonly RuleResult[]): Status => checks.some(check => check.status === "fail") ? "fail" : checks.every(check => check.status === "pass") ? "pass" : "inconclusive";

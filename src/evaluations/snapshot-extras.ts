@@ -313,7 +313,7 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   };
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
-  const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  const dropRest = (snapshot: Snapshot) => { dropDeclared(snapshot); delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; delete snapshot.nothingHidden; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   // The mark stays, because nothing may take a missing text for one that nobody wrote.
   const shedWords = (snapshot: Snapshot) => { if (snapshot.earlierText?.items.length) snapshot.earlierText = { complete: false, items: [] }; };

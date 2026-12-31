@@ -144,6 +144,8 @@ export interface SnapshotSpan {
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
   /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
   whole?: { attributes: string | null; receipt: string | null };
+  /** A long value was left out of `attributes` while they were read. */
+  shortened?: true;
   /** What such a step says about its use and its cost (pricing/attribute-projection.ts). Never kept either. */
   short_attributes?: string;
 }
@@ -194,7 +196,13 @@ export interface Snapshot {
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
     empty?: boolean;
     /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
-    doubt?: "cut" | "hashed" | "empty" };
+    doubt?: "cut" | "hashed" | "empty";
+    /** When the model call began that wrote the text. Set when the text is not known to be the reply, because the agent did not finish, a tool began later or an agent step holds another one. */
+    at?: number;
+    /** The agent wrote the text after its last tool, and then the run broke. */
+    lastWords?: true;
+    /** Why a recorded reply is not used: its step never ended, or it is not clear which text counts. Set only for a run with a gap. */
+    elsewhere?: "unended" | "unclear" };
   /** What the agent wrote to its user before that reply, in order. Absent means that nobody looked. */
   earlierText?: {
     /** False when a part was not recorded, or was cut, masked or too long to keep. */
@@ -214,6 +222,8 @@ export interface Snapshot {
   /** Requests of the model that no step certainly belongs to, if they do not fit what was declared or could not be compared. */
   otherRequests?: Array<{ spanId: string; name: string; declared: SchemaVerdict }>;
   toolsComplete: boolean;
+  /** The run had more tool steps than `tools` holds. Set only when `metrics.toolCalls` does not tell. */
+  toolsCut?: true;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
   /** The only reason why any tool may be missing is that the exporter did not record what the model answered. */
@@ -233,6 +243,8 @@ export interface Snapshot {
   metrics: SnapshotMetrics;
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;
+  /** Set only for a run with a gap, when all of its recorded text was read and holds nothing hidden. Absent there means that nobody can say, so nothing of the run may be sent. */
+  nothingHidden?: true;
   agentDefinitions?: CapturedAgentDefinitions;
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled" | "shed";
@@ -362,7 +374,7 @@ export interface RegradePlan {
     acceptsRun: boolean }>;
   removedCases: string[];
   /** `estimatedCostUsd` is what the same questions cost before, and `maximumCostUsd` the most they can cost now. Null when unknown. `targets` says what each provider would receive. */
-  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
+  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }>; cannotPass: JudgeEstimate["cannotPass"] };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
@@ -446,6 +458,8 @@ export interface JudgeTrialPreview {
   selectionTag: string;
   /** Why nothing can be sent now, or null. */
   blocked: string | null;
+  /** Cases that can only fail, because a part of the run was not recorded. */
+  cannotPass: JudgeEstimate["cannotPass"];
   /** One name for each case whose judge would not see the agent's instructions. */
   withoutSystemPrompt: string[];
 }
@@ -465,6 +479,8 @@ export interface JudgeEstimate {
   targets: Array<{ provider: RubricRule["provider"]; model: string; calls: number; maximumCostUsd: number | null; sends: JudgeInput[] }>;
   /** Checks that would send nothing, and why. */
   notSent: Array<{ caseId: string; caseName: string; check: number; reason: string }>;
+  /** Checks that would reach a model although a part of the run was not recorded, and which part. They can fail but not pass. */
+  cannotPass: Array<{ caseId: string; caseName: string; check: number; reason: string }>;
   /** Cases whose judge would not see the agent's instructions. */
   withoutSystemPrompt: string[];
 }

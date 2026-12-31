@@ -11,14 +11,15 @@ export function clipped(value: string, max: number): string {
   while (end > 0 && bytes(value.slice(0, end)) > max) end = Math.floor(end * .9);
   return value.slice(0, end);
 }
-function sensitiveKey(key: string): boolean {
+/** Whether a field with this name is taken for a credential, whatever it holds. */
+export function isSensitiveName(key: string): boolean {
   return isSensitiveKey(key) || ["__proto__", "prototype", "constructor"].includes(key) || redactText(key) !== key;
 }
 function secretStructure(value: unknown, depth = 0, budget = { nodes: 0 }): boolean {
   if (depth > 16 || ++budget.nodes > 5000) return true;
   if (typeof value === "string") return redactText(value) !== value || UNAVAILABLE_EVIDENCE.test(value);
   if (!value || typeof value !== "object") return false;
-  return Object.keys(value).some(key => sensitiveKey(key) || secretStructure((value as Record<string, unknown>)[key], depth + 1, budget));
+  return Object.keys(value).some(key => isSensitiveName(key) || secretStructure((value as Record<string, unknown>)[key], depth + 1, budget));
 }
 /** What JSON can start with. Most texts are words, and the error for each of them takes longer than everything else here. */
 const JSON_START = /^\s*(?:[[{"\d-]|true|false|null)/;
@@ -32,7 +33,7 @@ function sensitiveJsonText(text: string): boolean {
   for (const [, literal, colon] of text.matchAll(/("[^"\\]*(?:\\[\s\S][^"\\]*)*")(\s*:)?/g)) {
     if (++strings > 5000) return true;
     const decoded = JSON.parse(literal) as string;
-    if (colon ? sensitiveKey(decoded) : secretStructure(decoded)) return true;
+    if (colon ? isSensitiveName(decoded) : secretStructure(decoded)) return true;
   }
   return false;
 }

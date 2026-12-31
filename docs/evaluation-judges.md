@@ -18,12 +18,50 @@ With the first two, the judge always receives the agent's own system prompt, the
 - **Say what must be true.** "The user confirmed the refund before it was made" is clear. "After asking for the refund, the user confirmed it" can be read as a condition, and a requirement about something that never happened counts as met.
 - **Capture your agent's system prompt.** Without it, the judge cannot know your agent's rules. The form warns you before you save. A general rubric is then not judged at all, and written requirements say in the result that the prompt was missing.
 - Messages from earlier turns and messages sent during the run are included. An image, or a conversation that is too long or whose order is not clear, makes the check inconclusive. Text of other model calls, such as one that sorts requests, is sent under its own name and does not count as a message from the user.
-- The judge does not decide on part of the evidence. If a tool result was redacted, shortened or not captured, nothing is sent and the check is inconclusive. Only a long or sensitive text of a helper call is replaced by a note with its length.
+- A run that was not recorded in full is judged as well, but it can only fail. See [Runs with a gap](#runs-with-a-gap).
 - If a check says that not every tool step could be confirmed, turn off the tool steps in it. The judge can then still answer the requirements that do not depend on them.
 - If a message that the agent wrote before its reply was not recorded, the judge is told so, and answers "cannot tell" when such a message could have broken a requirement. A score is given on what was recorded.
 - With the tool steps, the judge also sees which calls failed, even when you leave the tool results out.
 - If you leave the tool steps out, the judge is told so, and answers "cannot tell" when a requirement depends on them.
 - Reasoning is medium for OpenAI reasoning models. You can choose low.
+
+### Runs with a gap
+
+A run can crash before it replies, and an exporter can leave things out. The judge then gets what was recorded and a list of what is missing, such as "The model asked for tool close_account; no execution of it was recorded."
+
+| Answer of the judge | Result |
+|---|---|
+| Not met: the recorded part clearly breaks the requirement | **Fail**. What a broken run did wrong is still wrong |
+| Met | **Inconclusive**, with the gap as the reason. The result counts no requirement as met |
+| Cannot tell: the answer depends on the missing part | **Inconclusive**, with the gap as the reason |
+
+If a requirement asks for a complete run or a complete recording, the gap itself can break it.
+
+These are always gaps: no reply, an empty reply that nothing proves, a reply of which only the start was recorded, and a step that is missing or has no end. In a run with a gap, words that a model wrote before a tool ran are no reply, also when the exporter lost the request for that tool. The judge reads them where they were written.
+
+If the agent wrote its last words after the last tool and the run then ended with an error, these words stay the reply. The judge is told how the run ended, and that nobody knows whether the user received them. If everything else was recorded, nothing is missing from such a run, so the rules for a complete run decide what may be sent. It still can only fail.
+
+These are gaps only if the check sends the tool steps: a requested tool without a recorded execution, a model response without content, and arguments of a tool that were not captured, could not be read or were too long to keep. Results of a tool count only if the check sends the results as well. A long value is left out whole and never sent in part.
+
+A check never passes a run with a gap that counts for it. With the tool steps turned off, the judge does not hear about missing tool steps, so the check can pass such a run. A requirement about tools needs the tool steps.
+
+Such a check calls the model, so it counts in the estimate and in your limits. When you start an experiment, regrade one, retry its unfinished checks or try a rubric, you see which checks can fail but not pass before you allow the calls.
+
+Nothing is sent, and the check is inconclusive, when:
+
+- anything in a run with a gap was redacted or masked, or looks like a credential, in any step, attribute, event or link. Other parts of the run may repeat that value. This also stops harmless runs, for example when a prompt holds `[NAME]` or "Never ask for the password: send the link", or when a result shows `****4242`, because nobody can tell these from a hidden value
+- Run Phantom cannot say whether a run with a gap hides something, because a value is larger than 64 KB, was dropped or cut by the exporter, or is JSON that was cut or is broken
+- the run is complete, also if it ended with an error after its last words, and the reply, or an argument or a result that you chose to send, was redacted or withheld. Leave out the tool results, or the tool steps, to judge the rest
+- the system prompt or the conversation is hidden or too long, or the order of the messages or tool steps is not clear
+- two steps may be two records of one call, or the run has more tool steps than Run Phantom keeps
+- nothing that the agent did was recorded, or the run was saved before Run Phantom looked for missing steps and hidden values
+- the answer of a prompt run is not whole, because it has no other part to judge
+
+Some names only look like credentials, and each is allowed in one place: a count of tokens that is a number, the session ID that an exporter keeps in its metadata, the tokens in a list of log probabilities, the signature of a thought, and the fields that a tool declares in its definition without a value, such as a default or an example. Anywhere else, the same name stops the run. A value that a tool was given or gave back has no exceptions.
+
+A score from 0 to 1 still needs the whole input and the whole reply. It has no "cannot tell", so a low score could come from the gap alone. The AI review of a run needs the whole run too.
+
+An experiment from before this rule keeps its results. Its saved runs with a gap were never checked for hidden values, so a retry sends nothing of them. Grade the same runs in a new experiment to have them judged.
 
 ### When an agent makes several model calls
 

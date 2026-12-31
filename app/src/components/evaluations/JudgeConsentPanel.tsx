@@ -66,6 +66,12 @@ export function JudgePlan({ estimate }: { estimate: Pick<JudgeEstimate, "calls" 
   </>;
 }
 
+export function CannotPass({ checks }: { checks: JudgeEstimate["cannotPass"] }) {
+  if (!checks.length) return null;
+  return <details><summary>{plural(checks.length, "check")} can fail but not pass, because a part of the run was not recorded</summary>
+    <ul className="mt-2 space-y-1 text-xs">{checks.map((item, index) => <li key={index}><span className="font-medium">{item.caseName}</span>: {item.reason}</li>)}</ul></details>;
+}
+
 export function MissingPrompts({ names }: { names: readonly string[] }) {
   if (!names.length) return null;
   return <p role="status" className="judge-warning">{plural(names.length, "case")} without a captured system prompt: {names.join(", ")}. The judge will not see your agent&apos;s own rules there.</p>;
@@ -85,6 +91,7 @@ export function JudgeConsentPanel({ selection, onChange }: { selection: { datase
           {nothing ? <p className="font-medium">No judge call will be made</p> : <JudgePlan estimate={data} />}
           {data.notSent.length > 0 && <details open={nothing}><summary>{plural(data.notSent.length, "check")} cannot be judged and {data.notSent.length === 1 ? "sends" : "send"} nothing</summary>
             <ul className="mt-2 space-y-1 text-xs">{data.notSent.map(item => <li key={`${item.caseId}:${item.check}`}><span className="font-medium">{item.caseName}</span>: {item.reason}</li>)}</ul></details>}
+          <CannotPass checks={data.cannotPass} />
           <MissingPrompts names={data.withoutSystemPrompt} />
           {!nothing && <ConsentFields calls={data.calls} maximumCostUsd={data.maximumCostUsd} targets={data.targets} onChange={onChange} allowReuse />}
         </>}
