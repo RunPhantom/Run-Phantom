@@ -1,4 +1,5 @@
-import { Daemon, Stop } from "./evaluations/cli";
+import { Daemon, EVALUATIONS, plural, Stop } from "./evaluations/cli";
+import type { ReviewArea, RunReview } from "./evaluations/run-review/types";
 import type { ComparisonField, RunComparison } from "./run-comparison-protocol";
 import { RUN_STATUS_FILTER_VALUES } from "./run-status";
 import type { RunSearchResult } from "./run-search";
@@ -11,6 +12,7 @@ USAGE
     runphantom runs [--failed] [--status S] [--agent NAME] [--model NAME]
         [--since 30m|12h|7d] [--search TEXT] [--limit N] [--json]
     runphantom runs show RUN [--step STEP] [--json]
+    runphantom runs review RUN [--json]
     runphantom runs compare RUN RUN [--json]
 
 RUN is a run id, the start of one, last or last-failed.
@@ -19,6 +21,9 @@ STEP is a step id or the start of one, as show prints it.
     --failed    Runs that failed, stopped before their end, or finished with a failed step.
     --search    Text in names, prompts, replies, tool results and errors.
     --json      The same data as JSON, for scripts and coding agents.
+
+review looks for known problems in a run and says what it could not check. It asks no model.
+A problem that it finds does not change the exit code.
 
 A cost that starts with ~ is an estimate from list prices. A + means at least this much, because
 some model calls did not report it. A dash means that nothing is known.
@@ -158,7 +163,7 @@ function shortIds(ids: readonly string[]): string[] {
 async function listRuns(args: readonly string[], daemon: Daemon, now: number, width: number): Promise<string> {
   const flags = parse(args, ["status", "agent", "model", "since", "search", "limit"], ["failed", "json"]);
   const [word] = flags.words;
-  if (word === "show" || word === "compare") throw new UsageError(`write ${word} directly after runs`);
+  if (word === "show" || word === "review" || word === "compare") throw new UsageError(`write ${word} directly after runs`);
   if (word !== undefined) throw new UsageError(`unknown subcommand: runs ${word}`);
   const { values } = flags, limit = Number(values.get("limit") ?? LIMIT.list);
   if (!Number.isInteger(limit) || limit < 1 || limit > LIMIT.most) throw new UsageError(`--limit needs a whole number from 1 to ${LIMIT.most}`);
@@ -281,6 +286,23 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
   return `${out.join("\n")}\n`;
 }
 
+const AREA: Record<ReviewArea, string> = { ending: "How the run ended", tools: "Tool calls", repeats: "Repeated calls", reply: "The reply", claims: "Reply compared with results", instructions: "Instructions" };
+
+async function reviewRun(args: readonly string[], daemon: Daemon): Promise<string> {
+  const flags = parse(args, [], ["json"]);
+  if (flags.words.length !== 1) throw new UsageError("runs review needs one run");
+  const run = await findRun(daemon, flags.words[0]), review = await daemon.read<RunReview>(`${EVALUATIONS}/run-reviews/${encodeURIComponent(run.id)}`);
+  if (flags.json) return json({ run, review });
+  const link = `Open it: ${daemon.origin}/runs/${encodeURIComponent(run.id)}?review=open`;
+  const out = [`${line(run.agent ?? run.name ?? run.id, 80)}: ${statusText(run)}`, `${idText(run.id)}, started ${started(run.started_at)}, ${duration(Date.now() - run.started_at)} ago`, ...(run.input_preview ? [`Input: ${line(run.input_preview, 200)}`] : [])];
+  if (!review.finished) return `${[...out, "", "This run is still working, so it was not reviewed yet.", link].join("\n")}\n`;
+  const problems = review.findings.filter(finding => finding.level === "problem"), gaps = review.areas.filter(area => area.state === "notChecked");
+  out.push("", `Reviewed without a model: ${problems.length ? plural(problems.length, "problem") : "no known problem"}, ${review.areas.length - gaps.length} of ${plural(review.areas.length, "area")} checked.`);
+  for (const { title, detail, said, found } of problems) out.push("", `Problem: ${plainText(title)}`, `  ${plainText(detail)}`, ...(said ? [`  Said: ${plainText(said)}`] : []), ...(found ? [`  Found: ${plainText(found)}`] : []));
+  for (const { area, text } of gaps) out.push("", `Not checked: ${AREA[area]}`, `  ${plainText(text)}`);
+  return `${[...out, "", link].join("\n")}\n`;
+}
+
 async function showStep(daemon: Daemon, run: RunListRow, outline: Outline, reference: string, asJson: boolean): Promise<string> {
   const exact = outline.spans.filter(step => step.id === reference), matches = exact.length ? exact : outline.spans.filter(step => step.id.startsWith(reference));
   if (!matches.length) throw new Stop(`No step of this run starts with ${line(reference, 80)}.`);
@@ -380,7 +402,7 @@ export async function cmdRuns(args: readonly string[], url: string): Promise<num
   try {
     const daemon = new Daemon(url), rest = args.slice(1);
     await daemon.connect();
-    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
+    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width) : args[0] === "review" ? await reviewRun(rest, daemon) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
       : await listRuns(args[0] === "list" ? rest : args, daemon, Date.now(), width));
     return 0;
   } catch (error) {

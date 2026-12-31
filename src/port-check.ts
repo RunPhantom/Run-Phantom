@@ -21,7 +21,7 @@ export function parsePortSetting(name: string, value: string | undefined): numbe
 }
 
 export function isPortFree(port: number, host: string = RUNPHANTOM_BIND_HOST): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.unref();
     let settled = false;
@@ -30,7 +30,10 @@ export function isPortFree(port: number, host: string = RUNPHANTOM_BIND_HOST): P
       settled = true;
       resolve(free);
     };
-    server.once("error", () => settle(false));
+    // The sandbox of a coding agent refuses every port, so looking for another one can not help.
+    server.once("error", (error: NodeJS.ErrnoException) => error.code === "EPERM"
+      ? reject(new Error("This shell may not use the network of this computer, which is usual in the sandbox of a coding agent. Run the command again outside the sandbox. No other program is in the way."))
+      : settle(false));
     server.once("listening", () => {
       server.close(() => settle(true));
     });

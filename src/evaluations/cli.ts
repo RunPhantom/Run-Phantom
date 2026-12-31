@@ -16,6 +16,7 @@ import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
 import { changedNote, evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
+import { PROGRAM } from "../source-paths";
 import { EvaluationError } from "./validation-primitives";
 
 const HELP = `runphantom eval: run a dataset file against a local agent and decide the release gate.
@@ -146,7 +147,7 @@ export class Daemon {
   }
   async connect(): Promise<void> {
     const health = await fetch(`${this.origin}/health`, { signal: AbortSignal.timeout(3000), redirect: "error" }).then(response => response.json() as Promise<{ service?: string }>).catch(() => null);
-    if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: runphantom start`);
+    if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: ${PROGRAM} start`);
   }
   /** `null` for a missing route or record. Every other refusal ends the command with the daemon's own reason. */
   async find<T>(path: string, body?: unknown, signal = AbortSignal.any([AbortSignal.timeout(30_000), ...this.interrupt ? [this.interrupt] : []]), method: "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST"): Promise<T | null> {

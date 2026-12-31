@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { endpointForPort, type LocalService } from "../components/connect/connect-snippets";
 
-interface HealthBody { ok?: unknown; service?: unknown; port?: unknown; runtime?: unknown }
+interface HealthBody { ok?: unknown; service?: unknown; port?: unknown; runtime?: unknown; folder?: unknown }
 
 /** The UI may be served by Vite on another port, so the daemon reports its own port. */
 export async function readLocalService(fetcher: typeof fetch = fetch): Promise<LocalService> {
@@ -10,7 +10,7 @@ export async function readLocalService(fetcher: typeof fetch = fetch): Promise<L
   if (!response.ok || body?.service !== "runphantom" || typeof body.port !== "number" || !Number.isInteger(body.port)) {
     throw new Error("Could not read the local service port.");
   }
-  return { port: body.port, endpoint: endpointForPort(body.port), runtime: body.runtime === "binary" ? "binary" : "source" };
+  return { port: body.port, endpoint: endpointForPort(body.port), runtime: body.runtime === "binary" ? "binary" : "source", ...(typeof body.folder === "string" ? { folder: body.folder } : {}) };
 }
 
 export async function readOtlpEndpoint(fetcher: typeof fetch = fetch): Promise<string> {

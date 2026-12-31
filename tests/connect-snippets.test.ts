@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseOtlpRequest } from "../src/parse";
 import {
   cliCommand, codingAgentGuides, curlSnippet, endpointForPort, envSnippet, exampleCommand, isConnectTab, openTelemetryEnv,
-  pythonSnippet, setupCommand, typescriptSnippet, wrapCommand,
+  pythonSnippet, setupCommand, setupPrompt, typescriptSnippet, wrapCommand,
 } from "../app/src/components/connect/connect-snippets";
 import { TEST_RUN_NAME, buildTestTrace, sendTestTrace } from "../app/src/components/connect/test-span";
 import { readLocalService } from "../app/src/shell/otlp";
@@ -58,15 +59,16 @@ function lastParsed() {
 }
 
 describe("connect commands", () => {
-  test("a source checkout uses the linked dev CLI and names a non-default port", () => {
-    expect(cliCommand({ port: 5947, runtime: "source" }, "setup --global")).toBe("bun x runphantom-dev setup --global");
-    expect(cliCommand({ port: 6540, runtime: "source" }, "setup --global")).toBe("RUNPHANTOM_PORT=6540 bun x runphantom-dev setup --global");
+  test("a source checkout names its own folder in every command, and a non-default port", () => {
+    expect(cliCommand({ port: 5947, runtime: "source" }, "setup --global")).toBe('bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
+    expect(cliCommand({ port: 6540, runtime: "source" }, "setup --global")).toBe('RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
+    expect(cliCommand({ port: 5947, runtime: "source", folder: "/home/me/Run-Phantom" }, "status")).toBe('bun --cwd="/home/me/Run-Phantom" src/index.ts status');
     expect(cliCommand({ port: 5947, runtime: "binary" }, "setup --global")).toBe("runphantom setup --global");
     expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global --cwd /path/to/your/project");
   });
 
   test("an unknown port stays a visible placeholder instead of falling back to 5947", () => {
-    expect(cliCommand({ port: null, runtime: "source" }, "setup --global")).toBe("RUNPHANTOM_PORT=<port> bun x runphantom-dev setup --global");
+    expect(cliCommand({ port: null, runtime: "source" }, "setup --global")).toBe('RUNPHANTOM_PORT=<port> bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
     const codex = codingAgentGuides({ port: null, runtime: "binary" })[1].command.replace(/ \\\n\s+/g, " ").replace(/&&\n/g, "&& ");
     expect(codex).toContain("RUNPHANTOM_PORT=<port> runphantom hooks install codex");
     expect(codex).toEndWith("--port <port>");
@@ -75,9 +77,9 @@ describe("connect commands", () => {
   test("coding-agent commands match the CLI's accepted flags", () => {
     const [claude, codex, cursor] = codingAgentGuides({ port: 6540, runtime: "source" });
     const flat = (command: string) => command.replace(/ \\\n\s+/g, " ").replace(/&&\n/g, "&& ");
-    expect(flat(claude.command)).toBe("RUNPHANTOM_PORT=6540 bun x runphantom-dev hooks install claude --global --cwd /path/to/your/project");
-    expect(flat(codex.command)).toBe("mkdir -p -m 700 ~/.runphantom && chmod 700 ~/.runphantom && RUNPHANTOM_PORT=6540 bun x runphantom-dev hooks install codex --local --cwd /path/to/your/project --full --consent-full --port 6540");
-    expect(flat(cursor.command)).toBe("RUNPHANTOM_PORT=6540 bun x runphantom-dev hooks install cursor --local --cwd /path/to/your/project");
+    expect(flat(claude.command)).toBe('RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts hooks install claude --global --cwd /path/to/your/project');
+    expect(flat(codex.command)).toBe('mkdir -p -m 700 ~/.runphantom && chmod 700 ~/.runphantom && RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts hooks install codex --local --cwd /path/to/your/project --full --consent-full --port 6540');
+    expect(flat(cursor.command)).toBe('RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts hooks install cursor --local --cwd /path/to/your/project');
     expect(flat(codingAgentGuides({ port: 5947, runtime: "binary" })[1].command)).toBe("mkdir -p -m 700 ~/.runphantom && chmod 700 ~/.runphantom && runphantom hooks install codex --local --cwd /path/to/your/project --full --consent-full");
     expect(flat(claude.fullCapture!)).toContain("--local --cwd /path/to/your/project --full --consent-full");
   });
@@ -182,6 +184,52 @@ describe("snippets run as written", () => {
   });
 });
 
+describe("one-paste setup", () => {
+  test("the README shows the same text as the app", () => {
+    expect(readFileSync(path.join(import.meta.dir, "../README.md"), "utf8")).toContain(`\`\`\`text\n${setupPrompt()}\n\`\`\``);
+  });
+
+  test("a running service is used and never installed again", () => {
+    const page = setupPrompt({ port: 6540, runtime: "source" });
+    expect(page).toContain("http://127.0.0.1:6540. Do not install");
+    expect(page).not.toContain("bun install");
+    expect(setupPrompt({ port: 5947, runtime: "binary" })).toContain("runphantom connect --print=guide");
+  });
+
+  test.each([["TypeScript", process.execPath, "off.ts", typescriptSnippet], ["Python", "python3", "off.py", pythonSnippet]] as const)("the %s helper never stops the agent", async (language, program, name, snippet) => {
+    if (language === "Python" && !posix) return;
+    const file = path.join(workdir, name);
+    received = [];
+    writeFileSync(file, snippet());
+    expect(await run([program, file], { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "" })).toEqual({ status: 0, stderr: "" });
+    expect(received).toEqual([]);
+    const off = await run([program, file], { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:1/v1/traces" });
+    expect(off.status).toBe(0);
+    expect(off.stderr).toContain("Run Phantom");
+    const talksOtherwise = net.createServer(socket => socket.end("SSH-2.0-OpenSSH_9.9\r\n"));
+    await new Promise<void>(resolve => talksOtherwise.listen(0, "127.0.0.1", resolve));
+    const strange = await run([program, file], { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: endpointForPort((talksOtherwise.address() as net.AddressInfo).port) });
+    talksOtherwise.close();
+    expect(strange.status).toBe(0);
+    expect(strange.stderr).toContain("This run is not recorded");
+  });
+
+  test.each([["TypeScript", process.execPath, "far.ts", typescriptSnippet], ["Python", "python3", "far.py", pythonSnippet]] as const)("the %s helper sends prompts to this computer only", async (language, program, name, snippet) => {
+    if (language === "Python" && !posix) return;
+    const file = path.join(workdir, name), proxied: string[] = [];
+    writeFileSync(file, snippet());
+    const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: request => { proxied.push(request.url); return Response.json({}); } });
+    const through = `http://127.0.0.1:${proxy.port}`, env = { HTTP_PROXY: through, http_proxy: through, HTTPS_PROXY: through, https_proxy: through, NO_PROXY: "", no_proxy: "" };
+    received = [];
+    for (const address of ["http://traces.example.com/v1/traces", "https://127.0.0.1.example.com/v1/traces", "http://127.0.0.1@example.com/v1/traces", "http://localhost.example.com:4318/v1/traces"]) {
+      expect(await run([program, file], { ...env, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: address })).toEqual({ status: 0, stderr: "" });
+    }
+    expect(await run([program, file], { ...env, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: endpoint() })).toEqual({ status: 0, stderr: "" });
+    await proxy.stop(true);
+    expect([proxied, received.length]).toEqual([[], 2]);
+  }, 20_000);
+});
+
 describe("browser test span", () => {
   test("is a two-step trace with no model call, posted to the OTLP route", async () => {
     received = [];
@@ -207,5 +255,6 @@ describe("local service", () => {
     expect(await readLocalService(fake({ ok: true, service: "runphantom", port: 6540, runtime: "binary" })))
       .toEqual({ port: 6540, endpoint: "http://127.0.0.1:6540/v1/traces", runtime: "binary" });
     expect((await readLocalService(fake({ ok: true, service: "runphantom", port: 5947 }))).runtime).toBe("source");
+    expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "source", folder: "/home/me/Run-Phantom" }))).folder).toBe("/home/me/Run-Phantom");
   });
 });

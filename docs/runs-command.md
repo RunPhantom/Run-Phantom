@@ -8,6 +8,7 @@ runphantom runs --failed --since 12h           # what went wrong today
 runphantom runs --search "order A9"            # text in prompts, replies, tool results and errors
 runphantom runs show last-failed               # the steps of a run and why it failed
 runphantom runs show 4bf92f35 --step 00f067aa  # the input and output of one step
+runphantom runs review last                    # known problems in a run, and what could not be checked
 runphantom runs compare 4bf92f35 last          # what differs between two runs
 ```
 

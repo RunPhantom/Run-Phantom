@@ -1,4 +1,5 @@
 import {
+  detectInstalledSkillAgents,
   getSkillAgentConfig,
   getSkillAgentTypes,
   isSkillAgentType,
@@ -46,6 +47,12 @@ export function getSupportedInstallAgents(opts: DetectInstallAgentsOptions = {})
     supportsSkills: skillAgents.has(agent),
     supportsMcp: mcpAgents.has(agent),
   }));
+}
+
+/** The agents on this computer that can take both the skills and the MCP server. */
+export async function installedAgents(opts: DetectInstallAgentsOptions): Promise<InstallAgentId[]> {
+  const found = new Set<InstallAgentId>(await detectInstalledSkillAgents());
+  return getSupportedInstallAgents(opts).filter(agent => agent.supportsSkills && agent.supportsMcp && found.has(agent.agent)).map(agent => agent.agent);
 }
 
 export function agentLabel(agent: InstallAgentId): string {

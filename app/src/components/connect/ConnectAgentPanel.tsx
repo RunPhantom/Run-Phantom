@@ -13,7 +13,7 @@ import { useLocalService } from "../../shell/otlp";
 import { CodeBlock } from "./CodeBlock";
 import {
   CONNECT_TABS, DEFAULT_LOCAL_PORT, agentStepSnippet, openAiPythonEnv, EXAMPLE_MODEL, PORT_PLACEHOLDER, cliCommand, codingAgentGuides, curlSnippet,
-  envSnippet, exampleCommand, openTelemetryEnv, pythonSnippet, setupCommand, typescriptSnippet, type CliTarget, type ConnectTabId,
+  envSnippet, exampleCommand, openTelemetryEnv, pythonSnippet, setupCommand, setupPrompt, typescriptSnippet, type CliTarget, type ConnectTabId,
 } from "./connect-snippets";
 import { useNewRunArrival, useTestSpan } from "./use-connect";
 
@@ -48,7 +48,7 @@ function Code({ children }: { children: ReactNode }) {
 
 function FullGuideLink({ tab, children }: { tab: ConnectTabId; children: ReactNode }) {
   return (
-    <Link to={tab === "typescript" ? "/connect" : `/connect?tab=${tab}`} className="inline-flex items-center gap-1 text-13 font-medium text-rp-blue underline-offset-4 hover:underline">
+    <Link to={`/connect?tab=${tab}`} className="inline-flex items-center gap-1 text-13 font-medium text-rp-blue underline-offset-4 hover:underline">
       {children}<ArrowRight aria-hidden="true" className="size-3.5" />
     </Link>
   );
@@ -58,6 +58,13 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
   const { endpoint, cli, unavailable } = service;
   const source = cli.runtime === "source";
   switch (tab) {
+    case "agent":
+      return (
+        <Step title="Paste this into your coding agent">
+          <Hint>Open the project of your agent in Claude Code, Codex, Cursor or another coding agent, and paste the text. It asks you before it changes your code and before it runs your agent. You can paste it twice.</Hint>
+          <CodeBlock code={setupPrompt(cli)} label="Copy setup text" caption="Text for your coding agent" maxHeight={compact ? 260 : 560} unavailable={unavailable} data-connect-prompt />
+        </Step>
+      );
     case "typescript": {
       const example = source && (
         <Step index={compact ? undefined : 1} title="Run the bundled example">
@@ -68,7 +75,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
       );
       const ownCode = (
         <Step index={source && !compact ? 2 : undefined} title="Send steps from your own code">
-          <Hint>No dependencies. Save it as <Code>runphantom.ts</Code> and run <Code>bun runphantom.ts</Code>, or <Code>node runphantom.ts</Code> on Node 23.6 or later: a run of &ldquo;my-agent&rdquo; appears. In your own code, call <Code>startRun</Code> once for each run, <Code>step</Code> after each model or tool call and <Code>finish</Code> at the end.</Hint>
+          <Hint>No dependencies. Save it as <Code>runphantom.ts</Code> and run <Code>bun runphantom.ts</Code>, or <Code>node runphantom.ts</Code> on Node 22.18 or later: a run of &ldquo;my-agent&rdquo; appears. In your own code, call <Code>startRun</Code> once for each run, <Code>step</Code> after each model or tool call and <Code>finish</Code> at the end.</Hint>
           <CodeBlock code={typescriptSnippet(endpoint)} label="Copy TypeScript snippet" caption="runphantom.ts" maxHeight={compact ? 180 : 440} unavailable={unavailable} />
         </Step>
       );
@@ -112,7 +119,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
           )}
           {compact ? <FullGuideLink tab="opentelemetry">Write it to a project&rsquo;s .env instead</FullGuideLink> : (
             <Step index={3} title="Or write the endpoint to your project's .env">
-              <CodeBlock code={cliCommand(cli, "connect --file=/path/to/your/project/.env")} label="Copy connect command" caption={source ? "Shell · Run Phantom folder" : "Shell"} unavailable={unavailable} />
+              <CodeBlock code={cliCommand(cli, "connect --file=/path/to/your/project/.env")} label="Copy connect command" caption="Shell" unavailable={unavailable} />
             </Step>
           )}
         </div>
@@ -126,7 +133,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
       );
     case "coding-agents": {
       const guides = codingAgentGuides(cli);
-      const where = <>{source ? "Run in the Run Phantom folder. " : ""}Replace <Code>/path/to/your/project</Code> with the project&rsquo;s real absolute path, as printed by <Code>pwd -P</Code> inside it. A path through a symlink is refused.</>;
+      const where = <>Replace <Code>/path/to/your/project</Code> with the project&rsquo;s real absolute path, as printed by <Code>pwd -P</Code> inside it. A path through a symlink is refused.</>;
       if (compact) {
         const [claude] = guides;
         return (
@@ -164,7 +171,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
           <Step index={guides.length + 1} title="Or let your agent instrument your app">
             <CodeBlock code={setupCommand(cli)} label="Copy setup command" caption="Shell" unavailable={unavailable} />
             <Hint>
-              This adds the Run Phantom skills to your coding agents. Then type <Code>/instrument-agent</Code> in Claude Code, Codex or Cursor inside your project.
+              This adds the Run Phantom skills, MCP tools and session hooks to the coding agents on this computer, and says what it added. Then type <Code>/instrument-agent</Code> in Claude Code, Codex or Cursor inside your project.
               {cli.port !== DEFAULT_LOCAL_PORT && <> The skill assumes port {DEFAULT_LOCAL_PORT}, so give the agent the endpoint above.</>}
             </Hint>
           </Step>
@@ -192,7 +199,7 @@ export function ConnectAgentPanel({ compact = false, split = false, tab: control
 }) {
   const id = useId();
   const service = useLocalService();
-  const [ownTab, setOwnTab] = useState<ConnectTabId>("typescript");
+  const [ownTab, setOwnTab] = useState<ConnectTabId>("agent");
   const tab = controlledTab ?? ownTab;
   const selectTab = (next: ConnectTabId) => { setOwnTab(next); onTabChange?.(next); };
   const resolved: Resolved = service.data

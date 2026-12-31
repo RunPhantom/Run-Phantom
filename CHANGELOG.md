@@ -13,6 +13,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   each day, and shares its answers with **Review run**, so an answer is paid for
   once. When the words of a reply leave open which work it means, the run
   could not be checked until a model or a person has looked at it.
+- **Set up with one paste.** The README and **Connect an agent** have one text
+  for Claude Code, Codex, Cursor and other coding agents. It installs Run Phantom,
+  connects the agent of a project and ends with a reviewed run. It asks before it
+  changes code and before it runs the agent.
+- **Review a run in the terminal.** `runphantom runs review RUN` prints the
+  problems that **Review run** knows and what could not be checked.
 - **Missing model calls.** **Review run** says when a tool ran and no recorded
   model call asked for it, because then a part of the run was not recorded.
 - **Results as a table.** **Reports and CI** in an experiment now downloads a
@@ -257,6 +263,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **`runphantom setup` changes less.** It adds skills and tools only to the coding
+  agents on this computer, names each file, and starts at login only with
+  `--start-at-login` or a yes.
+- **The copied helpers never stop your agent.** They send steps to this computer only,
+  never through a proxy, and give up when Run Phantom does not answer.
 - **Checks and judges read longer tool results.** A tool result can have 16 KB
   instead of 4 KB, and one run 64 KB of them. A text of more than 4,096
   characters or a list of more than 100 rows no longer makes a result unreadable.
@@ -340,6 +351,13 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **No problems found** now says when not everything was checked. **Create regression
+  case** starts with the check for the problem that the review found, and **Create
+  check** offers the dataset of the same agent.
+- The OpenTelemetry variables on **Connect an agent** made Python send no traces when
+  only the HTTP exporter was installed.
+- Commands on **Connect an agent** and in messages name the folder of a source
+  checkout. `bun x runphantom-dev` asked npm for that name in every other folder.
 - **Review run** reports fewer problems that are none. When a refund times out and a
   later lookup shows one like it, the review says that this could not be decided. And
   "I've processed your refund for order 12" no longer counts as a claim that the order

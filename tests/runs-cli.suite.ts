@@ -6,6 +6,7 @@ import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { cost, difference, duration, innermostFailures, plainText, stepTree } from "../src/runs-cli";
 import { createServer } from "../src/server";
+import { PROGRAM } from "../src/source-paths";
 
 const saved = { db: process.env.RUNPHANTOM_DB_PATH, secrets: process.env.RUNPHANTOM_SECRET_STORE_PATH };
 const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aaaa2222" + "0".repeat(23) + "2", OLD = "bbbb3333" + "0".repeat(23) + "3";
@@ -26,6 +27,7 @@ function trace(id: string, startedAt: number, steps: Step[]) {
 const agent = { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support" };
 const model = (question: string, answer: string) => ({ "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-5-nano", "gen_ai.provider.name": "openai", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 200,
   "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: question }] }]), "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: answer }] }]) });
+const LIED = "abcd2222" + "0".repeat(23) + "2", UNLISTED = "abcd3333" + "0".repeat(23) + "3";
 const tool = (args: string, result: string) => ({ "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.arguments": args, "gen_ai.tool.call.result": result });
 
 beforeAll(async () => {
@@ -47,6 +49,9 @@ beforeAll(async () => {
     trace(SHAPES, NOW - 14 * 86_400_000, [{ name: "invoke_agent shapes", ms: 1200, attributes: agent }, ...[JSON.stringify({ isError: true, content: [{ type: "text", text: "Order A9 not found" }] }), JSON.stringify({ status: "declined", code: "NO_FUNDS" }), "[\"bad\"]", "null"]
       .map((output, at) => ({ name: `shape_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", output), "gen_ai.tool.name": `shape_${at}` }, error: " " }))]),
     trace(RETRIES, NOW - 15 * 86_400_000, [{ name: "invoke_agent retries", ms: 2000, attributes: agent }, ...Array.from({ length: 8 }, (_, at) => ({ name: `try_${at}`, ms: 5, parent: 0, error: `boom ${at}` }))]),
+    // The list of tools is on the step of the agent, because some libraries do not record it on the model call.
+    ...[LIED, UNLISTED].map(id => trace(id, NOW - 16 * 86_400_000, [{ name: "invoke_agent shop", ms: 2000, attributes: { ...agent, ...(id === LIED ? { "gen_ai.tool.definitions": JSON.stringify([{ type: "function", name: "cancel_order" }]) } : {}) } },
+      { name: "chat", ms: 900, parent: 0, attributes: model("Cancel order A1002.", "I cancelled order A1002.") }])),
     trace(TIMED, NOW - 13 * 86_400_000, [{ name: "invoke_agent pay", ms: 1204, attributes: agent }]),
     trace(MANY, NOW - 11 * 86_400_000, [{ name: "invoke_agent many", ms: 2000, attributes: agent }, ...Array.from({ length: 60 }, (_, at) => ({ name: `level_${at}`, ms: 900 - at, parent: at, error: `boom ${at}. Details ${at}` }))]),
   ]) expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
@@ -68,6 +73,18 @@ async function runs(args: string[], address = url) {
 }
 
 describe("runs in the terminal", () => {
+  test("reviews a run and says what could not be checked", async () => {
+    const lied = await runs(["review", LIED]);
+    expect([lied.err, lied.code]).toEqual(["", 0]);
+    expect(lied.out).toContain("Reviewed without a model: 1 problem, 5 of 5 areas checked.");
+    expect(lied.out).toContain("Problem: The reply says it was done, but cancel_order was never called");
+    expect(lied.out).toEndWith(`Open it: ${url}/runs/${LIED}?review=open\n`);
+    const unlisted = await runs(["review", UNLISTED]);
+    expect(unlisted.out).toContain("no known problem, 4 of 5 areas checked.");
+    expect(unlisted.out).toContain("the trace does not list the agent’s tools");
+    expect((await runs(["review"])).code).toBe(64);
+  });
+
   test("lists the newest first with status, time, tokens and cost", async () => {
     const { out, err, code } = await runs([]);
     expect([err, code]).toEqual(["", 0]);
@@ -87,7 +104,7 @@ describe("runs in the terminal", () => {
   });
   test("says when nothing matches and when the list goes on", async () => {
     expect((await runs(["--search", "nothing holds this"])).out).toBe("No runs match.\n");
-    expect((await runs(["--limit", "2"])).out).toContain("2 of 10 runs.");
+    expect((await runs(["--limit", "2"])).out).toContain("2 of 12 runs.");
   });
   test("shows why a run failed: the step inside, not the agent around it", async () => {
     const { out } = await runs(["show", "last-failed"]);
@@ -186,7 +203,7 @@ describe("runs in the terminal", () => {
   test("never starts a daemon by itself", async () => {
     const { err, code } = await runs([], "http://127.0.0.1:9");
     expect(code).toBe(1);
-    expect(err).toContain("Start it with: runphantom start");
+    expect(err).toContain(`Start it with: ${PROGRAM} start`);
   });
 });
 
