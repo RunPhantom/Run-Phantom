@@ -250,7 +250,7 @@ test("reference shell: real WebSocket closure reports offline and reconnects wit
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "disconnected");
   const offline = page.getByRole("alertdialog", { name: "Run Phantom isn't running.", exact: true });
   await expect(offline).toBeVisible();
-  await expect(offline).toBeFocused();
+  await expect(offline.getByLabel("Command to start Run Phantom", { exact: true })).toBeFocused();
   await capture(page, testInfo, "reference-shell-connection-interrupted");
   outage = false;
   await expectHeader(page, "Runs");

@@ -1,4 +1,4 @@
-import { ENDPOINT_VARIABLE, EXAMPLE_MODEL, quotedFolder } from "../../../../src/connect-helper";
+import { ENDPOINT_VARIABLE, EXAMPLE_MODEL, programInProject, quotedFolder } from "../../../../src/connect-helper";
 
 export type LocalRuntime = "source" | "binary";
 
@@ -9,6 +9,7 @@ export interface LocalService {
   /** "binary" for an installed `runphantom`, "source" for a checkout started with Bun. */
   runtime: LocalRuntime;
   folder?: string;
+  program?: string;
 }
 
 export const DEFAULT_LOCAL_PORT = 5947;
@@ -23,6 +24,8 @@ export interface CliTarget {
   runtime: LocalRuntime;
   /** The source checkout that runs. */
   folder?: string;
+  /** The installed program that runs, as a shell reads it. A coding agent often has another PATH than the terminal that started it. */
+  program?: string;
 }
 export { ENDPOINT_VARIABLE, EXAMPLE_MODEL, pythonSnippet, typescriptSnippet } from "../../../../src/connect-helper";
 export const EXAMPLE_PROMPT = "Where is order A1002?";
@@ -46,11 +49,12 @@ export function endpointForPort(port: number): string {
   return `http://127.0.0.1:${port}/v1/traces`;
 }
 
+const SOURCE_FOLDER = "/path/to/Run-Phantom";
 /**
  * The program, by its folder in a source checkout: `bun x runphantom-dev` would ask npm for a package of that name in every
  * other folder.
  */
-const programOf = ({ runtime, folder }: Pick<CliTarget, "runtime" | "folder">) => runtime === "binary" ? "runphantom" : `bun --cwd=${quotedFolder(folder ?? "/path/to/Run-Phantom")} src/index.ts`;
+export const programOf = ({ runtime, folder, program }: Omit<CliTarget, "port">) => runtime === "binary" ? program ?? "runphantom" : `bun --cwd=${quotedFolder(folder ?? SOURCE_FOLDER)} src/index.ts`;
 /**
  * The CLI finds the local service by RUNPHANTOM_PORT; without it, a non-default port is missed and the CLI starts a second
  * service on 5947.
@@ -58,6 +62,13 @@ const programOf = ({ runtime, folder }: Pick<CliTarget, "runtime" | "folder">) =
 export function cliCommand(service: CliTarget, args: string): string {
   const port = service.port === DEFAULT_LOCAL_PORT ? "" : `RUNPHANTOM_PORT=${service.port ?? PORT_PLACEHOLDER} `;
   return `${port}${programOf(service)} ${args}`;
+}
+
+/** An `eval` command for the person's own project, where the dataset file and their agent are. */
+export function projectCommand(service: CliTarget, command: string, rest: string): string {
+  const program = service.runtime === "binary" ? programOf(service) : programInProject(service.folder ?? SOURCE_FOLDER);
+  const url = service.port === DEFAULT_LOCAL_PORT ? "" : ` --url http://127.0.0.1:${service.port ?? PORT_PLACEHOLDER}`;
+  return `${program} ${command}${url} ${rest}`;
 }
 
 /**

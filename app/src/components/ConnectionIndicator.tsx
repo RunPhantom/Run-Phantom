@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, Folder } from "lucide-react";
+import { useLocalService } from "../shell/otlp";
 import { providerLabel, type AgentProviderId } from "../utils/agent-provider";
 
 type ChannelState = "green" | "amber" | "gray";
@@ -77,6 +78,7 @@ export function ConnectionIndicator({
     };
   }, [showWorkspaceMenu]);
 
+  const source = useLocalService().data?.runtime === "source";
   const installCommand = "bun install";
   const setupCommand = "runphantom setup";
   const dir = status.state === "green" ? cwdLabel(cwd) : "";
@@ -189,12 +191,14 @@ export function ConnectionIndicator({
           </button>
           {firstTimeOpen && (
             <div className="mt-3 space-y-2 border-t border-rp-line-muted pt-3 leading-5 text-rp-ink-soft">
-              <div>
-                From this source checkout, install dependencies once:
-              </div>
-              <div className="flex items-center gap-2 rounded-sm border border-rp-line-muted bg-rp-canvas-blue px-2 py-1.5 font-mono text-[11px] text-rp-ink">
-                <span className="flex-1 select-all break-all">{installCommand}</span>
-              </div>
+              {source && <>
+                <div>
+                  From this source checkout, install dependencies once:
+                </div>
+                <div className="flex items-center gap-2 rounded-sm border border-rp-line-muted bg-rp-canvas-blue px-2 py-1.5 font-mono text-[11px] text-rp-ink">
+                  <span className="flex-1 select-all break-all">{installCommand}</span>
+                </div>
+              </>}
               <div>
                 Register Run Phantom with your detected agent tools once:
               </div>

@@ -375,6 +375,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   `runphantom hooks install codex` then refused to work.
 - The team guide says that sign-in tries behind a proxy share one limit, and what to
   limit in the proxy.
+- Commands on the page and in the terminal work as they are copied, also when Run Phantom
+  runs from its source folder. The commands on a dataset page and in **Check my fix** run
+  in your own project. The dialog for a stopped Run Phantom shows the command that starts
+  it again, with a copy button. **Copy CI command** is now **Copy check command**, because
+  it checks a result that is saved on this computer, and it names the command for a CI job.
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
   deleted them too and did not say so. Settings says that they can hold copies of text
   from your runs. `runphantom reset` still deletes everything, and

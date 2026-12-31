@@ -93,6 +93,13 @@ async function until<T>(check: () => T | Promise<T>, timeout = 30_000): Promise<
   }
 }
 
+test("the hints of the terminal name a command that starts from every folder", async () => {
+  const status = await run(["status"], {}), help = await run(["runs", "--help"], {});
+  expect([status.status, status.stdout]).toEqual([1, `not running\nhint: start it with \`RUNPHANTOM_PORT=${idlePort} ${PROGRAM} start\`, then open http://localhost:${idlePort}\n`]);
+  expect(help.stdout).toContain(`\n    ${PROGRAM} runs show RUN`);
+  expect((await run(["no-such-command"], {})).stderr).toContain(`run \`${PROGRAM} --help\` for usage.`);
+}, TEST_TIMEOUT_MS);
+
 test("a second daemon on the same database is refused in one plain sentence", async () => {
   const port = await freePort();
   cli(["serve"], { RUNPHANTOM_PORT: String(port) });

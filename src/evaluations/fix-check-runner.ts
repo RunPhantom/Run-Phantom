@@ -7,7 +7,7 @@ import { getReplayTraces } from "../replay-map";
 import { changedSince } from "./late-steps";
 import { idsNamedIn, namesAnotherCall } from "./turn-evidence";
 import type { BatchRecord } from "./execution-batches";
-import { PROVE_COMMAND } from "./fix-brief";
+import { PROGRAM_IN_PROJECT } from "../source-paths";
 import { observationReplayUnavailable } from "../spans/normalized";
 import { compareCode, type CodeVersion } from "./code-change";
 import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-version";
@@ -258,7 +258,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     const label = ownCommandOf(this.#db, original.result.runId), terminal = source.kind === "experiment" && original.terminalProblem === null
-      ? { command: `${PROVE_COMMAND} --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
+      ? { command: `${PROGRAM_IN_PROJECT} eval prove --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
     const unknown = label !== null ? `Your own command (${shown(label)}) made this run, so only you can start it again. ${terminal ? "Run it from your terminal." : "Choose a failed case from an experiment to get the command for your terminal."}`
       : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}${terminal ? " Or run your agent from your terminal." : ""}`;
     return { terminal, terminalProblem: original.terminalProblem, runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),

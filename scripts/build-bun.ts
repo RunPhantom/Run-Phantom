@@ -20,14 +20,14 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-type Target =
+export type Target =
   | "bun-darwin-arm64"
   | "bun-darwin-x64"
   | "bun-linux-x64"
   | "bun-linux-arm64"
   | "bun-windows-x64";
 
-const ALL_TARGETS: Target[] = [
+export const ALL_TARGETS: Target[] = [
   "bun-darwin-arm64",
   "bun-darwin-x64",
   "bun-linux-x64",
@@ -140,14 +140,20 @@ function bundleUi(): void {
   // the absolute path. Determinism: respect --sort=name when GNU tar is
   // available, but BSD tar (default macOS) doesn't support it; we lean on
   // tar's natural inode-order which is good enough for our use case.
-  run("tar", ["-czf", UI_BUNDLE, "-C", APP_DIR, "dist"]);
+  run("tar", [...plainTar(), "-czf", UI_BUNDLE, "-C", APP_DIR, "dist"]);
   const size = statSync(UI_BUNDLE).size;
   console.log(
     `[build-bun]   \u2192 ${path.relative(REPO_ROOT, UI_BUNDLE)} (${(size / 1024 / 1024).toFixed(2)} MB)`,
   );
 }
 
-function outputName(target: Target): string {
+/** Options that keep the name of the person who builds, and what macOS stores beside a file, out of a published archive. */
+export function plainTar(): string[] {
+  const bsd = spawnSync("tar", ["--version"], { encoding: "utf8" }).stdout.includes("bsdtar");
+  return ["--format", "ustar", ...(bsd ? ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root"] : ["--owner=root:0", "--group=root:0"])];
+}
+
+export function outputName(target: Target): string {
   const ext = target === "bun-windows-x64" ? ".exe" : "";
   return `runphantom-${target}${ext}`;
 }
@@ -273,4 +279,4 @@ function main(): void {
   console.log(`[build-bun] done (version=${version})`);
 }
 
-main();
+if (import.meta.main) main();

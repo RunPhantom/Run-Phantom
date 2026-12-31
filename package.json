@@ -67,6 +67,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "manifest": "bun scripts/generate-manifest.ts",
+    "package:release": "bun scripts/package-release.ts",
     "install:local": "bun scripts/install-local.ts"
   },
   "dependencies": {

@@ -429,11 +429,11 @@ async function cmdStatus(): Promise<number> {
   if (pid) {
     const unhealthyPort = readPort(STATE_DIR) ?? requestedPort;
     console.log(`pid ${pid} alive but /health on :${unhealthyPort} not responding`);
-    console.log("hint: runphantom stop && runphantom start");
+    console.log(`hint: ${programWithPort()} stop && ${programWithPort()} start`);
     return 2;
   }
   console.log("not running");
-  console.log("hint: start it with `runphantom`, then open http://localhost:" + port);
+  console.log(`hint: start it with \`${programWithPort()} start\`, then open http://localhost:${port}`);
   return 1;
 }
 
@@ -523,8 +523,7 @@ FLAGS
 
   if (part === "guide") {
     const guide = (await (await import("./init-skills")).getSkillFiles()).find(file => file.sourceName === "instrument-agent")!.content;
-    const program = `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
-    console.log(guide.replaceAll("`runphantom ", () => `\`${program} `));
+    console.log(guide.replaceAll("`runphantom ", () => `\`${programWithPort()} `));
     return 0;
   }
   if (part) {
@@ -651,6 +650,8 @@ function getConfiguredPort(): number {
   }
 }
 
+const programWithPort = () => `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
+
 function hasExplicitPort(): boolean {
   return Boolean(process.env[PORT_ENV] && process.env[PORT_ENV]?.trim());
 }
@@ -722,6 +723,7 @@ EVALUATIONS
     runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval play NAME        Play a saved conversation against a local agent, once or several times.
+    runphantom eval check            Decide again for saved results, also with limits for time and cost.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS
@@ -842,7 +844,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       return 0;
     default:
       console.error(`unknown subcommand: ${verb}`);
-      console.error("run `runphantom --help` for usage.");
+      console.error(`run \`${PROGRAM} --help\` for usage.`);
       return 64;
   }
 }
@@ -888,7 +890,7 @@ function writesState([top, verb]: string[]): boolean {
       process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`));
       break;
     case "runs":
-      process.exit(await (await import("./runs-cli")).cmdRuns(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`));
+      process.exit(await (await import("./runs-cli")).cmdRuns(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`, programWithPort()));
       break;
     case "uninstall":
       process.exit(await (await import("./uninstall")).cmdUninstall(process.argv.slice(3)));
@@ -905,7 +907,7 @@ function writesState([top, verb]: string[]): boolean {
       break;
     default:
       console.error(`unknown subcommand: ${top}`);
-      console.error("run `runphantom --help` for usage.");
+      console.error(`run \`${PROGRAM} --help\` for usage.`);
       process.exit(64);
   }
 })().catch((err) => {

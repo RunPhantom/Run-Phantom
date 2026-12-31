@@ -36,6 +36,7 @@ USAGE
         [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
     runphantom eval play <conversation>... --agent NAME --allow-side-effects [options]
+    runphantom eval check --experiment ID [--baseline ID|approved] [options]
 
 EXEC
     Starts your own command once per case instead, paid or free. See runphantom eval exec --help.
@@ -65,6 +66,10 @@ RUN
 
 PLAY
     Plays saved conversations with several turns. Its options and exit codes are in runphantom eval play --help.
+
+CHECK
+    Decides for results that are already saved, also with limits for time, tokens and cost. Nothing runs again.
+    Its options and exit codes are in runphantom eval check --help.
 
 PROVE
     Runs one failed case again and grades the new runs. Its options and exit codes are in runphantom eval prove --help.
@@ -427,6 +432,7 @@ export async function cmdEval(args: string[], defaultUrl: string): Promise<numbe
   if (verb === "prove") return (await import("./cli-prove")).proveFromTerminal(rest, defaultUrl);
   // Everything after -- belongs to the person's own command, also a --help.
   if (verb === "exec") return (await import("./command-cli")).cmdExec(rest, defaultUrl);
+  if (verb === "check") return (await import("./cli-check")).checkEvaluation(rest, "runphantom eval check", defaultUrl);
   if (verb === "play") return (await import("./play-cli")).cmdPlay(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
   if (verb === "baseline") return (await import("./cli-baseline")).cmdBaseline(rest, defaultUrl);

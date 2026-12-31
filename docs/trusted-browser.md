@@ -8,8 +8,10 @@ The local host must explicitly configure an existing Playwright 1.62.1 module, i
 RUNPHANTOM_BROWSER_MODULE=/absolute/path/to/playwright/index.mjs \
 RUNPHANTOM_BROWSER_CACHE=/absolute/path/to/matching/browser-cache \
 RUNPHANTOM_BROWSER_ARTIFACTS=/absolute/path/to/private/browser-artifacts \
-bun src/index.ts serve
+runphantom serve
 ```
+
+From a source checkout, use `bun src/index.ts serve` in the Run Phantom folder.
 
 The module entry must sit beside the matching package manifest. Configuration status means the runtime was found; each engine is qualified when it launches. Missing/incompatible runtime, driver, or engine returns unavailable. There is no automatic source fallback. Chromium, Firefox, and WebKit use fresh owned contexts; native single-select input is deliberately limited to one unique ASCII option label with no ambiguous prefix. Unsupported controls refuse before input. Private/file inputs, ambiguous targets, hidden/disabled controls, frames, locator chaining, and stored SDK references are refused.
 
