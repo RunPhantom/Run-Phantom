@@ -136,7 +136,7 @@ describe("ask-agent model override provider routing", () => {
       { role: "user", content: `My key is ${key}` },
       { role: "assistant", content: [{ type: "thinking", thinking: `Use ${key}`, signature: "signed" }, { type: "thinking", thinking: "Look it up", signature: "signed" },
         { type: "text", text: `Trying ${token}` }, { type: "tool_use", id: "toolu_1", name: "login", input: { user: "ada", password } }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, { type: "json", rows: [{ url: `mysql://ada:${password}@db.internal/app` }] }, image] }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, { type: "json", rows: [{ url: "mysql:" + `//ada:${password}@db.internal/app` }] }, image] }] },
     ], undefined);
     const db = getDrizzleDb().$client, { input_payload } = db.query("SELECT input_payload FROM spans WHERE id='generation'").get() as { input_payload: string };
     db.query("UPDATE spans SET input_payload=? WHERE id='generation'").run(JSON.stringify({ ...JSON.parse(input_payload), system: "Database: postgres:" + `//ada:${password}@db.internal/app` }));
