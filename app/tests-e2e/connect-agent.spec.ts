@@ -28,6 +28,8 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
   await expect(page.getByRole("heading", { name: "Connect an agent", level: 1 })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Workspace breadcrumb" })).toContainText("Connect an agent");
 
+  const { program } = await (await fetch(`${runPhantom.url}/health`)).json() as { program?: string };
+  const command = `RUNPHANTOM_PORT=${runPhantom.port} ${program ?? `bun --cwd="${ROOT}" src/index.ts`}`;
   const endpoint = `http://127.0.0.1:${runPhantom.port}/v1/traces`;
   await expect(page.locator("[data-otlp-snippet]")).toHaveText(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`);
   await page.getByRole("button", { name: "Copy endpoint URL", exact: true }).click();
@@ -38,7 +40,10 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
 
   const tabs = page.getByRole("tablist", { name: "Ways to connect" });
   await tabs.getByRole("tab", { name: "TypeScript / Node", exact: true }).click();
-  await expect(page.locator("[data-connect-example]")).toContainText("--provider openai --model gpt-5.4-nano");
+  const example = page.locator("[data-connect-example]");
+  // The example lies in the checkout, which somebody with only the program does not have.
+  if (program) await expect(example).toHaveCount(0);
+  else await expect(example).toContainText("--provider openai --model gpt-5.4-nano");
   await tabs.getByRole("tab", { name: "curl", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=curl$/);
   await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", await tabs.getByRole("tab", { name: "curl", exact: true }).getAttribute("id") ?? "");
@@ -52,10 +57,10 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
   await expect(tabs.getByRole("tab", { name: "Record coding agents", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(tabs.getByRole("tab", { name: "Record coding agents", exact: true })).toBeFocused();
   const panel = page.getByRole("tabpanel");
-  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${ROOT}" src/index.ts hooks install claude`);
+  await expect(panel).toContainText(`${command} hooks install claude`);
   await expect(panel).toContainText(`hooks install codex`);
   await expect(panel).toContainText(`--port ${runPhantom.port}`);
-  await expect(panel).toContainText(`RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${ROOT}" src/index.ts setup --global`);
+  await expect(panel).toContainText(`${command} setup --global`);
   await expect(panel).toContainText("/instrument-agent");
 
   await page.reload();
