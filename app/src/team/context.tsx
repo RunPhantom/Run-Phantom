@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../hooks/use-polled-query";
 import { Navigate, useParams } from "react-router-dom";
 import { TeamApiError, TeamClient, projectApi, teamQuery, type Page, type Project, type SessionResponse } from "../api/team";
 import { ErrorNotice, Heading, Loading, TeamBrand } from "./common";
@@ -96,7 +97,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
 export function useTeamQuery<T>(key: readonly unknown[], path: string, poll = 0) {
   const { client } = useTeam(); const session = useAccount();
-  return useQuery({ queryKey: ["team", session.session.id, session.user.id, ...key], queryFn: ({ signal }) => client.request<T>(path, { signal }), refetchInterval: poll || false, refetchIntervalInBackground: false });
+  return usePolledQuery({ queryKey: ["team", session.session.id, session.user.id, ...key], queryFn: ({ signal }) => client.request<T>(path, { signal }), refetchInterval: poll || false, refetchIntervalInBackground: false });
 }
 export function useTeamPages<T>(key: readonly unknown[], path: string, filters: object = {}, poll = 0) {
   const { client } = useTeam(); const session = useAccount();

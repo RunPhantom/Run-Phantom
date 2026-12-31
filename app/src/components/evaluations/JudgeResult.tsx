@@ -4,6 +4,7 @@ import type { CaseResult, RubricRule, RuleResult } from "../../../../src/evaluat
 import { GENERAL_REQUIREMENT, onlyCountsAgainst } from "../../../../src/evaluations/judge-request";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
 import { JudgeUsageLine } from "./JudgeCost";
+import { fullTime } from "../../utils/dates";
 
 type Met = NonNullable<RuleResult["requirements"]>[number]["met"];
 const WORDS = { yes: { label: "Met", Icon: Check }, no: { label: "Not met", Icon: X }, unknown: { label: "Cannot tell", Icon: CircleHelp } } as const satisfies Record<Met, unknown>;
@@ -13,7 +14,7 @@ const ORDER: Record<Met, number> = { no: 0, unknown: 1, yes: 2 };
 
 function Provenance({ check, rule, running }: { check: RuleResult; rule: RubricRule | undefined; running: boolean }) {
   if (running && check.reason === "Pending evaluation") return <p className="text-rp-ink-muted">{check.sent ? "Waiting for the judge to answer." : "Not judged yet."}</p>;
-  if (check.reusedFrom) return <p className="text-rp-ink-muted">Reused from <Link to={experimentPath(check.reusedFrom.experimentId)}>an earlier experiment</Link>, judged {new Date(check.reusedFrom.judgedAt).toLocaleString()}. No call was made.</p>;
+  if (check.reusedFrom) return <p className="text-rp-ink-muted">Reused from <Link to={experimentPath(check.reusedFrom.experimentId)}>an earlier experiment</Link>, judged {fullTime(check.reusedFrom.judgedAt)}. No call was made.</p>;
   if (check.usage) return <>
     <JudgeUsageLine usage={check.usage} />
     {check.evaluatorVersion === "rubric:3" && check.usage.costUsd === null && <p className="text-rp-ink-muted">A request was sent. Its highest possible price counts toward your limit.</p>}

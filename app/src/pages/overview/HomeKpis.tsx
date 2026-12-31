@@ -142,8 +142,8 @@ export function KpiStrip({ overview, interactive = true }: { overview: Overview;
   const tiles = buildTiles(overview);
   const window = WINDOW_COPY[overview.window.selection].short;
   return (
-    <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-rp-line bg-rp-line sm:grid-cols-6 xl:grid-cols-5" aria-label="Key numbers" data-home-kpis>
-      {tiles.map((tile, index) => {
+    <div className="rp-kpis"><ul className="grid gap-px overflow-hidden rounded-lg border border-rp-line bg-rp-line" aria-label="Key numbers" data-home-kpis>
+      {tiles.map(tile => {
         const body = (
           <>
             <span className="rp-type-eyebrow text-rp-ink-subtle">{tile.label}</span>
@@ -152,15 +152,15 @@ export function KpiStrip({ overview, interactive = true }: { overview: Overview;
                 <span className="rp-type-kpi" data-kpi-value>{tile.value}</span>
                 {tile.unit && <span className="text-14 font-medium text-rp-ink-muted">{tile.unit}</span>}
               </span>
-              <Sparkline className={cn("mb-1 w-[64px] shrink-0 2xl:w-[88px]", index > 0 && "max-sm:hidden")} values={tile.series} partial={tile.partial} cumulative={tile.cumulative} tone={tile.sparkTone} label={sparkLabel(tile.label, tile.series, tile.partial, WINDOW_COPY[overview.window.selection].phrase, tile.cumulative)} />
+              <Sparkline className="rp-kpi-spark mb-1 shrink-0" values={tile.series} partial={tile.partial} cumulative={tile.cumulative} tone={tile.sparkTone} label={sparkLabel(tile.label, tile.series, tile.partial, WINDOW_COPY[overview.window.selection].phrase, tile.cumulative)} />
             </span>
             <span className="mt-1.5 flex min-h-5 flex-wrap items-center gap-x-1 text-12"><DeltaBadge delta={tile.delta} window={window} /></span>
-            <span className="mt-0.5 truncate text-12 text-rp-ink-subtle" title={typeof tile.detail === "string" ? tile.detail : undefined}>{tile.detail}</span>
+            <span className="mt-0.5 text-12 leading-4 text-rp-ink-subtle">{tile.detail}</span>
           </>
         );
         const classes = "flex h-full min-w-0 flex-col bg-rp-surface px-4 pb-3 pt-3";
         return (
-          <li key={tile.id} className={cn("min-w-0 xl:col-span-1", index === 0 && "col-span-2", index < 3 ? "sm:col-span-2" : "sm:col-span-3")} data-kpi={tile.id}>
+          <li key={tile.id} className="min-w-0" data-kpi={tile.id}>
             {interactive ? (
               <Link to={tile.href} title={tile.title} className={cn(classes, "transition-colors duration-fast hover:bg-rp-row-hover focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]")}>
                 {body}
@@ -169,6 +169,6 @@ export function KpiStrip({ overview, interactive = true }: { overview: Overview;
           </li>
         );
       })}
-    </ul>
+    </ul></div>
   );
 }

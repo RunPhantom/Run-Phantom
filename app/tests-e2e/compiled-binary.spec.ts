@@ -26,7 +26,7 @@ test("compiled binary serves its embedded Run Phantom UI", async ({ page }) => {
   }
 
   await page.goto(`${compiledUrl}/runs`);
-  await expect(page).toHaveTitle("Run Phantom");
+  await expect(page).toHaveTitle("Runs · Run Phantom");
   await expect(page.getByRole("link", { name: /^Run Phantom/ }).first()).toBeVisible();
   expect(await page.locator("[data-runphantom-tagline]").evaluate(
     (element) => element.scrollWidth <= element.clientWidth,

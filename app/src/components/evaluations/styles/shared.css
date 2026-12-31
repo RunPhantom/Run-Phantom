@@ -113,7 +113,6 @@
 .evaluation-empty { display: grid; justify-items: start; gap: 12px; padding: 24px; border: 1px dashed var(--rp-line-dashed); border-radius: var(--rp-radius-sm); color: var(--rp-ink-muted); font-size: 13px; line-height: 20px; }
 .evaluation-management { padding: 4px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-lg); background: var(--rp-surface); font-size: 13px; }
 .evaluation-management[open] { padding-bottom: 16px; }
-.evaluation-upstream-error { margin: 24px 40px 0; border: 1px solid var(--rp-danger-border); border-radius: var(--rp-radius-md); background: var(--rp-danger-soft); padding: 12px 16px; color: var(--rp-danger); font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .evaluation-navigation-primary { gap: 0 20px; }
   .evaluation-subnavigation a { min-height: 44px; }
@@ -122,7 +121,6 @@
   .evaluation-workspace > * + * { margin-top: 18px; }
   .evaluation-panel { padding: 16px; }
   .evaluation-workspace :is(button, select, input:not([type="checkbox"]), summary) { min-height: 44px; }
-  .evaluation-upstream-error { margin-inline: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .evaluation-navigation a, .evaluation-workspace *, .evaluation-workspace *::before, .evaluation-workspace *::file-selector-button { transition: none !important; }

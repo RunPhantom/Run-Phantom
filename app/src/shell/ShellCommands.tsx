@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, Cable, CircleAlert, Contrast, GitCompare, Keyboard, Link2, PanelLeft, Paperclip, PlayCircle, Settings, type LucideIcon } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -10,7 +10,8 @@ import { runsLink } from "../pages/overview/home-model";
 import { runCommand } from "./run-commands";
 import type { Run } from "../utils/types";
 import type { RunListPage } from "../api/runs";
-import { CONNECT_NAV, NAV_ITEMS, SETTINGS_NAV } from "./navigation";
+import { usePageTitle } from "../hooks/use-page-title";
+import { CONNECT_NAV, NAV_ITEMS, SETTINGS_NAV, sectionLabel } from "./navigation";
 import { useRegisterCommands, useRegisterShortcuts, type PaletteCommand, type ShortcutDefinition } from "./commands";
 import { openCommandPalette, openShortcutSheet, paletteSession } from "./overlays";
 import { setThemePreference, toggleTheme } from "./theme";
@@ -19,12 +20,13 @@ import { useRunListSync } from "./use-run-list-sync";
 
 let sampleLoad: Promise<string[]> | null = null;
 
-/** Registers the shell's own palette commands and global shortcuts. Render inside SidebarProvider. */
+/** Registers the shell's own palette commands and global shortcuts, and names the browser tab. Render inside SidebarProvider. */
 export function ShellCommands() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toggleSidebar } = useSidebar();
   useRunListSync();
+  usePageTitle(sectionLabel(useLocation().pathname));
   const recent = useRecentRuns().data?.runs ?? [];
   const recentKey = recent.map(run => `${run.id}:${run.last_updated_at}:${run.error_count ?? 0}:${run.display_name ?? ""}`).join("|");
 

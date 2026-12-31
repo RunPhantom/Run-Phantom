@@ -141,8 +141,8 @@ const Dot = () => <span data-separator aria-hidden="true" className="text-rp-ink
 
 // A stat wraps together with the separator after it, so a wrap can only leave
 // a separator at the end of a line, never at the start of the next one.
-/** Left out on a phone, where each line of stats pushes the run itself down. The cost panel and the steps still have them. */
-const PHONE_HIDDEN: ReadonlySet<string> = new Set(["model", "llm", "tools", "tokens"]);
+/** Left out on a phone, where each line of stats pushes the run itself down. The steps still show it. */
+const PHONE_HIDDEN: ReadonlySet<string> = new Set(["tools"]);
 
 function Stat({ children, last, secondary }: { children: React.ReactNode; last?: boolean; secondary?: boolean }) {
   return <span className={cn("inline-flex items-center gap-1.5", secondary && "max-md:hidden")}>{children}{!last && <Dot />}</span>;

@@ -4,6 +4,7 @@ import type { RunsViewStatus } from "../../../../src/saved-views-protocol";
 import { compact } from "../../components/charts/scale";
 import { fmt } from "../../utils/helpers";
 import { fmtCost } from "../../utils/costs";
+import { clock, day, weekday, weekdayAndDay } from "../../utils/dates";
 
 export const WINDOW_COPY: Record<OverviewWindow, { eyebrow: string; phrase: string; short: string; option: string }> = {
   "1h": { eyebrow: "Last hour", phrase: "in the last hour", short: "1h", option: "Last hour" },
@@ -79,19 +80,14 @@ export function failureOnset(buckets: readonly OverviewBucket[], failed: number)
 
 /** Clock label for a bucket edge: "13:00" within a day, "Tue 18:00" for 7d, "3 Nov" for 30d. */
 export function bucketClock(ms: number, window: OverviewWindow, timeZone?: string): string {
-  const date = new Date(ms);
-  if (window === "30d") return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(date);
-  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(date);
-  if (window === "7d") return `${new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone }).format(date)} ${time}`;
-  return time;
+  if (window === "30d") return day(ms, timeZone);
+  return window === "7d" ? `${weekday(ms, timeZone)} ${clock(ms, timeZone)}` : clock(ms, timeZone);
 }
 
 /** Tooltip heading for a bucket span, e.g. "13:00–14:00" or "Tue 3 Nov". */
 export function bucketTitle(bucket: Pick<OverviewBucket, "start" | "end">, window: OverviewWindow, timeZone?: string): string {
-  if (window === "30d") return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone }).format(new Date(bucket.start));
-  const start = bucketClock(bucket.start, window, timeZone);
-  const end = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(new Date(bucket.end));
-  return `${start}–${end}`;
+  if (window === "30d") return weekdayAndDay(bucket.start, timeZone);
+  return `${bucketClock(bucket.start, window, timeZone)}–${clock(bucket.end, timeZone)}`;
 }
 
 export type DeltaTone = "good" | "bad" | "neutral";

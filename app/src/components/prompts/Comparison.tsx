@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { ArrowRight, Download, RefreshCw, Square, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -34,9 +35,11 @@ const outcomes: Record<string, string> = {
 };
 const outcome = (reason: string) => outcomes[reason] ?? `Reason: ${reason.replace(/_/g, " ")}`;
 const failedStates = new Set(["failed", "timeout", "budget_refused", "unavailable", "interrupted", "authority_lost"]);
-const reasons: Record<string, string> = { credentials_unavailable: "Provider access is not configured.", budget_not_configured: "A spending budget is not configured for this server.", overage_fuse: "Observed usage exceeded its reservation. New spending is blocked.", ceiling_reached: "The admitted server budget is fully held or charged." };
-export function Comparison({ client, source, variables, canEdit, canDelete, scopeLabel, checks }: {
+const reasons: Record<string, string> = { credentials_unavailable: "Needs an API key.", budget_not_configured: "A spending budget is not configured for this server.", overage_fuse: "Observed usage exceeded its reservation. New spending is blocked.", ceiling_reached: "The admitted server budget is fully held or charged." };
+export function Comparison({ client, source, variables, canEdit, canDelete, scopeLabel, checks, keysPath, children }: {
   client: PromptClient; source: PromptRevision | null; variables: Record<string, string>; canEdit: boolean; canDelete: boolean; scopeLabel: string; checks?: (comparisonId: string) => ReactNode;
+  /** Where a missing API key can be added, for a reader who may do that. */ keysPath?: string;
+  /** The fields that fill `variables`. */ children?: ReactNode;
 }) {
   const key = `${scopeLabel}:${source?.id ?? "history"}:${source?.revision ?? 0}:${source?.templateSha256 ?? ""}`;
   const [view, setView] = useState<View | null>(null), [chosen, setChosen] = useState<string[]>([]);
@@ -137,10 +140,12 @@ export function Comparison({ client, source, variables, canEdit, canDelete, scop
     {!current && <p className="prompt-muted">{busy ? "Loading current comparison access…" : "Model comparisons are unavailable for this native owner."}</p>}
     {current && <div className="comparison-layout"><div className="comparison-settings">
       <p className="comparison-source">{source ? `Saved revision ${source.revision} · ${source.name}` : "Select a saved prompt revision to compare it."}<span>Unsaved template changes are excluded.</span></p>
+      {children}
       <fieldset disabled={!canEdit || busy || unresolved}><legend>Models <span>Choose up to four</span></legend><div className="comparison-models">{newestFirst(current.capabilities.models).map(model => {
         const modelKey = `${model.provider}:${model.model}`;
-        return <label key={modelKey} className={chosen.includes(modelKey) ? "comparison-model chosen" : chosen.length >= COMPARISON_TARGET_LIMIT ? "comparison-model limited" : "comparison-model"}><input type="checkbox" checked={chosen.includes(modelKey)} disabled={!chosen.includes(modelKey) && chosen.length >= COMPARISON_TARGET_LIMIT} onChange={() => setChosen(previous => previous.includes(modelKey) ? previous.filter(value => value !== modelKey) : [...previous, modelKey])} /><span><strong>{model.model}</strong><small>{model.provider} · {settingsLabel(model)}</small><small>Reservation ceiling {usd(model.reservationCeilingMicrousd)} at maximum input/output</small>{model.admissionReason && <small className="comparison-access">{reasons[model.admissionReason]}</small>}</span></label>;
+        return <label key={modelKey} className={chosen.includes(modelKey) ? "comparison-model chosen" : chosen.length >= COMPARISON_TARGET_LIMIT ? "comparison-model limited" : "comparison-model"}><input type="checkbox" checked={chosen.includes(modelKey)} disabled={!chosen.includes(modelKey) && chosen.length >= COMPARISON_TARGET_LIMIT} onChange={() => setChosen(previous => previous.includes(modelKey) ? previous.filter(value => value !== modelKey) : [...previous, modelKey])} /><span><strong>{model.model}</strong><small>{model.provider} · {settingsLabel(model)}</small><small>Costs at most {usd(model.reservationCeilingMicrousd)}</small>{model.admissionReason && <small className="comparison-access">{reasons[model.admissionReason]}</small>}</span></label>;
       })}</div></fieldset>
+      {keysPath && current.capabilities.models.some(model => model.admissionReason === "credentials_unavailable") && <p className="prompt-muted">Models that need an API key cannot run yet. <Link to={keysPath}>Add a key in Settings</Link>.</p>}
       <div className="comparison-options"><label>Maximum output tokens<Input inputMode="numeric" value={outputTokens} onChange={event => setOutputTokens(event.target.value)} disabled={!canEdit || busy || unresolved} /><small>1–1,024 tokens per target</small></label><label>Temperature<Input inputMode="decimal" value={temperature} onChange={event => setTemperature(event.target.value)} disabled={!canEdit || busy || unresolved} /><small>0–1, where the model accepts it</small></label><label>Operation budget (USD)<Input inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} disabled={!canEdit || busy || unresolved} /><small>Positive cap, maximum $1</small></label></div>
       <p className="prompt-muted">Reservations bound this operation. Estimates use frozen standard text rates; provider invoices and account balances are unavailable. No request is sent until you confirm Run.</p>
       {unresolved && <p role="status" className="comparison-error">The request outcome is unavailable. Retry the same saved request to retrieve its receipt before starting another comparison.</p>}

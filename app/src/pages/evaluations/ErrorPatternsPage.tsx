@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { lookupRunFacts } from "../../api/runs";
@@ -23,7 +24,7 @@ const STATES = ["all", "open", "returned", "resolved"] as const;
 export function ErrorPatternsPage() {
   const { signature } = useParams(), [params, setParams] = useSearchParams();
   const range = RANGES.find(item => item.value === params.get("range")) ?? RANGES[1], days = Number(range.value) as FailurePatterns["days"];
-  const failures = useQuery({ queryKey: failuresKey(days), queryFn: ({ signal }) => liveApi.failures(days, signal), refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const failures = usePolledQuery({ queryKey: failuresKey(days), queryFn: ({ signal }) => liveApi.failures(days, signal), refetchInterval: 60_000, refetchOnWindowFocus: true });
   const refresh = useRefreshEvaluations();
   useLiveRefresh();
   const change = (name: string, value: string, fallback: string) => {

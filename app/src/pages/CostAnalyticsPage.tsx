@@ -10,11 +10,12 @@ import { evaluationsApi } from "../api/evaluations";
 import { getOverview, type OverviewAgentRow } from "../api/overview";
 import { listRunsPage, type RunListRow } from "../api/runs";
 import { useShortRunIds } from "../components/RunList";
-import { absoluteTime, modelCell } from "../runs/table-model";
+import { modelCell } from "../runs/table-model";
 import { ago, runDisplayName } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import { runsLink } from "./overview/home-model";
 import { PRICE_TABLE_AS_OF } from "../../../src/pricing/list-prices";
+import { fullTime } from "../utils/dates";
 
 const TOP_RUNS = 8;
 const SHARED_RULE = `Reported cost where a call has one, otherwise list prices (${PRICE_TABLE_AS_OF}).`;
@@ -122,7 +123,7 @@ function TopRunsPanel({ context }: { context: CostContext }) {
                 { id: "calls", header: "Calls", cell: row => row.llm_calls.toLocaleString("en-US") },
                 { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => tokenCellText(row.known_input_tokens, row.known_output_tokens, row.token_unknown_calls) },
                 { id: "cost", header: "Cost", headerTitle: SHARED_RULE, cell: row => costCellText(runCost(row), row.cost_unknown_calls, row.llm_calls) },
-                { id: "started", header: "Started", className: "max-sm:hidden", cell: row => <span title={absoluteTime(row.started_at)}>{ago(row.started_at)}</span> },
+                { id: "started", header: "Started", className: "max-sm:hidden", cell: row => <span title={fullTime(row.started_at)}>{ago(row.started_at)}</span> },
               ]}
               emptyLabel={`No priced runs ${COST_WINDOW_COPY[context.window].phrase}.`}
             />

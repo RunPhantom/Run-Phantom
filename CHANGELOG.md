@@ -412,8 +412,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   and the failed steps of a run, and its reply can be checked if the agent step or the
   last model call shows it. An experiment still needs the question on one step around
   the agent. If it stands only in the long prompt, as with OpenAI Agents, LangGraph or
-  the Vercel AI SDK without such a step, every check is **Could not check**. The tokens of the Vercel AI SDK, which adds them up on a
-  step around its requests, now count once and can be limited too.
+  the Vercel AI SDK without such a step, every check is **Could not check**. The tokens
+  of the Vercel AI SDK, which adds them up on a step around its requests, now count once
+  and can be limited too.
 - A reply that is longer than 16 KB or holds `[REDACTED]` says so, and so does a step
   around the model calls that is too long to show the reply. The reason used to be that
   no complete response was captured.
@@ -423,6 +424,26 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   refund for order `4471` is found whether the agent sends a number or a text. Such a
   check could not decide anything before. It has a new version, also where the values are
   texts, so regrade an approved baseline with such a check once before you compare.
+- A screen that cannot read its data says so and keeps saying it. **Verification**,
+  **Experiments**, **Reports**, **Review queues** and others switched between an error
+  and "Loading", or showed 0, "none" or "Not set" for something nobody had read.
+- **Review queues** has an **Open run** link and names the failed step beside the item.
+  If you approve without an answer, the message stands at the field and the cursor
+  goes there.
+- Every page has its own title in the browser tab, with the name of the run, dataset or
+  experiment that is open.
+- On a phone, a run shows its whole name, its model, model calls and tokens. The
+  trajectory leaves out a duration that does not fit instead of cutting it.
+- Dates and times follow the language of your browser on every screen.
+- A check has the same name in the results as in the case editor. Links to steps of the
+  same tool say which one they open, such as **Open issue_refund (step 3)**.
+- Lists of runs, checks and experiments in **Reports**, **Compare findings** and
+  **Verification** show the time and the question, so that two with one name can be
+  told apart. If there is nothing to choose, a link leads to where you can make it.
+- **Compare models** shows only what it needs, and leads to the settings when a key is
+  missing. A new tab in **Settings** starts at its top. The numbers on **Home** and
+  **Cost & usage** stay whole beside the chat, the columns in **Search** no longer
+  overlap, and an empty cost chart says how many calls have no price.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

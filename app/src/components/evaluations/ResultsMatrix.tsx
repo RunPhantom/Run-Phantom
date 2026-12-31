@@ -4,8 +4,9 @@ import type { DatasetHistory } from "../../api/evaluations-c";
 import type { SnapshotMetrics, Status } from "../../../../src/evaluations/protocol";
 import { fmtCost } from "../../utils/costs";
 import { measurement } from "./SnapshotPreview";
-import { day, Outcome } from "./outcome";
+import { Outcome } from "./outcome";
 import { cellText, CHECK_GROUPS, GROUP_LABELS, groupCell, type CaseRow, type CheckGroup, type Sort, type SortKey } from "./results-model";
+import { moment } from "../../utils/dates";
 
 export type MatrixView = "checks" | "repeats" | "history";
 export const rowId = (caseId: string) => `case-row-${caseId}`;
@@ -32,7 +33,7 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
         {view === "checks" && <>{groups.map(group => <th key={group} scope="col" data-group-column>{GROUP_LABELS[group]}</th>)}{heading("tokens", "Tokens")}{heading("cost", "Cost")}{heading("time", "Time")}<th scope="col" data-extra>Review</th></>}
         {view === "repeats" && <>{Array.from({ length: passes }, (_, index) => <th key={index} scope="col">Run {index + 1}</th>)}<th scope="col">All runs</th></>}
         {view === "history" && columns.map((item, index) => <th key={item.id} scope="col" data-break={index + 1 < columns.length && columns[index + 1].version !== item.version || undefined} title={`${item.name}, revision ${item.version}`}>
-          <span className="results-column-name">{item.name}</span><span className="evaluation-meta">{day(item.createdAt)} · r{item.version}</span></th>)}
+          <span className="results-column-name">{item.name}</span><span className="evaluation-meta">{moment(item.createdAt)} · r{item.version}</span></th>)}
       </tr></thead>
       <tbody ref={body}>{rows.map(row => {
         const { caseId, caseName, result } = row, pending = waiting(row), status = pending ? null : row.status, rating = reviews.get(caseId);

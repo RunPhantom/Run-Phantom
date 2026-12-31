@@ -3,6 +3,7 @@ import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
 import { TOKEN_CATEGORIES, type CategoryRate, type FrozenRateRevision } from "../../../../src/pricing/protocol";
 import { fmtCost } from "../../utils/costs";
 import { compact } from "../charts/scale";
+import { clock, weekdayAndDay } from "../../utils/dates";
 
 export const COST_WINDOWS = ["1h", "24h", "7d", "30d"] as const;
 export type CostWindow = typeof COST_WINDOWS[number];
@@ -91,13 +92,10 @@ export function costBuckets(report: Pick<CostAnalyticsReport, "window" | "byTime
   return buckets;
 }
 
-const hourFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
-const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-
 /** Tooltip heading: local clock times for hour buckets, the UTC calendar day for day buckets. */
 export function costBucketTitle(bucket: Pick<CostBucket, "start" | "end">, size: "hour" | "day"): string {
-  if (size === "day") return `${dayFormat.format(new Date(bucket.start))} (UTC)`;
-  return `${hourFormat.format(new Date(bucket.start))}–${hourFormat.format(new Date(bucket.end))}`;
+  if (size === "day") return `${weekdayAndDay(bucket.start, "UTC")} (UTC)`;
+  return `${clock(bucket.start)}–${clock(bucket.end)}`;
 }
 
 export interface TileDelta { text: string; direction: "up" | "down" | "flat"; label: string }
@@ -125,6 +123,14 @@ export function coverage(metric: MetricPopulation, verb: string): string {
   if (metric.knownCount === total) return total === 1 ? `The 1 call ${verb}` : `All ${plural(total, "call")} ${verb}`;
   if (metric.knownCount === 0) return total === 1 ? `The 1 call not ${verb}` : `None of ${plural(total, "call")} ${verb}`;
   return `${metric.knownCount.toLocaleString("en-US")} of ${plural(total, "call")} ${verb}`;
+}
+
+/** What an empty chart says. Calls without a price or a count are still calls. */
+export function emptyChartText(metrics: readonly MetricPopulation[], missing: string, period: string): string {
+  const calls = metrics[0].eligibleCount;
+  if (calls === 0) return `No model calls ${period}`;
+  if (metrics.every(metric => metric.knownCount === 0)) return calls === 1 ? `The one call has no ${missing}` : `None of the ${calls.toLocaleString("en-US")} calls has a ${missing}`;
+  return `The ${missing}s add up to zero`;
 }
 
 export function tokenCoverage(metric: MetricPopulation): string {

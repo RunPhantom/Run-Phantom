@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityEvidence } from "./AccessibilityEvidence";
 import { useQuery } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Camera, Square, Play } from "lucide-react";
 import { Button, buttonVariants } from "../ui/button";
 import { Input } from "../ui/input";
@@ -15,8 +16,8 @@ type TargetKind = "css" | "role" | "label" | "test-id";
 const touch = "min-h-11";
 const scope = (session?: BrowserSummary) => session ? `${session.id}:${session.generation}` : "";
 export function TrustedBrowser({ runId, onReport }: { runId?: string; onReport: () => void }) {
-  const status = useQuery({ queryKey: ["trusted-browser-status"], queryFn: api.status, refetchInterval: 5000 });
-  const sessions = useQuery({ queryKey: ["trusted-browser-sessions"], queryFn: api.sessions, refetchInterval: 1000 });
+  const status = usePolledQuery({ queryKey: ["trusted-browser-status"], queryFn: api.status, refetchInterval: 5000 });
+  const sessions = usePolledQuery({ queryKey: ["trusted-browser-sessions"], queryFn: api.sessions, refetchInterval: 1000 });
   const artifacts = useQuery({ queryKey: ["trusted-browser-artifacts"], queryFn: api.artifacts });
   const epoch = useRef(0);
   useEffect(() => () => { epoch.current++; }, []);

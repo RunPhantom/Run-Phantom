@@ -27,6 +27,6 @@ export function ComparePage() {
       actions={<RefreshButton disabled={experiments.isLoading} onRefresh={refresh} />} />
     <EvaluationAlert message={experiments.error?.message} onRefresh={refresh} />
     {experiments.isLoading ? <p role="status" className="evaluation-meta">Loading experiments…</p>
-      : <div className="evaluation-analysis-grid"><ExperimentComparison experiments={experiments.data ?? []} selection={selection} onSelect={select} /></div>}
+      : experiments.data && <div className="evaluation-analysis-grid"><ExperimentComparison experiments={experiments.data} selection={selection} onSelect={select} /></div>}
   </div>;
 }

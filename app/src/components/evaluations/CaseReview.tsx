@@ -6,7 +6,6 @@ import { Link } from "react-router-dom";
 import { ArrowUpRight, Split } from "lucide-react";
 import { evaluationsApi, type Experiment } from "../../api/evaluations";
 import { diffStats, wordDiff, type DiffPart } from "../playground/word-diff";
-import { ruleLabel } from "./RuleEditor";
 import { CheckDetail, stepPath as spanPath, ToolPath } from "./CasePanel";
 import { saveReviewOnEnter } from "./Experiments";
 import { HumanReview } from "./HumanReview";

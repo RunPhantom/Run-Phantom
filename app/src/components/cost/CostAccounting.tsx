@@ -7,8 +7,8 @@ import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
 import { Select } from "../ui/input";
 import { fmtCost } from "../../utils/costs";
 import { populationSentences, ratePolicyLines, reasonLines } from "./cost-model";
+import { fullTime } from "../../utils/dates";
 
-const dateTime = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function Amount({ value, money = false }: { value: MetricPopulation; money?: boolean }) {
   const text = value.knownSum === null ? "—" : money ? fmtCost(value.knownSum) : value.knownSum.toLocaleString("en-US");
@@ -63,7 +63,7 @@ export function CostAccounting({ report }: { report: CostAnalyticsReport }) {
             <h3 className="rp-type-eyebrow text-rp-ink-subtle">What is counted</h3>
             {populationSentences(report.population).map(line => <p key={line} data-cost-population>{line}</p>)}
             <p className="text-13 text-rp-ink-muted">
-              Window: {dateTime.format(report.window.from)} to {dateTime.format(report.window.to)}, by each call&rsquo;s start time.
+              Window: {fullTime(report.window.from)} to {fullTime(report.window.to)}, by each call&rsquo;s start time.
               {report.window.bucket === "day" ? " Days in the chart are UTC calendar days." : ""} The exported JSON has the exact UTC bounds.
             </p>
           </div>
@@ -148,7 +148,7 @@ export function CostAccounting({ report }: { report: CostAnalyticsReport }) {
                 ))}
               </ul>
             )}
-          <p className="mt-2 break-words">Captured data revision <code className="font-mono text-12 text-rp-ink">{report.sourceRevision}</code> · {report.population.acquiredSpans.toLocaleString("en-US")} steps read · computed {dateTime.format(report.asOf)}.</p>
+          <p className="mt-2 break-words">Captured data revision <code className="font-mono text-12 text-rp-ink">{report.sourceRevision}</code> · {report.population.acquiredSpans.toLocaleString("en-US")} steps read · computed {fullTime(report.asOf)}.</p>
         </section>
       </div>
     </details>

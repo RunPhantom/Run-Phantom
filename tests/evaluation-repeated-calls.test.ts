@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { caseNameFor, checkSentence, readCheck } from "../app/src/components/evaluations/check-text";
+import { caseNameFor, checkSentence, readCheck, stepNames } from "../app/src/components/evaluations/check-text";
 import { limitCheck } from "../src/evaluations/checks/limit";
 import type { LimitRule, Rule, Snapshot } from "../src/evaluations/protocol";
 import { evaluateRule } from "../src/evaluations/rules";
@@ -17,6 +17,10 @@ describe("the same call again and again", () => {
     expect(check(runWith([toolCall("policy"), ...times(3, lookup)]))).toEqual({ status: "fail", reason: "lookup_order was called 3 times with the same input. The maximum is 2.", spanIds: ["span-2", "span-3", "span-4"] });
     expect(check(runWith(times(2, lookup)))).toMatchObject({ status: "pass", reason: "lookup_order was called 2 times with the same input." });
     expect(check(runWith(times(2, lookup)), rule(1)).status).toBe("fail");
+  });
+  test("links to steps with the same tool say which step they open", () => {
+    const run = runWith([toolCall("policy"), lookup(), lookup()]);
+    expect([...stepNames(run, ["span-1", "span-3"]).values()]).toEqual(["policy", "lookup_order (step 3)"]);
   });
   test("another input is another call, and the order of keys is not an input", () => {
     expect(check(runWith([lookup({ page: 1 }), lookup({ page: 2 }), lookup({ page: 3 })]), rule(1))).toMatchObject({ status: "pass", reason: "No tool was called twice with the same input." });

@@ -22,6 +22,4 @@ export function CopyText({ text, label, variant = "outline", disabled = false }:
   </span>;
 }
 
-export const day = (time: number) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-export const moment = (time: number) => new Date(time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const message = (cause: unknown) => cause instanceof Error && cause.message ? cause.message : "That did not work. Try again.";

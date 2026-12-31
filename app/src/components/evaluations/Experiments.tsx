@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Link } from "react-router-dom";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -65,7 +66,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   onQuery: (patch: Partial<ResultsQuery>, replace?: boolean) => void; onStarted: (experiment: Experiment) => void;
 }) {
   const queryClient = useQueryClient(), mounted = useMounted();
-  const experiment = useQuery({
+  const experiment = usePolledQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
     retry: (failures, cause) => failures < 1 && !deleted(cause),
     // Later steps of an agent run take its result back, so a finished one is looked at again.

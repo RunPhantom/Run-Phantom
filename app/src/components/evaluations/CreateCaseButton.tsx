@@ -8,6 +8,6 @@ const CaseSheet = lazy(() => import("./CaseSheet").then(module => ({ default: mo
 /** Opens the case editor beside the run, so the evidence stays where it is. */
 export function CreateCaseButton({ runId, toolSpanId = "", className, size = "sm" }: { runId: string; toolSpanId?: string; } & Pick<ButtonProps, "className" | "size">) {
   const [open, setOpen] = useState(false);
-  return <><Button type="button" variant="outline" size={size} className={className} aria-haspopup="dialog" onClick={() => setOpen(true)}><ListChecks aria-hidden="true" /><span>Create regression case</span></Button>
+  return <><Button type="button" variant="outline" size={size} className={className} aria-haspopup="dialog" onClick={() => setOpen(true)}><ListChecks aria-hidden="true" /><span>Create <span className="max-md:sr-only">regression </span>case</span></Button>
     {open && <Suspense fallback={null}><CaseSheet runId={runId} toolSpanId={toolSpanId} onClose={() => setOpen(false)} /></Suspense>}</>;
 }

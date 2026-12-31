@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
@@ -41,6 +41,7 @@ import "./settings.css";
 import { fetchPrices, modelPricingConsentEnabled, setModelPricingConsent } from "../utils/costs";
 import { LIST_PRICES, PRICE_TABLE_AS_OF } from "../../../src/pricing/list-prices";
 import { PROVIDER_CHECK_COOLDOWN_MS, type ProviderCheckResult } from "../../../src/provider-connection-protocol";
+import { clockWithSeconds } from "../utils/dates";
 
 type Tab = "agents" | "keys" | "debug";
 
@@ -113,6 +114,8 @@ export function SettingsPage() {
     debug: null,
   });
 
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [tab]);
   useEffect(() => {
     if (!hashTab(location.hash)) return;
     const frame = requestAnimationFrame(() => document.getElementById(`settings-${location.hash.slice(1)}`)?.scrollIntoView({ block: "start" }));
@@ -198,7 +201,7 @@ export function SettingsPage() {
         </nav>
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
+      <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
         <div className="w-full max-w-4xl pb-16">
           <SectionBlock
             key={tab}
@@ -467,7 +470,7 @@ function ConnectionCheck({ label, configured, state, onCheck }: { label: string;
               <span className="min-w-0 break-words">
                 <span className="text-rp-ink">{result.message}</span>
                 {result.latencyMs !== null && <span className="ml-1.5 font-mono text-rp-ink-muted">{result.latencyMs} ms</span>}
-                <span className="ml-1.5 text-rp-ink-muted">· checked {new Date(result.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
+                <span className="ml-1.5 text-rp-ink-muted">· checked {clockWithSeconds(result.checkedAt)}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
                 {result.providerMessage && <span className="mt-0.5 block text-rp-ink-muted">{label} said: {result.providerMessage}</span>}
               </span>
             </span>
@@ -605,6 +608,7 @@ function KeysSection() {
                 description={provider.usage}
                 value={drafts[provider.key]}
                 saved={configured}
+                unknown={statuses ? undefined : statusError ? "Unknown" : "Checking…"}
                 sourceIsEnv={configured && status?.source === "env" ? true : fromEnv}
                 envVar={status?.env_var}
                 hint={hints?.[provider.key] ?? null}

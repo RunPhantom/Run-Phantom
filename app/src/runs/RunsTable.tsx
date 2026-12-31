@@ -6,7 +6,8 @@ import type { RunListRow } from "../api/runs";
 import { ago, runDisplayName, runStatus, runStatusTone } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import type { RunsTableColumn, RunsViewFilters, RunsViewSort } from "../../../src/saved-views-protocol";
-import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, rowStatusText, tokensCell, type CellText, type RunsDensity } from "./table-model";
+import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, rowStatusText, tokensCell, type CellText, type RunsDensity } from "./table-model";
+import { fullTime } from "../utils/dates";
 
 const OVERSCAN = 12;
 const LOAD_MORE_AHEAD = 30;
@@ -401,7 +402,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             );
           }
           case "started":
-            return <div key={column} role="gridcell" className="truncate px-2 text-right text-[12px] text-rp-ink-muted" title={absoluteTime(row.started_at)}>{ago(row.started_at)}</div>;
+            return <div key={column} role="gridcell" className="truncate px-2 text-right text-[12px] text-rp-ink-muted" title={fullTime(row.started_at)}>{ago(row.started_at)}</div>;
         }
       })}
       {onMenu && <div role="gridcell" className="flex items-center justify-center">

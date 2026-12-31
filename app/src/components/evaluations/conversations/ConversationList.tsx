@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../../hooks/use-polled-query";
 import { Bot, FileJson, Plus, Trash2 } from "lucide-react";
 import { conversationsApi, type ScenarioSummary } from "../../../api/evaluations-e";
 import { ago, plural } from "../../../utils/helpers";
@@ -27,8 +28,8 @@ export function ConversationList() {
   const queryClient = useQueryClient(), navigate = useNavigate(), { notify, isCurrent } = useEvaluationWorkspace(), mounted = useMounted(), heading = useRef<HTMLHeadingElement>(null), page = useRef<HTMLDivElement>(null);
   // The saved list goes away with its last conversation.
   function afterDelete() { const title = heading.current ?? page.current?.querySelector("h1"); if (title) title.tabIndex = -1; return title; }
-  const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
-  const played = useQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : HISTORY_REFRESH_MS });
+  const saved = usePolledQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
+  const played = usePolledQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : HISTORY_REFRESH_MS });
   const [removing, setRemoving] = useState<ScenarioSummary | null>(null), [slow, setSlow] = useState(false);
   // A clear opens this list while something else had the cursor. Opening it from a link or a bookmark needs no help.
   const { state } = useLocation(), arrival = useNavigationType(), replaced = useRef(arrival === NavigationType.Replace && !!(state as { keepControlFocus?: boolean } | null)?.keepControlFocus);

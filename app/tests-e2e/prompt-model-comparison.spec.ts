@@ -16,12 +16,15 @@ async function source(page: Page, fixture: Awaited<ReturnType<typeof startCompar
   await expect(page.getByRole("button", { name: "Compile revision 1", exact: true })).toBeEnabled(); await page.getByLabel("topic", { exact: true }).fill("Literal $& {{next}} <img src='https://untrusted.invalid/pixel'>");
   await page.getByRole("button", { name: "Compare models", exact: true }).click(); await expect(page.getByTestId("comparison-workspace").getByLabel("gpt-4.1", { exact: false })).toBeVisible();
 }
+const showView = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 /** gpt-5.4 must not match gpt-5.4-nano. */
 const modelName = (model: string) => new RegExp(`${model.replaceAll(".", "\\.")}(?![\\w.-])`);
 for (const mode of ["local", "Team"] as const) test(`actual ${mode} saved-revision comparison confirms four native targets, exports output and fits six widths`, async ({ page, comparison }) => {
   test.setTimeout(180000); const errors: string[] = [], foreign: string[] = [];
   page.on("pageerror", error => errors.push(error.message)); page.on("request", request => { if (new URL(request.url()).origin !== comparison.url && !request.url().startsWith("blob:")) foreign.push(request.url()); });
   await source(page, comparison); const pane = page.getByTestId("comparison-workspace");
+  await showView(page, "Write"); await page.getByLabel("Template", { exact: true }).fill("Unsaved replacement is excluded"); await showView(page, "Compare models");
+  await expect(page.getByLabel("Template", { exact: true })).toHaveCount(0);
   await expect(pane.getByRole("checkbox", { checked: true })).toHaveCount(0); await expect(pane.getByRole("button", { name: "Run comparison", exact: true })).toBeDisabled();
   await expect(pane.getByRole("checkbox")).toHaveCount(12);
   await expect(pane.getByRole("checkbox", { name: /gpt-6\.1-terra/ })).toHaveAccessibleName(/openai · reasoning medium · provider temperature/);
@@ -29,7 +32,6 @@ for (const mode of ["local", "Team"] as const) test(`actual ${mode} saved-revisi
   for (const model of ["gpt-6.1-terra", "gpt-4.1", "claude-sonnet-5-5", "claude-sonnet-4-6"]) await pane.getByRole("checkbox", { name: modelName(model) }).check();
   for (const model of ["gpt-5.4", "claude-opus-4-6"]) await expect(pane.getByRole("checkbox", { name: modelName(model) })).toBeDisabled();
   await expect(pane.getByRole("checkbox", { checked: true })).toHaveCount(4);
-  await page.getByLabel("Template", { exact: true }).fill("Unsaved replacement is excluded");
   await pane.getByRole("button", { name: "Run comparison", exact: true }).click(); await expect(page.getByRole("alertdialog")).toContainText("Send revision 1"); await expect(page.getByRole("button", { name: "Keep working", exact: true })).toBeFocused(); await page.keyboard.press("Escape"); await expect(pane.getByRole("button", { name: "Run comparison", exact: true })).toBeFocused();
   await pane.getByRole("button", { name: "Run comparison", exact: true }).click(); await page.getByRole("button", { name: "Confirm run comparison", exact: true }).click();
   for (let position = 0; position < 4; position++) await expect(pane.getByTestId(`comparison-output-${position}`)).toContainText("Review Literal $& {{next}} <img");
@@ -47,14 +49,14 @@ for (const mode of ["local", "Team"] as const) test(`actual ${mode} saved-revisi
   }
   writeFileSync(path.join(comparison.artifactRoot, `${comparison.mode}-measurements.json`), JSON.stringify({ measurements, errors, foreign, provenance: "Current actual source owner/router/SQLite/default built UI with explicit controlled HTTP provider transport; zero paid calls." }, null, 2));
   await pane.getByRole("button", { name: "Clear comparison content", exact: true }).click(); await expect(page.getByRole("alertdialog")).toContainText("Saved prompts and captured reports remain available"); await page.getByRole("button", { name: "Permanently clear comparisons", exact: true }).click();
-  await expect(pane.getByText("Content removed", { exact: true })).toBeVisible(); await expect(pane.getByTestId("comparison-output-0")).toHaveCount(0); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("Unsaved replacement is excluded"); expect(errors).toEqual([]); expect(foreign).toEqual([]);
+  await expect(pane.getByText("Content removed", { exact: true })).toBeVisible(); await expect(pane.getByTestId("comparison-output-0")).toHaveCount(0); await showView(page, "Write"); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("Unsaved replacement is excluded"); expect(errors).toEqual([]); expect(foreign).toEqual([]);
 });
 test("actual local held native comparison cancels all targets without refunding started work and source changes discard old results", async ({ page, comparison }) => {
   test.setTimeout(90000); await source(page, comparison); const pane = page.getByTestId("comparison-workspace"); await page.getByLabel("topic", { exact: true }).fill("[hold] bounded native request");
   for (const model of ["gpt-5.4", "gpt-4.1", "claude-opus-4-6", "claude-sonnet-4-6"]) await pane.getByRole("checkbox", { name: modelName(model) }).check();
   await pane.getByRole("button", { name: "Run comparison", exact: true }).click(); await page.getByRole("button", { name: "Confirm run comparison", exact: true }).click(); await expect(pane.getByRole("button", { name: "Cancel comparison", exact: true })).toBeVisible();
   await pane.getByRole("button", { name: "Cancel comparison", exact: true }).click(); await expect(pane.locator(".comparison-state")).toHaveText(["cancelled", "cancelled", "cancelled", "cancelled"]); await expect(pane.getByTestId("comparison-output-0")).toHaveCount(0);
-  await page.getByLabel("Template", { exact: true }).fill("New immutable {{topic}}"); await page.getByRole("button", { name: "Save new revision", exact: true }).click(); await expect(page.getByRole("button", { name: "Compile revision 2", exact: true })).toBeEnabled(); await expect(pane.getByRole("region", { name: "Comparison results", exact: true })).toHaveCount(0);
+  await showView(page, "Write"); await page.getByLabel("Template", { exact: true }).fill("New immutable {{topic}}"); await page.getByRole("button", { name: "Save new revision", exact: true }).click(); await expect(page.getByRole("button", { name: "Compile revision 2", exact: true })).toBeEnabled(); await expect(pane.getByRole("region", { name: "Comparison results", exact: true })).toHaveCount(0);
 });
 test("actual local comparison marks answers cut off by the output token limit as possibly incomplete", async ({ page, comparison }) => {
   test.setTimeout(90000); await source(page, comparison); const pane = page.getByTestId("comparison-workspace"); await page.getByLabel("topic", { exact: true }).fill("[length] long answer");

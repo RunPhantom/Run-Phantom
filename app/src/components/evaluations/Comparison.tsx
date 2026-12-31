@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { experimentsApi } from "../../api/evaluations-c";
@@ -91,7 +92,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   return <section aria-label="Experiment comparison" className="space-y-4 text-13">
     {dataset && <p className="evaluation-meta">Only experiments on <strong>{experiments.find(item => item.datasetId === dataset)?.datasetName ?? "an unavailable dataset"}</strong>. <Button variant="link" size="sm" onClick={() => onSelect({ dataset: "" }, true)}>Show every dataset</Button></p>}
     <BaselinePicker experiments={experiments} dataset={dataset} baseline={baseline} candidate={candidateId} approvedName={approved ? name(approved.experimentId) : null} onChange={pick} />
-    {!candidateId && <p className="evaluation-empty-note">Choose a candidate to see what changed. It is compared with the approved baseline, or with the experiment before it.</p>}
+    {!candidateId && <p className="evaluation-empty-note">{experiments.length ? "Choose a candidate to see what changed. It is compared with the approved baseline, or with the experiment before it." : <>No experiments yet. <Link to="/evaluations/datasets">Open a dataset</Link> and start one.</>}</p>}
     {single.error && !candidate && <p role="alert" className="evaluation-alert">{single.error.message}</p>}
     {same && <p role="alert" className="results-warning">Choose two different experiments.</p>}
     {subject && known && !baseline && <p role="status" className="evaluation-meta">There is nothing to compare with yet. No approved baseline and no earlier full experiment on this revision.</p>}
