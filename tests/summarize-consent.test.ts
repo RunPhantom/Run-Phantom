@@ -50,6 +50,11 @@ test("the summary route never contacts a provider without explicit consent for t
     const secret = `sk-proj-${"A1b2C3d4".repeat(4)}`;
     expect((await post({ content: `User: deploy with ${secret}`, consent: { provider: "anthropic", model: PROVIDER_SUMMARY.model } })).status).toBe(200);
     expect(providerCalls[1].body.messages[0].content).toBe("User: deploy with [REDACTED]");
+    const named = "token: plainvalue1\ndb:\n  password: plainvalue2\nregion: eu";
+    expect((await post({ content: named, consent: { provider: "anthropic", model: PROVIDER_SUMMARY.model } })).status).toBe(200);
+    const sent = providerCalls[2].body.messages[0].content;
+    expect(sent).not.toContain("plainvalue");
+    expect(sent).toContain("region: eu");
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

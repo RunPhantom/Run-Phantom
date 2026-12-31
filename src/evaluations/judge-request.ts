@@ -4,9 +4,8 @@ import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
 import { endingFact, saidBeforeEnd } from "./ending-words";
 import { isMasked } from "./tool-response";
-import { scrubLogins } from "../verification/redaction";
-import { redactNestedText } from "../verification/serialization";
-import { WITHHELD } from "./run-review/private";
+import { REDACTED_VALUE, scrubLogins } from "../verification/redaction";
+import { mask, WITHHELD } from "./run-review/private";
 import { doubtReason, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 
@@ -59,8 +58,11 @@ function withoutLogins<T>(value: T): T {
   return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item)])) as T : value;
 }
 
-const holdsCredential = (value: unknown): boolean => typeof value === "string" ? redactNestedText(value) !== value
-  : !!value && typeof value === "object" && Object.values(value).some(holdsCredential);
+/** What withoutLogins replaced is safe already. Anything else that a review would hide stops the request. */
+function holdsCredential(value: unknown): boolean {
+  const sent = withoutLogins(value ?? null);
+  return JSON.stringify(mask(sent, REDACTED_VALUE)) !== JSON.stringify(sent);
+}
 export const NOT_SENT = "This run may hold a password or another credential, and other parts of it may repeat the value, so nothing was sent";
 /** Why a record is not sent although the snapshot saw nothing hidden in it. Asked only before sending, so that saved results stay as they are. */
 export function credentialGap(record: Record<string, unknown>): string | null {
