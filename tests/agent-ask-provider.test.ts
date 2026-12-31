@@ -129,6 +129,27 @@ describe("ask-agent model override provider routing", () => {
     expect(calls[0].body.messages[1]).toEqual({ role: "user", content: "8 test files, 48 tests passed" });
     expect(calls[0].body).not.toHaveProperty("tools");
   });
+  test("secrets in a run and in the question are hidden, and IDs, names and images are not", async () => {
+    const key = "sk-proj-" + "a1B2c3D4e5F6g7H8".repeat(3), token = "ghp_" + "Z9y8X7w6V5u4".repeat(3), password = "hunter2-invented";
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+    seed("anthropic", "claude-haiku-4-5", [
+      { role: "user", content: `My key is ${key}` },
+      { role: "assistant", content: [{ type: "thinking", thinking: `Use ${key}`, signature: "signed" }, { type: "thinking", thinking: "Look it up", signature: "signed" },
+        { type: "text", text: `Trying ${token}` }, { type: "tool_use", id: "toolu_1", name: "login", input: { user: "ada", password } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: `password=${password}` }, image] }] },
+    ], undefined);
+    const db = getDrizzleDb().$client, { input_payload } = db.query("SELECT input_payload FROM spans WHERE id='generation'").get() as { input_payload: string };
+    db.query("UPDATE spans SET input_payload=? WHERE id='generation'").run(JSON.stringify({ ...JSON.parse(input_payload), system: `Database: postgres://ada:${password}@db.internal/app` }));
+    // The preview of a step is cut after 140 characters, in the middle of this key.
+    db.query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms) VALUES('source','tool','login','TOOL_CALL','OK',?,?,1,2)").run(`${"x ".repeat(60)}${key}`, JSON.stringify({ password }));
+    const response = await realFetch(`${base}/api/agents/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run_id: "source", question: `Is ${token} valid?` }) });
+    expect((await response.json() as { status: string }).status).toBe("answered");
+    const sent = JSON.stringify(calls[0].body);
+    for (const secret of [key.slice(0, 14), token, password]) expect(sent).not.toContain(secret);
+    expect(calls[0].body.system).toContain("db.internal/app");
+    expect(calls[0].body.messages[1].content).toEqual([{ type: "thinking", thinking: "Look it up", signature: "signed" }, { type: "text", text: expect.stringContaining("Trying ") }, { type: "tool_use", id: "toolu_1", name: "login", input: { user: "ada", password: "[REDACTED]" } }]);
+    expect(calls[0].body.messages[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text" }, image] });
+  });
   test("unsupported explicit model families never fall back to the trace provider or contact either endpoint", async () => {
     seed("anthropic", "claude-haiku-4-5");
     for (const model of ["gemini-2.5-flash", "opaque-custom-model"]) {
