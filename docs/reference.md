@@ -45,9 +45,11 @@ There is no login: everybody with an account on the same computer can reach the
 port, read the runs and start programs as you. Do not run Run Phantom on a shared
 server.
 
-In the chat, Claude Code and Codex can read your runs and the files of the project.
-They change files and run commands without asking only if you turn that on, on the
-connect card or in **Settings**, **Agent endpoints**. Text inside a recorded run
+In the chat, Claude Code and Codex can read your runs and the files of the project,
+and leave notes on runs. They can do more only if you turn that on, on the connect
+card or in **Settings**, **Agent endpoints**: change files, run commands, replay a
+run, ask the captured agent, act in an app or a browser, and work with datasets,
+evaluations and reviews. Text inside a recorded run
 could then also tell them to do something.
 
 ```bash
