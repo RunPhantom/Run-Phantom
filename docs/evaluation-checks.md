@@ -106,6 +106,8 @@ Some rules apply to all of them:
   path, or add **A tool is called and works**. A step marked as failed does not count, and neither does a result that
   reports an error, such as `{"success": false}`. A retry that works is enough. The check is **Could not check** if the
   result was not captured, is longer than 16 KB, hides its state behind a mask, or only reads as if something went wrong.
+  The wording of a result is read in English only. A tool that reports errors in another language has to return a success flag
+  or a field named `error`, or end its step with an error.
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
   was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
   older version saved does not show whether a step recorded an error without ending in one.
