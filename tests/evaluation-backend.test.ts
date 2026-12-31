@@ -117,6 +117,16 @@ describe("evaluation workbench backend", () => {
     expect(JSON.stringify(rows)).not.toContain("private-value"); expect(JSON.stringify(rows)).not.toContain("private-review");
     expect(s.getExperiment(done.id).verdict).toBe("pass");
   });
+  test("a NUL character is named as what a dataset cannot hold", () => {
+    const s = service(), { datasetId } = s.createDataset({ name: "Dataset" }), item = { name: "Case", input: "Refund 4471", rules: [outputRule] };
+    const save = (change: object) => () => s.updateDataset(datasetId, { expectedVersion: 1, cases: [{ ...item, ...change }] });
+    expect(save({ input: "Refund\0 4471" })).toThrow("case input cannot contain a NUL character");
+    expect(save({ name: "nul\0" })).toThrow("case name cannot contain a NUL character");
+    expect(() => s.createDataset({ name: "x\0" })).toThrow("dataset name cannot contain a NUL character");
+    expect(() => s.importDataset({ ...s.exportDataset(datasetId), cases: [{ ...item, input: "\0" }] })).toThrow("case input cannot contain a NUL character");
+    expect(save({ name: " " })).toThrow("case name must be a nonempty string of at most 128 characters");
+    expect(save({})().cases).toHaveLength(1);
+  });
   test("source expansion cannot save a revision whose portable export exceeds the import limit", () => {
     const s = service(); run("large-source", "q".repeat(16 * 1024));
     const initial = s.createDataset({ name: "Portable boundary" });
