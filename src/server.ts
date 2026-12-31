@@ -12,6 +12,8 @@ import { randomUUID } from "crypto";
 import { normalizeOtelId } from "./ids";
 import { searchRuns, RunSearchError } from "./run-search";
 import { hasProviderSummaryConsent, PROVIDER_SUMMARY, summaryContent } from "./summary-protocol";
+import { mask } from "./evaluations/run-review/private";
+import { REDACTED_VALUE } from "./verification/redaction";
 import { searchSpanHits, searchSuggestions, localSearchScope, SearchResourceError } from "./local-search-resources";
 import { getRunComparison, RunComparisonError } from "./run-comparison";
 import { publicCaptureMetadata } from "./spans/adapters/capture-visibility";
@@ -3219,7 +3221,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
     const changingProvider = requestedModel !== null
       && provider !== detectProvider(continuation.model, continuation.provider);
-    const providerMessages = continuation.messages.map((message) => changingProvider
+    const providerMessages = continuation.messages.map(maskProviderMessage).map((message) => changingProvider
       ? cleanCrossProviderTextMessage(message)
       : cleanProviderMessage(message));
     if (providerMessages.some((message) => message === null)) {
@@ -3246,7 +3248,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
       return;
     }
 
-    const framedQuestion = buildAgentAskQuestion({ question, run, spans });
+    const systemPrompt = maskForProvider(continuation.systemPrompt);
+    const framedQuestion = maskForProvider(buildAgentAskQuestion({ question, run, spans }));
     const contextMessages = [
       // The providers refuse a message without content, and Anthropic also one that holds only spaces.
       ...providerMessages.filter(message => typeof message?.content === "string" ? message.content.trim() : message?.content?.length),
@@ -3259,12 +3262,12 @@ export async function createServer(port: number, options: { comparisons?: Compar
     };
     if (provider === "openai") {
       requestBody.messages = [
-        { role: "system", content: continuation.systemPrompt },
+        { role: "system", content: systemPrompt },
         ...contextMessages,
       ];
       requestBody.max_completion_tokens = 4096;
     } else {
-      requestBody.system = continuation.systemPrompt;
+      requestBody.system = systemPrompt;
       requestBody.messages = contextMessages;
       requestBody.max_tokens = 4096;
     }
@@ -3601,7 +3604,8 @@ function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null 
 
 function previewText(value: unknown, limit: number): string | null {
   if (value == null) return null;
-  const text = contentToText(value).replace(/\s+/g, " ").trim();
+  // Masked before it is cut, because half a key is no longer recognised as one.
+  const text = maskForProvider(contentToText(value)).replace(/\s+/g, " ").trim();
   if (!text) return null;
   return text.length > limit ? `${text.slice(0, limit)}...` : text;
 }
@@ -3625,6 +3629,26 @@ const ALLOWED_PROVIDER_CONTENT_KEYS: Record<string, Set<string>> = {
   tool_result: new Set(["type", "tool_use_id", "content", "is_error"]),
   thinking: new Set(["type", "thinking", "signature"]),
 };
+
+const maskForProvider = <T>(value: T): T => mask(value, REDACTED_VALUE);
+
+/** Hides secrets in the text of a captured message. IDs, names and images stay as they are. */
+function maskProviderMessage(message: any): any {
+  return message && typeof message === "object" ? { ...message, content: maskProviderContent(message.content) } : message;
+}
+
+function maskProviderContent(content: any): any {
+  if (!Array.isArray(content)) return maskForProvider(content);
+  return content.flatMap((part: any) => {
+    const type = part?.type;
+    if (type === "text") return { ...part, text: maskForProvider(part.text) };
+    if (type === "tool_use") return { ...part, input: maskForProvider(part.input) };
+    if (type === "tool_result") return { ...part, content: maskProviderContent(part.content) };
+    // The provider signed this text and refuses a changed one.
+    if (type === "thinking") return maskForProvider(part.thinking) === part.thinking ? part : [];
+    return ["image", "image_url", "input_image"].includes(type) ? part : maskForProvider(part);
+  });
+}
 
 function cleanProviderMessage(message: any): Record<string, any> {
   const clean: Record<string, any> = {};

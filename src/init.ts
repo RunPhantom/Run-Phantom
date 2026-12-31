@@ -1,6 +1,7 @@
 import { manageClaudeHooks } from "./coding-hooks/commands";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import tty from "node:tty";
 import { applyInstallPlan, mcpCleanupWarnings } from "./install/apply";
@@ -8,6 +9,7 @@ import { agentLabel, installedAgents } from "./install/detect";
 import { buildInstallPlan } from "./install/plan";
 import { runInstallWizard } from "./install/wizard";
 import type { InstallScope } from "./install/types";
+import { ensurePrivateFolder } from "./owner-file";
 import { enableRunPhantomStartup, type RunPhantomStartupCommand } from "./runphantom-startup";
 import { SOURCE_ENTRY } from "./source-paths";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
@@ -213,6 +215,10 @@ export async function cmdSetup(argv: string[]): Promise<number> {
   // when the installer pipes us through bash (RUNPHANTOM_SETUP_TTY=1).
   const ttyInput = hasInteractiveStdin() ? null : openTtyInput();
   const interactive = hasInteractiveStdin() || Boolean(ttyInput);
+  const apply: typeof applyInstallPlan = (plan, options) => {
+    ensurePrivateFolder(path.join(os.homedir(), ".runphantom"));
+    return applyInstallPlan(plan, options);
+  };
 
   try {
     if (!args.explicit && interactive) {
@@ -220,7 +226,7 @@ export async function cmdSetup(argv: string[]): Promise<number> {
       if (skipped) return 0;
       args.scope = plan.items[0]?.scope ?? args.scope;
       args.startAtLogin = startAtLogin === true;
-      const result = await applyInstallPlan(plan, {
+      const result = await apply(plan, {
         binPath: args.binPath ?? undefined,
         registryFile: args.registryFile ?? undefined,
         bundleRoot: args.bundleRoot ?? undefined,
@@ -237,7 +243,7 @@ export async function cmdSetup(argv: string[]): Promise<number> {
     }
 
     const plan = buildInstallPlan({ agents, scope, cwd: args.cwd });
-    const result = await applyInstallPlan(plan, {
+    const result = await apply(plan, {
       binPath: args.binPath ?? undefined,
       registryFile: args.registryFile ?? undefined,
       bundleRoot: args.bundleRoot ?? undefined,

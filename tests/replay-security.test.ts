@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import path from "node:path";
 import { _internal as replayInternal } from "../src/replay";
 import { _serverInternal } from "../src/server";
 import { _internal as agentsConfigInternal } from "../src/agents-config";
+import { childWaitMs } from "./helpers/state-wait";
 
 describe("replay response security", () => {
   test("keeps agent errors bounded and does not reflect message or stack", async () => {
@@ -64,6 +66,20 @@ describe("replay request lifecycle", () => {
 });
 
 describe("trace trust boundaries", () => {
+  test("starts only what the project itself names, whatever a program on a local port says", () => {
+    const home = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-health-")));
+    try {
+      const child = spawnSync(process.execPath, ["--no-env-file", path.join(import.meta.dir, "fixtures/replay-health-answers.ts")], { cwd: home, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: childWaitMs(20_000) });
+      expect(child.stderr).toBe("");
+      expect(JSON.parse(child.stdout)).toEqual({
+        addressOnly: { found: true, registry: {}, again: "not_registered" },
+        foreignAnswer: { registryChanged: false, foundOnNewPort: 61041, models: ["m-2"], command: "bun own.ts" },
+        storedEarlier: { withoutProject: "not_registered", overwritten: "bun own.ts" },
+        started: ["own"],
+      });
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  }, childWaitMs(25_000));
+
   test("does not trust a discovered replay agent that omits its project path", () => {
     expect(agentsConfigInternal.healthMatchesAgent(
       "code-agent",

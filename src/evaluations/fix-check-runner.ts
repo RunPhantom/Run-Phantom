@@ -53,7 +53,7 @@ const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, ca
 const DEFAULT_PORT = 5947;
 /** `gen_ai.agent.name` is not enough: a run can hold several agents, and only this attribute says which one to start again. */
 const UNNAMED_AGENT = "This run does not name its agent, so Run Phantom cannot run it again. Set the attribute runphantom.event.name on the first step of a run to the agent's name in .runphantom/agents.yaml. Then record the failure again.";
-const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
+const SETUP_HELP = "Run `runphantom replay register` in the repository of this agent. If it has no .runphantom/agents.yaml yet, open it in your coding agent and run /setup-agent-replay first. Then try again.";
 
 function runCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > L.MAX_RUNS) throw new EvaluationError(`Choose 1 to ${L.MAX_RUNS} runs`);

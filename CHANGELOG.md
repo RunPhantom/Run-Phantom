@@ -363,6 +363,18 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   command in a shell.
 - **A rule in a reply is no wrong number.** "Older than 30 days" was compared with
   a field such as `days: 45` and reported as a number that differs from it.
+- Replay and **Check my fix** start only the command in the `.runphantom/agents.yaml`
+  of a registered project. Before, a program on a local port could name a command for
+  itself, and Run Phantom ran it later. An agent that already runs still works without
+  registration.
+- `ask_agent` hides keys, passwords and similar values in a run before it sends the run
+  to OpenAI or Anthropic.
+- A damaged `secrets.json` no longer puts a part of its content into the log.
+- `~/.runphantom` is closed to other accounts whichever command comes first. After
+  `runphantom setup` or `runphantom replay register` it stayed open, and
+  `runphantom hooks install codex` then refused to work.
+- The team guide says that sign-in tries behind a proxy share one limit, and what to
+  limit in the proxy.
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
   deleted them too and did not say so. Settings says that they can hold copies of text
   from your runs. `runphantom reset` still deletes everything, and

@@ -225,8 +225,9 @@ function readStore(): SecretFile {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(raw) as Record<string, unknown>;
-  } catch (err) {
-    throw securityError(`secret store contains invalid JSON: ${(err as Error).message}`);
+  } catch {
+    // The parser quotes the file in its message, and this error ends up in the log.
+    throw securityError(`${filePath} is not valid JSON. Correct it, or delete it and save your keys again.`);
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw securityError("secret store must contain a JSON object");

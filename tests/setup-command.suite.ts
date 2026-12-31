@@ -26,6 +26,7 @@ test("setup changes only the coding agents that are on this computer, and names 
   expect(out).toContain(`Codex: `);
   expect(out).toContain(path.join(home, ".codex", "config.toml"));
   expect(has(".codex", "config.toml")).toBe(true);
+  if (process.platform !== "win32") expect(fs.statSync(path.join(home, ".runphantom")).mode & 0o777).toBe(0o700);
   for (const folder of [".claude", ".claude.json", ".cursor", ".codeium", ".config/opencode", ".config/amp", "Library/LaunchAgents", ".config/autostart"]) expect([folder, has(folder)]).toEqual([folder, false]);
 }, WAIT);
 
