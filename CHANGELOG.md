@@ -351,6 +351,7 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- The OpenAI and Anthropic example servers listen on this computer only.
 - The trusted browser says why it refuses a page that still holds the pairing snippet,
   and what to do.
 - Steps that start in the same millisecond are listed in the order of their recorded
