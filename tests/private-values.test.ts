@@ -8,14 +8,15 @@ import { NOT_SENT } from "../src/evaluations/judge-request";
 import { loadSnapshot } from "../src/evaluations/loader";
 import type { RubricRule } from "../src/evaluations/protocol";
 import { mask, WITHHELD } from "../src/evaluations/run-review/private";
+import { isMeasured, scrubSecretText } from "../src/verification/redaction";
 import { createServer } from "../src/server";
 import { PROVIDER_SUMMARY, summaryContent } from "../src/summary-protocol";
 import { answers, openai, provider } from "./helpers/evaluation-w3-b";
 import { captureScene, temporaryWorkspace } from "./helpers/run-review";
 
 /** Invented, and an address is joined here so that no scanner takes this file for a leak. The digits stand for a password that is a number. */
-const SECRET = "Zq7plainvalue", DIGITS = 98765432, json = JSON.stringify;
-const holdsSecret = (text: string) => text.includes(SECRET) || text.includes(String(DIGITS));
+const SECRET = "Zq7plainvalue", DIGITS = 98765432, LETTERS = "abcdefghijklmnopqrstu", json = JSON.stringify;
+const holdsSecret = (text: string) => text.includes(SECRET) || text.includes(LETTERS) || text.includes(String(DIGITS));
 
 const secrets: Array<[string, string]> = [
   ["in a list", json({ token: [SECRET] })], ["in an object", json({ password: { value: SECRET } })], ["as a number", json({ password: DIGITS })], ["below a name with a space", json({ "client secret": SECRET })],
@@ -25,13 +26,21 @@ const secrets: Array<[string, string]> = [
   ["in a short list without quotes", `tokens: [${SECRET}, ${SECRET}]`], ["in quotes with a space", `password: "correct ${SECRET} x"`], ["in several words", `password: correct horse ${SECRET}`], ["in a .env file", `SMTP_PASS=${SECRET}`], ["in Ruby", `:password => "${SECRET}"`],
   ["in a sentence", `My API key: ${SECRET} please`], ["in a cookie", `Cookie: theme=dark; connect.sid=${SECRET}`], ["in the address of a database", ["postgres:", `//bob:${SECRET}@db/app`].join("")], ["in a header", `Authorization: Bearer ${SECRET}`], ["as an amount that is none", json({ access_tokens: [DIGITS] })],
   ["in bold Markdown", `- **Password:** ${SECRET}`], ["in HTML", `<b>API key:</b> ${SECRET}`], ["in Markdown code", `\`token\`: \`${SECRET}\``], ["in a long list without quotes around its name", `token = ["${"a".repeat(5_000)}", "${SECRET}"]`],
+  ["behind a line break in JSON", json({ content: `DB_HOST=db.internal\nDB_PASSWORD=${SECRET}\nPORT=1` })], ["below a section in JSON", json({ content: `[db]\npassword=${SECRET}` })], ["in a header inside JSON", json({ content: `a: b\nx-api-key: ${SECRET}` })],
+  ["behind a tab in JSON", json({ content: `A=1\tGITHUB_TOKEN=${SECRET}` })], ["behind a line break in JSON inside JSON", json({ content: [{ type: "text", text: json({ env: `A=1\nDB_PASSWORD=${SECRET}\nB=2` }) }] })],
+  ["on a command line", `run --password=${SECRET}`], ["in .npmrc", `//registry.npmjs.org/:_authToken=${SECRET}`], ["in TypeScript", `const password: string = "${SECRET}"`], ["as a fallback in code", `const key = process.env.API_KEY ?? "${SECRET}"`], ["in a comparison", `if password == "${SECRET}"`],
+  ["of small letters only", `Authorization is Bearer ${LETTERS}`], ["in angle brackets", json({ password: `<${SECRET}>` })], ["in curly brackets", json({ password: `{${SECRET}}` })], ["below a name that ends in type", json({ secret_type: SECRET })],
+  ["below a name that ends in used", json({ last_password_used: String(DIGITS) })], ["in a list of tokens", json({ tokens: [String(DIGITS)] })], ["below backup tokens", json({ backup_tokens: DIGITS })], ["in the words of a schema", json({ password: { type: "string", title: SECRET } })],
+  ["behind another secret", `"ssn" = null;password = ${SECRET}`],
 ];
 const harmless = [
   "prompt_tokens: 12", json({ total_tokens: 1200 }), "max_tokens=4096, total_tokens: 1200", "token count: 1200", "We used a lot (tokens: 350).", "x-ratelimit-remaining-tokens: 149000", json({ usage: { prompt_tokens: 12, prompt_tokens_details: { cached_tokens: 0 }, output_token_details: { reasoning_tokens: 0 } } }),
-  "password reset e-mail was sent", "Never ask for the password; send the link.", "token: expired", json({ password_reset_sent: true, password_changed_at: "2026-12-01T10:00:00Z", failed_password_attempts: 3 }), json({ password: null, token: "" }),
-  json({ token_type: "bearer", expires_in: 3600 }), "Your Basic subscription includes authentication.", json({ businessName: "Acme GmbH" }), "To rotate the API key: open Settings.", "To change your password:\n- Settings\n- Reset", json({ parameters: { properties: { password: { type: "string", description: "The new one" } } } }),
-  'headers = {"Authorization": f"Bearer {token}", "x-api-key": settings.key}', 'const usage = { "output_tokens": usage.outputTokens };', 'word = count === 1 ? "token" : "tokens"', "async function login(user: string, password: string) {}", "Set password: <password>",
+  "password reset e-mail was sent", "Never ask for the password; send the link.", "token: expired", json({ password_reset_sent: true }), json({ password: null, token: "" }),
+  json({ token_type: "bearer", expires_in: 3600 }), "Your Basic subscription includes authentication.", json({ businessName: "Acme GmbH" }), "To rotate the API key: open Settings.", "To change your password:\n- Settings\n- Reset", json({ parameters: { properties: { password: { type: "string" } } } }),
+  'headers = {"Authorization": f"Bearer {token}", "x-api-key": settings.key}', 'word = count === 1 ? "token" : "tokens"', "async function login(user: string, password: string) {}", "Set password: <password>",
 ];
+/** The scrub for shared traces hides a part of these, and a summary hides whatever that scrub does. */
+const SCRUBBED = /"token_type"|Your Basic|To change your|"tokens"$|password: string|<password>/;
 const LEADS = ["", "Here it is: "];
 
 describe("one masking for everything that is sent to a model", () => {
@@ -43,7 +52,14 @@ describe("one masking for everything that is sent to a model", () => {
       if (!lead && text.includes("region: eu")) expect(summarized).toContain("region: eu");
     }
   });
-  test.each(harmless)("%s stays as it is", text => { for (const lead of LEADS) { expect(mask(lead + text)).toBe(lead + text); expect(summaryContent(lead + text)).toBe(lead + text); } });
+  test.each(harmless)("%s stays as it is", text => { for (const lead of LEADS) { expect(mask(lead + text)).toBe(lead + text); if (!SCRUBBED.test(text)) expect(summaryContent(lead + text)).toBe(lead + text); } });
+  test("a summary shows nothing that the scrub for shared traces hides", () => {
+    const texts = [...secrets.map(([, text]) => text), ...harmless, `token: |\n  1;Cookie:\n- ${SECRET}`, `"tokens": |\n  1, x-api-key:\n- ${SECRET}`, json({ a: `A=1\nclient secret=ok\nprocess.env.API_KEY: string = correct ${SECRET}` })];
+    for (const first of texts) for (const second of texts) for (const between of [" ", ";", "\n"]) {
+      const text = first + between + second, scrubbed = scrubSecretText(text), words = summaryContent(text).match(/\w{4,}/g) ?? [];
+      expect(words.filter(word => !scrubbed.includes(word) && !/REDACTED|UNAVAILABLE/.test(word))).toEqual([]);
+    }
+  });
   test("a value in an object is judged by its name as well", () => {
     expect(mask({ token: [SECRET], usage: { total_tokens: 1200 }, headers: [{ name: "x-api-key", value: SECRET }], password: null })).toEqual({ token: WITHHELD, usage: { total_tokens: 1200 }, headers: [{ name: "x-api-key", value: WITHHELD }], password: null } as never);
   });
@@ -51,8 +67,8 @@ describe("one masking for everything that is sent to a model", () => {
     for (const [, text] of secrets) for (let cut = 1; cut <= text.length; cut++) { const once = summaryContent(`User: ${text.slice(0, cut)}\n\nAssistant: ${text}`); expect(summaryContent(once)).toBe(once); }
   });
   test("time grows in step with the length of the text", () => {
-    for (const text of ['"token":["a'.repeat(20_000), "token: [".repeat(25_000), "token: '".repeat(25_000), "token: |\n".repeat(20_000), `token:\n${"  - a\n".repeat(37_000)}`, "password: a ".repeat(20_000), `password: ${"a. ".repeat(75_000)}`, '\\"a\\":\\"'.repeat(30_000), "token\\n".repeat(37_000), "Basic ".repeat(37_000), `{"tokens":${"[".repeat(125_000)}`]) {
-      const startedAt = performance.now(); mask(text);
+    for (const text of ['"token":["a'.repeat(20_000), "token: [".repeat(25_000), "token: '".repeat(25_000), "token: |\n".repeat(20_000), `token:\n${"  - a\n".repeat(37_000)}`, "password: a ".repeat(20_000), `password: ${"a. ".repeat(75_000)}`, '\\"a\\":\\"'.repeat(30_000), "token\\n".repeat(37_000), "\\".repeat(40_000), `password: ${"\\".repeat(40_000)}`, `tokens: ${"!".repeat(40_000)}x`, "Basic ".repeat(37_000), `{"tokens":${"[".repeat(125_000)}`]) {
+      const startedAt = performance.now(); mask(text); summaryContent(text); isMeasured("tokens", text);
       expect(performance.now() - startedAt).toBeLessThan(2_000);
     }
   });
@@ -91,7 +107,7 @@ describe("what leaves this machine", () => {
   }
   test("the dialog shows the text that the provider receives", async () => {
     for (const [, text] of secrets) expect(holdsSecret(await send(event(text, `Here it is: ${text}`)))).toBe(false);
-    for (const text of harmless) expect(await send(event("Hello", text))).toContain(`Assistant: ${text}`);
+    for (const text of harmless.filter(text => !SCRUBBED.test(text))) expect(await send(event("Hello", text))).toContain(`Assistant: ${text}`);
     await send(event("🙂".repeat(3_000), `${"line \n\n\t".repeat(2_000)}token: |\n  ${SECRET}`));
   });
   test("a key does not escape because the text is cut in the middle of it", async () => {
@@ -104,6 +120,8 @@ describe("what leaves this machine", () => {
 
   const rule: RubricRule = { kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Is it right?", threshold: 1, evidence: { toolPath: true, toolResults: true }, requirements: [{ id: "right", text: "Is it right?" }] };
   const score: RubricRule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Is it right?", threshold: .5 };
+  /** A judge gets a login as a mask, so it is asked about these. */
+  const MASKED_LOGIN = /postgres:|"password":"[<{]|last_password_used/;
   let runs = 0;
   async function judge(place: "request" | "reply" | "result", text: string, check: RubricRule) {
     const id = `judged-${runs++}`, spare = temporaryWorkspace();
@@ -114,11 +132,11 @@ describe("what leaves this machine", () => {
       return { bodies: bodies.map(({ raw }) => raw), reason };
     } finally { spare(); }
   }
-  test("a judge is asked nothing about a run with a secret", async () => {
-    for (const [name, text] of secrets) for (const place of ["request", "reply", "result"] as const) for (const check of [rule, score]) {
+  test.each(secrets)("a judge is asked nothing about a run with a secret %s", async (name, text) => {
+    for (const place of ["request", "reply", "result"] as const) for (const check of [rule, score]) {
       const { bodies, reason } = await judge(place, `Here it is: ${text}`, check);
       expect({ name, place, leaked: holdsSecret(bodies.join()) }).toEqual({ name, place, leaked: false });
-      if (check === rule && !text.includes("postgres:")) expect({ name, place, sent: bodies.length, reason: [NOT_SENT, "The results of lookup were redacted"].includes(reason) || reason.startsWith("Model judge requires complete") }).toEqual({ name, place, sent: 0, reason: true });
+      if (check === rule && !MASKED_LOGIN.test(text)) expect({ name, place, sent: bodies.length, reason: [NOT_SENT, "The results of lookup were redacted"].includes(reason) || reason.startsWith("Model judge requires complete") }).toEqual({ name, place, sent: 0, reason: true });
     }
   });
   test("a judge reads harmless text in full", async () => {

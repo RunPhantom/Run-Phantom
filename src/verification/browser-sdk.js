@@ -66,13 +66,15 @@ var activePolicy;
 function isSensitiveKey(key) {
   return activePolicy === undefined ? defaultIsSensitiveKey(key) : activePolicy.isSensitiveKey(key);
 }
-var MEASURE = /(?:^|[_.-])tokens(?:$|[_.-])|(?:^|[_.-])token_details?$|[_.-](?:counts?|total|usage|used|left|remaining|limit|budget|length|size|attempts|retries|age|days|hours|minutes|seconds|ttl|at|expir(?:y|es|ation)|expires_in)$/i;
-var SIGN_IN = /(?:access|refresh|auth|bearer|api|id|session|csrf|client)[_-]?tokens(?:$|[_.-])/i;
-var AMOUNT = /^[~<>≈+-]{0,2}\d[\d.,_]{0,20}(?:[km%]|m?s)?(?:\/\d[\d.,_]{0,20})?$/i;
-var DATE = /^\d{4}-\d\d-\d\d(?:[T ][\d:.]{4,16}(?:Z|[+-]\d\d:?\d\d)?)?$/;
-var END_MARKS = /[.!?:;)\]*`]+$/;
-var isAmount = (value) => value === null || typeof value === "number" || typeof value === "string" && [AMOUNT, DATE].some((kind) => kind.test(value.replace(END_MARKS, ""))) || !!value && typeof value === "object" && Object.values(value).every(isAmount);
-var isMeasured = (key, value) => MEASURE.test(key.replace(/([a-z\d])([A-Z])/g, "$1_$2")) && !SIGN_IN.test(key) && isAmount(value);
+var TOKEN_COUNT = /(?:^|\.|(?:^|[_.-])(?:input|output|prompt|completion|candidates|total|max|min|cached?|reasoning|thinking|read|write|creation|audio|text|image|num|new|budget|prediction|used|remaining|context|estimated)[_.-])tokens(?:$|[_.-](?:count|details?|usage|used|left|remaining|limit|budget|per_(?:second|minute|hour|day))$)|(?:^|[_.-])token_(?:count|details?|usage|limit|budget)$/i;
+var COUNT = /^~?(?:\d{1,7}|\d{1,3}(?:[,_]\d{3}){1,3})$/;
+function withoutEndMarks(text) {
+  let end = text.length;
+  while (end > 0 && ".!?:;)]*`".includes(text[end - 1]))
+    end--;
+  return text.slice(0, end);
+}
+var isMeasured = (key, value) => TOKEN_COUNT.test(key) && (value === null || typeof value === "number" && COUNT.test(String(value)) || typeof value === "string" && COUNT.test(withoutEndMarks(value)) || !!value && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([name, inner]) => isMeasured(name, inner)));
 var isSensitiveField = (key, value) => isSensitiveKey(key) && !isMeasured(key, value);
 var SENSITIVE_PATH_SEGMENT = /^(reset|verify|verification|confirm|activate|invite|magic|magiclink|token|key|oauth|unsubscribe|password)$/i;
 var PATH_TOKEN_MIN_LENGTH = 12;

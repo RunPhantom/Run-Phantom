@@ -431,6 +431,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.
+- A model judge also reads a run whose text gives a limit of tokens, such as "Set
+  max_tokens: 4096." Such a run could not be judged before.
 - A click on a run further down the list in **Runs** and **Search** always opens it. The
   first click could jump back to the top of the list instead.
 - A reply that arrives late no longer pulls you back to a page you have left. This

@@ -1,4 +1,4 @@
-import { AFTER_QUESTION_MARK, isCount, namesCredential, NO_LOGIN, REDACTED_VALUE, redactUrl, scrubKnownSecrets, STATE, URL_LOGIN } from "../../verification/redaction";
+import { AFTER_QUESTION_MARK, isCount, namesCredential, REDACTED_VALUE, redactUrl, scrubKnownSecrets, STATE, URL_LOGIN, withoutEndMarks } from "../../verification/redaction";
 import { redactNestedText } from "../../verification/serialization";
 import { declaresOnly } from "../declared-fields";
 
@@ -6,26 +6,29 @@ import { declaresOnly } from "../declared-fields";
 export const WITHHELD = "(hidden from this review only, the tool received the real value)";
 const PLACEHOLDER = /\[REDACTED\]|__REDACTED__/gi, MAX_DEPTH = 40;
 
-/** Nothing yet, the kind of a value, or a place for one: `|`, `null`, `string`, `Bearer ${token}`, `<password>`. */
-const NO_VALUE = /^(?:[|>*-]?[+-]?(?:\\+[nr]?)*|null|undefined|str(?:ing)?|number|int(?:eger)?|bool(?:ean)?|(?:\w+ )?(?:\$?\{[^{}]*\}|<[^<>]*>))$/i;
+const KNOWN = "(?:(?:your|my|new|access|refresh|auth|api|client|private|secret|session)[ _-]?){0,3}(?:passwords?|tokens?|secrets?|keys?)";
+/** Nothing yet, the kind of a value, or a place for one: `|`, `null`, `string`, `Bearer ${token}`, `<password>`. Only known words, because `<x>` can be a password too. */
+const NO_VALUE = new RegExp(`^(?:[|>*-]?[+-]?(?:\\\\{1,31}[nr]?)?|null|undefined|str(?:ing)?|number|int(?:eger)?|bool(?:ean)?|bearer|(?:bearer |basic )?(?:\\$?\\{${KNOWN}\\}|<${KNOWN}>))$`, "i");
+/** A schema can hold a value in the words that describe a field. */
+const SCHEMA_TEXT = /"(?:title|description|format|pattern|required|properties|patternProperties|\$defs|definitions)":/;
 /** Whether a field with this name and value holds a credential. Without a value, whether it could. */
 function isPrivate(field: string, value?: unknown): boolean {
   const name = field.trim().replace(/\s+/g, "_");
-  if (!namesCredential(name) || NO_LOGIN.test(name)) return false;
+  if (!namesCredential(name)) return false;
   if (value === undefined) return true;
-  const held = typeof value === "string" ? value.trim().replace(/[.!?:;)\]*`]+$/, "") : value;
+  const held = typeof value === "string" ? withoutEndMarks(value.trim()) : value;
   if (held === null || typeof held === "boolean" || typeof held === "string" && (NO_VALUE.test(held) || STATE.test(held))) return false;
-  if (typeof held === "object" && !Object.keys(held).length || declaresOnly(held)) return false;
+  if (typeof held === "object" && (!Object.keys(held).length || declaresOnly(held) && !SCHEMA_TEXT.test(JSON.stringify(held)))) return false;
   return !isCount(name, held);
 }
 /**
  * `"password":` inside a text, also where the text is JSON within JSON and its quotes are escaped, and a name without quotes before
  * a value in quotes or brackets. A plain value behind a name without quotes is left to redactNestedText.
  */
-const FIELD = /(\\{0,31}["'])([A-Za-z_][\w .-]{0,63})\1\]?\s{0,4}(?::|=>?(?!=))\s{0,4}|(?<![\w.-])([A-Za-z_][\w.-]{0,63})[ \t]{0,4}(?::|=>?(?!=))[ \t]{0,4}(?=\\{0,31}["'`[{])/g;
+const FIELD = /(\\{0,31}["'])([A-Za-z_][\w .-]{0,63})\1\]?\s{0,4}(?::|={1,3}>?)\s{0,4}|(?<![\w.]|[\w.]-)([A-Za-z_][\w.-]{0,63})[ \t]{0,4}(?::[ \t]{0,4}(?:str(?:ing)?|any)[ \t]{1,4}(?==))?(?::|={1,3}>?|\?\?|\|\|)[ \t]{0,4}(?=\\{0,31}["'`[{])/g;
 const OPENING = /^(\\{0,31})(["'`])/;
-/** In data, only a text in quotes, a number or a word such as `null` follows a name in quotes. A variable or a call is code. */
-const CODE = /^[A-Za-z_$]+(?:$|[.([;])/;
+/** Code behind a name in quotes: a variable that is called what it holds, the environment, or the `f` of an f-string. */
+const CODE = new RegExp(`^(?:f|(?:[A-Za-z_]{1,40}\\.){0,4}${KNOWN};?|os\\.(?:environ|getenv)\\b.*|process\\.env\\..*)$`, "i");
 /** How far a value goes that no quotes around its name prove to be data. */
 const MAX_LOOSE = 4096;
 
@@ -43,7 +46,7 @@ function endOfText(text: string, from: number, [delimiter, escapes, quote]: RegE
 function endOfValue(text: string, from: number): number {
   const open = OPENING.exec(text.slice(from, from + 40));
   if (open) return endOfText(text, from, open);
-  if (text[from] !== "[" && text[from] !== "{") return from + (/^[^,}\]\s"'\\]{1,2000}/.exec(text.slice(from, from + 2000))?.[0].length ?? 0);
+  if (text[from] !== "[" && text[from] !== "{") return from + (/^(?:(?!;[\s\\"':-]{0,8}[A-Za-z_][\w.-]{0,63}[\\"']{0,8}\s{0,4}[:=?|])[^,}\]\s"'\\]){1,2000}/.exec(text.slice(from, from + 2000))?.[0].length ?? 0);
   const close = text[from] === "[" ? "]" : "}";
   for (let at = from, depth = 0; at < text.length; at++) {
     if (text[at] === text[from]) depth++;
@@ -61,7 +64,7 @@ function endOfLine(text: string, from: number): number { const end = text.indexO
 function valueOf(raw: string): unknown {
   const open = OPENING.exec(raw);
   if (open) return raw.slice(open[0].length, -open[0].length);
-  try { return JSON.parse(raw.replace(/\\+(?=")/g, "")); } catch { return raw; }
+  try { return JSON.parse(raw.replace(/\\{1,31}(?=")/g, "")); } catch { return raw; }
 }
 /** Whether the quote behind `name:` closes a text that ends there, as in `ask("Password: ")`. An apostrophe inside a word opens nothing. */
 function closesText(text: string, name: number, value: number): boolean {
@@ -84,14 +87,15 @@ function maskFields(text: string): string {
     named = null;
     const isLabel = name === "name" || name === "key";
     // The value of a harmless field may be JSON with a secret of its own, so the search goes on inside it.
-    if (!isLabel && !isPrivate(label) || (isLoose ? closesText(text, match.index, from) : AFTER_QUESTION_MARK.test(text.slice(Math.max(0, match.index - 9), match.index)))) continue;
+    if (!isLabel && !isPrivate(label) || isLoose && closesText(text, match.index, from)) continue;
     let to = isLoose ? endOfValue(text.slice(from, from + MAX_LOOSE), 0) : endOfValue(text, from);
     if (isLabel) { if (to > from && to - from < 100) named = { name: String(valueOf(text.slice(from, to))), end: to }; continue; }
     if (isLoose && to >= 0) to += from;
     // A value that was cut may go on to the end. In a sentence, a bracket or a quote without its partner ends with the line.
     if (to < 0) to = isLoose ? endOfLine(text, /^(?:\[\s*[["'{\d]|\{\s*["'}])/.test(text.slice(from, from + 40)) ? from + MAX_LOOSE : from) : text.length;
     const raw = text.slice(from, to), value = valueOf(raw);
-    if (to === from || !isLoose && CODE.test(raw) || !isPrivate(label, value)) continue;
+    if (to === from || !isPrivate(label, value)) continue;
+    if (!isLoose && (CODE.test(raw) || AFTER_QUESTION_MARK.test(text.slice(Math.max(0, match.index - 9), match.index)) && CODE.test(String(value)))) continue;
     const quote = OPENING.exec(raw)?.[0] ?? match[1] ?? "";
     out += text.slice(kept, from) + quote + REDACTED_VALUE + quote;
     kept = FIELD.lastIndex = to;
@@ -100,7 +104,7 @@ function maskFields(text: string): string {
 }
 
 /** A line end, also one that was escaped because the text stands inside JSON. */
-const LINE_END = /(\r?\n|(?:\\+r)?\\+n)/;
+const LINE_END = /(\r?\n|(?:\\{1,31}r)?\\{1,31}n)/;
 const BLOCK = /(?:^|[\s"'{,(])([A-Za-z_][\w.-]{0,63})["']?[ \t]{0,8}:[ \t]{0,8}[|>][+-]?\d?[+-]?[ \t]*(?:#.*)?$/;
 const PARENT = /(?:^|[\s"'{,(])([A-Za-z_][\w.-]{0,63})["']?[ \t]{0,8}:[ \t]*(?:#.*)?$/;
 const ITEM = /^(\s*(?:- +)?(?:["']?value["']?[ \t]*:[ \t]*)?)(["']?)([^\s"']*[^\s"':])\2[ \t]*$/;
@@ -128,22 +132,46 @@ function maskBlocks(text: string): string {
 }
 
 /** A password can hold spaces and a cookie several values, so in `password: a b` more than one word is hidden. */
-const PHRASE = /(?<![\w-])((?:proxy-)?authorization|x-api-key|api[_-]?key|password|passphrase)([ \t]{0,8}:[ \t]{0,8})(?![|>\s"'`[{\\])((?:(?!\\+[nr"']|[.!?](?:\s|$))[^\r\n,;"])+)/gi;
-const COOKIE = /(?<![\w-])((?:set-)?cookie[ \t]{0,8}:[ \t]{0,8})(?=[\w.-]{1,200}=)[^\r\n"\\]+/gi;
+const PHRASE = /(?<![\w.]|[\w.]-)((?:proxy-)?authorization|x-api-key|api[_-]?key|password|passphrase)([ \t]{0,8}:[ \t]{0,8})(?![|>\s"'`[{\\])((?:(?!\\{1,31}[nr"']|[.!?](?:\s|$))[^\r\n\u2028\u2029,;"])+)/gi;
+const COOKIE = /(?<![\w-])((?:set-)?cookie[ \t]{0,8}:[ \t]{0,8})(?=[\w.-]{1,200}=)[^\r\n\u2028\u2029"\\]+/gi;
 /** In a sentence, "API key: open Settings" holds no key. */
 const SPACED_KEY = /\b((?:api|access|private|secret) key[ \t]{0,4}[:=][ \t]{0,4})(?=\S{0,200}\d)[^\s,;"'\\]{6,}/gi;
-const SCHEME = /\b([Bb]earer|BEARER|[Bb]asic|BASIC)(\s{1,8})(?=[\w+/.=~-]{0,200}(?:[\d=]|[a-z][A-Z]))[\w+/.=~-]{8,}/g;
+const SCHEME = /\b([Bb]earer|BEARER|[Bb]asic|BASIC)(\s{1,8})(?=[\w+/.=~-]{0,200}(?:[\d=]|[a-z][A-Z]|[a-z]{17}))[\w+/.=~-]{8,}/g;
+/** Any other name, also behind a dash or a colon: `--password=x`, `//host/:_authToken=x`. */
+const BARE = /(?<![\w.]|[\w.]-)([A-Za-z_][\w.-]{0,63})([ \t]{0,4}(?::[ \t]{0,4}(?:str(?:ing)?|any)[ \t]{1,4}(?==))?(?:={1,3}>?|:|\?\?|\|\|)[ \t]{0,4})([^\s,;&"'`<>\\(){}[\]|=]+)/g;
 /** Markdown and HTML: `**Password:** x`, `<b>Password:</b> x`. */
 const MARKED = /((?:[A-Za-z]{1,20} )?[A-Za-z_][\w.-]{0,63})((?::(?:[*`]{1,3}|<\/\w{1,10}>)|(?:[*`]{1,3}|<\/\w{1,10}>)[ \t]?:)[ \t]{0,4}[*`]{0,3})([^\s*`<]+)/g;
 /** Base64 that long can hold a token whose dots were lost. */
 const LONG_WORD = /[\w.-]{257,}/g;
 
+/** The value of a harmless field can hold the name of a secret, as in `url: //host/:_authToken=x`, so the search goes on inside it. */
+function maskValues(text: string, pattern: RegExp): string {
+  let out = "", kept = 0;
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const [whole, name, , value] = match, end = match.index + whole.length, from = end - value.length;
+    if (!isPrivate(name, value)) { pattern.lastIndex = from; continue; }
+    out += text.slice(kept, from) + REDACTED_VALUE; kept = end;
+  }
+  return out + text.slice(kept);
+}
+function maskNamed(text: string): string {
+  const masked = maskBlocks(maskFields(text)).replace(COOKIE, `$1${REDACTED_VALUE}`).replace(SPACED_KEY, `$1${REDACTED_VALUE}`).replace(SCHEME, `$1$2${REDACTED_VALUE}`)
+    .replace(PHRASE, (match, name: string, colon: string, value: string) => isPrivate(name, /^[^\s),]*/.exec(value)![0]) ? `${name}${colon}${REDACTED_VALUE}` : match);
+  return redactNestedText(maskValues(maskValues(masked, MARKED), BARE), isPrivate);
+}
+/** In JSON inside a text, a line ends with the two characters `\n`, and the `n` would become a part of the next name. Every rule takes these for spaces. */
+const SPACES = "\u2028\u2029\u205f", BREAK = /(\\{1,31})([nrt])/g, SHOWN_BREAK = /(\u2000{1,31})([\u2028\u2029\u205f])/g;
+const showBreaks = (text: string) => text.replace(BREAK, (_match, slashes: string, letter: string) => "\u2000".repeat(slashes.length) + SPACES["nrt".indexOf(letter)]);
+const hideBreaks = (text: string) => text.replace(SHOWN_BREAK, (_match, slashes: string, space: string) => "\\".repeat(slashes.length) + "nrt"[SPACES.indexOf(space)]);
+
 function maskText(raw: string): string {
   let text = scrubKnownSecrets(raw).replace(LONG_WORD, word => word.includes("eyJ") ? REDACTED_VALUE : word).replace(/\bwss?:\/\/[^\s<>"']+/gi, url => redactUrl(url));
-  text = maskBlocks(maskFields(text)).replace(COOKIE, `$1${REDACTED_VALUE}`).replace(SPACED_KEY, `$1${REDACTED_VALUE}`).replace(SCHEME, `$1$2${REDACTED_VALUE}`)
-    .replace(PHRASE, (match, name: string, colon: string, value: string) => isPrivate(name, /^[^\s),]*/.exec(value)![0]) ? `${name}${colon}${REDACTED_VALUE}` : match);
-  text = text.replace(MARKED, (match, name: string, marks: string, value: string) => isPrivate(name, value) ? name + marks + REDACTED_VALUE : match);
-  return redactNestedText(text, isPrivate).replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
+  // Both readings, because in `C:\token=x` the `\t` is no tab.
+  text = maskNamed(text);
+  const shown = showBreaks(text);
+  if (shown !== text) text = hideBreaks(maskNamed(shown));
+  return text.replace(URL_LOGIN, `$1${REDACTED_VALUE}@`);
 }
 /** Hides keys, passwords and similar values wherever they stand in what is about to be sent. Whatever goes to a model from here is masked by these rules. */
 export function mask<T>(value: T, note = WITHHELD, depth = 0): T {
