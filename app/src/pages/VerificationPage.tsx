@@ -21,6 +21,7 @@ import { ReportContext } from "../components/verification/ReportContext";
 import { PerformanceEvidence } from "../components/verification/PerformanceEvidence";
 import { buildPredicate, describePredicate, emptyCheck, Field, PredicateEditor, Select, type CheckDraft } from "../components/verification/PredicateEditor";
 import { verificationApi, type AppCommand, type CommandResult, type CreatedSession, type FlowStep, type Predicate, type RuntimeEvent, type VerificationReport, type VerificationStatus } from "../api/verification";
+import { runOptionLabel } from "../components/evaluations/EvaluationOverview";
 import { useRuns } from "../hooks/use-runs";
 import { ago, plural } from "../utils/helpers";
 import { relativeTargets } from "../../../src/verification/protocol";
@@ -307,7 +308,7 @@ export function VerificationPage() {
       <PairProgress steps={pairSteps} />
       <form onSubmit={pair} className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <Field label="App origin" hint="Where your app runs locally, including the port."><Input required type="url" placeholder="http://localhost:3000" value={origin} onChange={event => setOrigin(event.target.value)} /></Field>
-        <Field label="Link to run (optional)" hint="Results also show up on this run."><Select value={runId} onChange={event => setRunId(event.target.value)}><option value="">No linked run</option>{runId && !runs.data?.some(run => run.id === runId) && <option value={runId}>Run from link</option>}{runs.data?.map(run => <option key={run.id} value={run.id}>{runDisplayName(run)}</option>)}</Select></Field>
+        <Field label="Link to run (optional)" hint="Results also show up on this run."><Select value={runId} onChange={event => setRunId(event.target.value)}><option value="">No linked run</option>{runId && !runs.data?.some(run => run.id === runId) && <option value={runId}>Run from link</option>}{runs.data?.map(run => <option key={run.id} value={run.id}>{runOptionLabel(run)}</option>)}</Select></Field>
         <Button type="submit" disabled={!!busy || !origin.trim()} className="md:mt-6">Pair app</Button>
       </form>
       <div className="space-y-2 border-t border-rp-line-muted pt-4">
