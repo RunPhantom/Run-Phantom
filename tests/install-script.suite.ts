@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -77,7 +77,7 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     release(pack(fake("newer")));
     const second = await install([], { shell, script, env: { FAKE_STATUS: "0" } });
     expect(second).toMatchObject({ code: 0, error: "" });
-    expect(second.out).toEndWith("Restart it, your runs are kept:\n\n  runphantom stop\n  runphantom\n");
+    expect(second.out).toEndWith("Run Phantom is still running from before this installation. Restart it, your runs are kept:\n\n  runphantom stop\n  runphantom\n");
     expect(readFileSync(program(), "utf8")).toBe(fake("newer"));
     expect(written()).toEqual([".local/bin/runphantom"]);
   });
@@ -116,6 +116,15 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     expect(hidden).toContain(`Your PATH finds another runphantom first: ${path.join(root, "stubs/runphantom")}\n`);
     expect(hidden).toEndWith(`\n\n  "${program()}"\n`);
     expect(written()).toEqual([".local/bin/runphantom"]);
+  });
+
+  test("removes what an installation left that was killed long ago, and not that of one at work", async () => {
+    release(archive); older();
+    const folder = path.dirname(program()), dead = path.join(folder, ".runphantom-install.AbC123"), atWork = path.join(folder, ".runphantom-install.XyZ789"), other = path.join(folder, "other");
+    for (const name of [dead, atWork, other]) { mkdirSync(name); writeFileSync(path.join(name, "SHA256SUMS"), ""); }
+    for (const name of [dead, other]) utimesSync(name, new Date(Date.now() - 3 * 86_400_000), new Date(Date.now() - 3 * 86_400_000));
+    expect(await install()).toMatchObject({ code: 0, error: "" });
+    expect(readdirSync(folder).sort()).toEqual([path.basename(atWork), "other", "runphantom"]);
   });
 
   const cutOff = (reply: ServerResponse) => { reply.writeHead(200, { "content-length": archive.length }); reply.write(archive.subarray(0, 100), () => reply.destroy()); };
@@ -176,11 +185,11 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 
   for (const only of [["curl", "shasum"], ["curl", "sha256sum"], ["wget", "sha256sum"]]) test.skipIf(!only.every(name => Bun.which(name)))(`works with only ${only.join(" and ")}`, async () => {
     const tools = path.join(root, "tools"); mkdirSync(tools);
-    for (const name of [...only, "sh", "uname", "ldd", "sysctl", "tar", "gzip", "grep", "awk", "sed", "head", "tail", "cmp", "mktemp", "mkdir", "rmdir", "rm", "mv", "touch", "chmod", "dirname", "cat"]) { const file = Bun.which(name); if (file) symlinkSync(file, path.join(tools, name)); }
-    const run = () => install([], { shell: path.join(tools, "sh"), env: { PATH: tools } });
+    for (const name of [...only, "sh", "uname", "ldd", "sysctl", "tar", "gzip", "grep", "awk", "sed", "head", "tail", "find", "mktemp", "mkdir", "rmdir", "rm", "mv", "touch", "chmod", "dirname", "cat"]) { const file = Bun.which(name); if (file) symlinkSync(file, path.join(tools, name)); }
+    const run = () => install([], { shell: path.join(tools, "sh"), env: { PATH: `${tools}:${path.dirname(program())}` } });
     expect((await run()).error).toBe(`${NOTHING}there is no release to download yet.\n${SOURCE}\n`);
     release(archive);
-    expect(await run()).toMatchObject({ code: 0, error: "" });
+    expect(await run()).toMatchObject({ code: 0, error: "", out: expect.not.stringContaining("PATH") });
     expect(readFileSync(program(), "utf8")).toBe(fake("new"));
     all(cutOff); older();
     expect((await run()).error).toContain("could not be downloaded.");

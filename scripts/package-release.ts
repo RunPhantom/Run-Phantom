@@ -14,10 +14,11 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import os from "node:os";
 import path from "node:path";
 import { ALL_TARGETS, outputName, plainTar } from "./build-bun";
+import { thirdPartyLicenses } from "./third-party-licenses";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const RELEASE_DIR = path.join(REPO_ROOT, "build", "release");
-const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
+const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"], LICENSES = "THIRD_PARTY_LICENSES.txt";
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 function run(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): void {
@@ -38,6 +39,11 @@ if (!args.includes("--no-build")) for (const [index, target] of targets.entries(
   run(process.execPath, ["scripts/build-bun.ts", `--target=${target}`, ...(index ? ["--skip-ui"] : [])], { env: { ...process.env, RUNPHANTOM_VERSION: version } });
 }
 
+// Bun is the largest part of every program, and its npm package does not hold this text.
+const bunLicense = await fetch(`https://raw.githubusercontent.com/oven-sh/bun/bun-v${Bun.version}/LICENSE.md`, { signal: AbortSignal.timeout(30_000) });
+if (!bunLicense.ok) throw new Error(`The licence of Bun ${Bun.version} could not be downloaded: ${bunLicense.status}.`);
+const licenses = `The program holds Bun ${Bun.version} and the npm packages and fonts below. These are their licences.\n\n${await bunLicense.text()}\n\n${thirdPartyLicenses(REPO_ROOT)}`;
+
 // An older archive in this folder would be published with the new ones.
 rmSync(RELEASE_DIR, { recursive: true, force: true });
 mkdirSync(RELEASE_DIR, { recursive: true });
@@ -52,9 +58,10 @@ for (const target of targets) {
   }
   const folder = mkdtempSync(path.join(os.tmpdir(), "runphantom-release-"));
   try {
-    const program = windows ? "runphantom.exe" : "runphantom", files = [program, ...NOTICES];
+    const program = windows ? "runphantom.exe" : "runphantom", files = [program, ...NOTICES, LICENSES];
     copyFileSync(built, path.join(folder, program));
     for (const name of NOTICES) copyFileSync(path.join(REPO_ROOT, name), path.join(folder, name));
+    writeFileSync(path.join(folder, LICENSES), licenses);
     for (const name of files) chmodSync(path.join(folder, name), name === program ? 0o755 : 0o644);
     const archive = path.join(RELEASE_DIR, `runphantom-${target.slice("bun-".length)}.${windows ? "zip" : "tar.gz"}`);
     if (windows) run("zip", ["-qX", archive, ...files], { cwd: folder });
