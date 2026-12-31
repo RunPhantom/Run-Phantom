@@ -72,6 +72,22 @@ Pull request checklist:
 - Never commit API keys, `.env` files or captured private data.
 
 <details>
+<summary><strong>Make a release</strong></summary>
+
+A maintainer does this on a Mac, because the builds for macOS need its `codesign`.
+
+1. Give `package.json` a version that no release had before. An installed program
+   keeps its pages in a folder named after the version.
+2. Run `bun run package:release`. It builds each system and writes the archives and
+   `SHA256SUMS` to `build/release`.
+3. Try it: serve that folder as `latest/download` from a local web server and run
+   `RUNPHANTOM_RELEASES_URL=http://127.0.0.1:PORT sh install.sh --install-dir DIR`.
+4. Publish a release with the tag `vX.Y.Z` and every file of that folder.
+   `install.sh` does not see a draft, and without `--version` also no pre-release.
+
+</details>
+
+<details>
 <summary><strong>Qualify an installed binary</strong></summary>
 
 Browser journeys use a fresh source daemon by default. To qualify an installed
