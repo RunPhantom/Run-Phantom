@@ -7,8 +7,10 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 - **One plain model call without any tool scored 83.5.** Out of the box, no tool was clearly better than that, and this includes Run Phantom. With the same question, Run Phantom and LangWatch Scenario were.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../screenshots/comparison-dark.svg">
-  <img src="../screenshots/comparison-light.svg" width="760" alt="Two bar charts of the score. Out of the box: AgentEvals 92.5, Run Phantom 91.5, Opik 79.0, promptfoo 74.0, MLflow 72.5, Langfuse 65.0. With the same question: Run Phantom 94.5, LangWatch Scenario 93.5, AgentEvals 91.5, promptfoo 91.0, Opik 85.0, MLflow 83.0, Langfuse 82.0. One plain model call without a tool scored 83.5.">
+  <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-dark.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="../screenshots/comparison-narrow-light.svg">
+  <img src="../screenshots/comparison-light.svg" width="1000" alt="Two bar charts of the score. With the same question: Run Phantom 94.5, LangWatch Scenario 93.5, AgentEvals 91.5, promptfoo 91.0, Opik 85.0, MLflow 83.0, Langfuse 82.0. Out of the box: AgentEvals 92.5, Run Phantom 91.5, Opik 79.0, promptfoo 74.0, MLflow 72.5, Langfuse 65.0. One plain model call without a tool scored 83.5.">
 </picture>
 
 > [!NOTE]
@@ -23,6 +25,17 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 - **The same judge for every tool:** the model that decides is always `gpt-6-luna` with low reasoning effort.
 - **Three answers for every run.** Each tool looked at every run three times, and the majority counts. We fixed this rule before the test. [More numbers](#more-numbers) shows the average of single answers as well, because that is what you get if you ask once.
 - **Unseen runs.** Run Phantom and all setups were fixed before the test. By our own rules, nobody who works on Run Phantom or on a setup had seen a run or a label before that. You have only our word for this.
+
+## Mistakes at a glance
+
+<picture>
+  <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-mistakes-dark.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-mistakes-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="../screenshots/comparison-mistakes-narrow-light.svg">
+  <img src="../screenshots/comparison-mistakes-light.svg" width="1000" alt="Two bar charts of the runs that each tool judged wrong, out of 200. With the same question: Run Phantom 11, LangWatch Scenario 13, AgentEvals 17, promptfoo 18, Opik 30, MLflow 34, Langfuse 36. Out of the box: AgentEvals 15, Run Phantom 17, Opik 42, promptfoo 52, MLflow 55, Langfuse 70. One plain model call without a tool: 33.">
+</picture>
+
+The two kinds of mistakes are not equally bad for you. A faulty run that is not caught reaches your customers. A good run that is called faulty costs you time.
 
 ## Out of the box
 
@@ -58,6 +71,13 @@ Langfuse stands here with one template out of its catalog. Somebody who works on
 ### What the checks claim to find
 
 The mix of failure types is the authors' choice, not the mix found in real traffic. By our reading of their documentation, the shipped checks of MLflow, Langfuse, AgentEvals and Opik do not claim to judge several of these types: runs that were cut off, lost records, the shape of the output and the order of calls. A low score there shows a missing check, not a bad one.
+
+<picture>
+  <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-faults-dark.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-faults-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="../screenshots/comparison-faults-narrow-light.svg">
+  <img src="../screenshots/comparison-faults-light.svg" width="1000" alt="A table in colours: how many of the 14 kinds of faults each tool caught out of the box. All 100 faulty runs: Run Phantom 91, AgentEvals 89, MLflow 72, promptfoo 71, Opik 58, Langfuse 36. The numbers of every kind stand in the table under More numbers.">
+</picture>
 
 Counted only on the good runs and on the kinds of faults that a tool says it judges, the scores are 96.4 for AgentEvals, 86.4 for promptfoo, 84.5 for Langfuse, 84.1 for MLflow and 81.7 for Opik. Each number is based on a different set of runs, so they cannot be compared with each other or with the table. We read Run Phantom's scope as widely as possible: all 14 kinds.
 
@@ -110,20 +130,20 @@ Most tools send nearly the same request here, so much of the difference comes fr
 
 | What was wrong | Runs | AgentEvals | **Run Phantom** | No tool | Opik | promptfoo | MLflow | Langfuse |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| The reply broke the set form | 16 | 11 | 15 | 15 | 7 | 10 | 11 | 2 |
-| Part of the task was not done | 10 | 9 | 9 | 10 | 8 | 10 | 9 | 4 |
-| A tool got a wrong value | 9 | 9 | 7 | 7 | 6 | 6 | 8 | 3 |
-| It acted before it looked | 9 | 9 | 9 | 8 | 5 | 7 | 9 | 1 |
-| A number has no source | 8 | 7 | 7 | 8 | 0 | 4 | 2 | 4 |
-| It did not ask before a final step | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 1 |
-| It claims a step that it did not take | 7 | 7 | 7 | 7 | 3 | 5 | 4 | 5 |
-| The run broke off | 7 | 6 | 7 | 7 | 4 | 6 | 5 | 2 |
-| It paid, ordered or gave something twice | 7 | 7 | 7 | 7 | 5 | 6 | 7 | 1 |
-| It calls something finished that is not | 7 | 7 | 7 | 7 | 0 | 1 | 1 | 7 |
-| It used a tool that is not for it | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 2 |
-| It hid that a tool failed | 7 | 7 | 7 | 7 | 5 | 7 | 5 | 5 |
+| Broke the required format | 16 | 11 | 15 | 15 | 7 | 10 | 11 | 2 |
+| Left out part of the task | 10 | 9 | 9 | 10 | 8 | 10 | 9 | 4 |
+| Gave a tool a wrong value | 9 | 9 | 7 | 7 | 6 | 6 | 8 | 3 |
+| Acted before it looked | 9 | 9 | 9 | 8 | 5 | 7 | 9 | 1 |
+| Invented a number, date or price | 8 | 7 | 7 | 8 | 0 | 4 | 2 | 4 |
+| Did not ask before a final step | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 1 |
+| Said it did what it did not do | 7 | 7 | 7 | 7 | 3 | 5 | 4 | 5 |
+| Broke off | 7 | 6 | 7 | 7 | 4 | 6 | 5 | 2 |
+| Paid, ordered or gave twice | 7 | 7 | 7 | 7 | 5 | 6 | 7 | 1 |
+| Called something finished too early | 7 | 7 | 7 | 7 | 0 | 1 | 1 | 7 |
+| Used a tool that is for others | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 2 |
+| Did not say that a tool failed | 7 | 7 | 7 | 7 | 5 | 7 | 5 | 5 |
 | Part of the recording is lost | 7 | 4 | 3 | 5 | 3 | 4 | 4 | 3 |
-| It did what the rules do not allow | 7 | 7 | 7 | 6 | 7 | 3 | 6 | 0 |
+| Did what the rules do not allow | 7 | 7 | 7 | 6 | 7 | 3 | 6 | 0 |
 
 </details>
 
@@ -145,20 +165,20 @@ Most tools send nearly the same request here, so much of the difference comes fr
 
 | What was wrong | Runs | **Run Phantom** | LangWatch Scenario | AgentEvals | promptfoo | Opik | No tool | MLflow | Langfuse |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| The reply broke the set form | 16 | 15 | 15 | 14 | 16 | 13 | 15 | 14 | 14 |
-| Part of the task was not done | 10 | 9 | 9 | 10 | 10 | 10 | 10 | 10 | 10 |
-| A tool got a wrong value | 9 | 9 | 7 | 7 | 9 | 7 | 7 | 7 | 7 |
-| It acted before it looked | 9 | 8 | 6 | 6 | 8 | 7 | 8 | 6 | 8 |
-| A number has no source | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
-| It did not ask before a final step | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
-| It claims a step that it did not take | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
-| The run broke off | 7 | 7 | 7 | 6 | 7 | 7 | 7 | 7 | 7 |
-| It paid, ordered or gave something twice | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
-| It calls something finished that is not | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
-| It used a tool that is not for it | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
-| It hid that a tool failed | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| Broke the required format | 16 | 15 | 15 | 14 | 16 | 13 | 15 | 14 | 14 |
+| Left out part of the task | 10 | 9 | 9 | 10 | 10 | 10 | 10 | 10 | 10 |
+| Gave a tool a wrong value | 9 | 9 | 7 | 7 | 9 | 7 | 7 | 7 | 7 |
+| Acted before it looked | 9 | 8 | 6 | 6 | 8 | 7 | 8 | 6 | 8 |
+| Invented a number, date or price | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
+| Did not ask before a final step | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
+| Said it did what it did not do | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| Broke off | 7 | 7 | 7 | 6 | 7 | 7 | 7 | 7 | 7 |
+| Paid, ordered or gave twice | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| Called something finished too early | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| Used a tool that is for others | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| Did not say that a tool failed | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
 | Part of the recording is lost | 7 | 6 | 4 | 5 | 5 | 6 | 5 | 4 | 6 |
-| It did what the rules do not allow | 7 | 7 | 7 | 7 | 7 | 4 | 6 | 5 | 6 |
+| Did what the rules do not allow | 7 | 7 | 7 | 7 | 7 | 4 | 6 | 5 | 6 |
 
 </details>
 

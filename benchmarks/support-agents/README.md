@@ -5,7 +5,7 @@ This folder holds the data behind [How good are the checks?](../../docs/comparis
 ```bash
 python3 score.py          # recomputes the scores, counts and intervals in a few seconds, without a network
 python3 score.py --json   # the same as JSON, with every pair of tools
-python3 chart.py          # draws the picture of the comparison again
+python3 chart.py          # draws the pictures of the comparison again
 ```
 
 It needs Python 3.9 or newer and nothing else. Time, cost and the two earlier comparisons are not in this folder.
@@ -17,7 +17,8 @@ It needs Python 3.9 or newer and nothing else. Time, cost and the two earlier co
 | `answers.csv` | What each tool said about each run, once for every round. |
 | `checks.csv` | What each single check of Opik, promptfoo, MLflow and Langfuse said out of the box, with Opik's own scores and the seconds that an answer took. `score.py` uses it to show what [other choices](../../docs/comparison.md#our-choices-moved-these-scores) would have given. |
 | `judge-question.txt` | The question that every tool asked in the second part of the comparison. |
-| `score.py`, `chart.py` | The scoring and the picture. |
+| `score.py`, `chart.py` | The scoring and the pictures. |
+| `fonts/` | The letters in the pictures, cut out of Syne and Geist Mono. Both are under the SIL Open Font License. |
 | `setups/` | How each tool was set up, as it ran. |
 
 ## The runs
