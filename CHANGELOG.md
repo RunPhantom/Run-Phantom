@@ -359,8 +359,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - `runphantom eval` names the button that downloads the right dataset file when it gets
   an exported revision.
 - The OpenAI and Anthropic example servers listen on this computer only.
-- The trusted browser says why it refuses a page that still holds the pairing snippet,
-  and what to do.
+- When the trusted browser cannot open a page, it names the address that the page asked
+  for, why it was refused and what to do. This covers fonts and scripts from other
+  addresses, frames, redirects and the pairing snippet.
 - Steps that start in the same millisecond are listed in the order of their recorded
   nanoseconds, on the page, in the terminal, in search and in exports.
 - `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be

@@ -58,7 +58,7 @@ export async function runBrowserWorker(): Promise<void> {
   } catch { process.exitCode = 1; return; }
   delete process.env.RUNPHANTOM_BROWSER_WORKER;
   let runtime: PW | null = null, server: PW | null = null, browser: PW | null = null, context: PW | null = null, page: PW | null = null, recording: PW | null = null;
-  let generation = 0, askedControl = false, origin: string | null = null, currentAction: string | undefined, busy = false, closing = false;
+  let generation = 0, origin: string | null = null, currentAction: string | undefined, busy = false, closing = false;
   let documentEpoch = 0, transport: ReturnType<typeof createBrowserTransport> | undefined;
   let lastNavigation: BrowserTransportRequest | undefined;
   let ownedDocumentKey: string | undefined;
@@ -77,6 +77,19 @@ export async function runBrowserWorker(): Promise<void> {
   const finalArtifacts: Array<{ file: string; kind: "video"; raw: true }> = [];
   let coverage = emptyCoverage();
   const foreignQualified = () => host.ownership === "owned" && engine === "chromium" && engineVersion === "151.0.7922.34" && !!context;
+  /** Why a page could not be opened. Only the address without its path, which can hold a secret. */
+  let refusal: string | undefined;
+  const refused = (url: string, reason: string, navigation = false) => {
+    if (refusal || reason === "cancelled" || reason === "closed") return;
+    let address: string;
+    try { const { protocol, host } = new URL(url); address = `${protocol}//${host}`; } catch { return; }
+    if (address.length > 100) address = `${address.slice(0, 100)}…`;
+    const control = host.controlOrigins.some(item => new URL(item).host === new URL(url).host);
+    refusal = control ? `The page asks for ${address}, Run Phantom's own address, which the trusted browser forbids. Take the pairing snippet out of the page, then open it again.`
+      : reason !== "origin-policy" ? `The trusted browser refused a request of the page to ${address} (${reason}).`
+      : navigation ? `The page opens ${address} in itself or in a frame. The trusted browser stays on the address that you gave it.`
+      : `The page loads something from ${address}, which the trusted browser does not allow. Allow it with RUNPHANTOM_BROWSER_ASSET_ORIGINS, or take it out.`;
+  };
   const compatibility = () => ({ qualification: "initial-only", sameOrigin: host.ownership === "owned" && engine !== "webkit" ? "cookie-free-or-controlled-cookies" : "cookie-free",
     foreign: foreignQualified() ? "conditional-cookie-free-get-head" : "unavailable", webSocket: host.ownership === "owned" ? "denied" : "unqualified", redirects: "unavailable" });
   const send = (payload: Record<string, unknown>, event = false): void => {
@@ -112,7 +125,6 @@ export async function runBrowserWorker(): Promise<void> {
     const selectedContext: PW = selected.context();
     coverage = { network: host.ownership === "owned", console: true, dom: true, state: false, signal: false, route: true };
     listen(selected, "request", (request: PW) => {
-      if (host.controlOrigins.some(control => String(request.url()).startsWith(`${control}/`))) askedControl = true;
       if (request.isNavigationRequest() && request.frame() === selected.mainFrame()) {
         lastNavigation = request as BrowserTransportRequest;
         if (initialNavigation) {
@@ -178,7 +190,7 @@ export async function runBrowserWorker(): Promise<void> {
     listen(selected, "filechooser", () => { loss = true; event("capture.loss", { reason: "file-input-denied" }); state(); });
     transport = createBrowserTransport({ origin: origin!, assets: host.assetOrigins, controlOrigins: host.controlOrigins,
       engine: engine as "chromium" | "firefox" | "webkit", ownership: host.ownership, foreignQualified: foreignQualified(), cookies: url => selectedContext.cookies(url),
-      onRefusal: reason => { loss = true; event("capture.loss", { reason: reason === "origin-policy" ? "request-policy" : reason }); state(); },
+      onRefusal: (reason, request) => { refused(request.url(), reason, request.isNavigationRequest()); loss = true; event("capture.loss", { reason: reason === "origin-policy" ? "request-policy" : reason }); state(); },
       authority: request => {
         const capturedGeneration = generation, capturedEpoch = documentEpoch, capturedOrigin = origin;
         const initial = initialNavigation?.request === request ? initialNavigation : undefined;
@@ -208,7 +220,7 @@ export async function runBrowserWorker(): Promise<void> {
     else await selected.route("**/*", routeHandler);
     if (host.ownership === "owned") {
       if (typeof selectedContext.routeWebSocket !== "function") throw new Error("websocket");
-      await selectedContext.routeWebSocket("**/*", (route: PW) => { route.close(); loss = true; event("capture.loss", { reason: "websocket-denied" }); state(); });
+      await selectedContext.routeWebSocket("**/*", (route: PW) => { refused(String(route.url()), "websocket-denied"); route.close(); loss = true; event("capture.loss", { reason: "websocket-denied" }); state(); });
     }
   };
   let startup: Promise<unknown> | undefined;
@@ -506,8 +518,7 @@ export async function runBrowserWorker(): Promise<void> {
       if (["open", "list", "select"].includes(frame.operation)) startup = operation;
       void operation.then(result => send({ kind: "reply", id: frame.id, ok: true, result })).catch(async () => {
         if (frame.operation === "open" || frame.operation === "list") await closeRuntime();
-        send({ kind: "reply", id: frame.id, ok: false, reason: frame.operation !== "open" && frame.operation !== "list" ? "Browser operation is unavailable"
-          : askedControl ? "The page tried to reach Run Phantom's own address, which the trusted browser forbids. Take the pairing snippet out of the page, then open it again." : "Browser engine or policy is unavailable" });
+        send({ kind: "reply", id: frame.id, ok: false, reason: frame.operation !== "open" && frame.operation !== "list" ? "Browser operation is unavailable" : refusal ?? "Browser engine or policy is unavailable" });
       }).finally(() => { busy = false; });
     }
     if (input.length > L.FRAME_BYTES) stop();

@@ -58,21 +58,31 @@ describe.skipIf(!process.env.RUNPHANTOM_TEST_BROWSER_MODULE)("actual optional br
       await worker.close(); expect(worker.proof.reaped).toBe(true); expect(() => process.kill(worker.proof.workerPid, 0)).toThrow();
     } finally { await provider.close(); rmSync(root, { recursive: true, force: true }); }
   }, 25000);
-  test("a page that still holds the pairing snippet is refused with that reason", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "rp-browser-paired-")); let snippet = "", asked = 0;
-    const control = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { asked++; return new Response(""); } });
-    const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new URL(request.url).pathname === "/" ? new Response(`<!doctype html><title>App</title>${snippet}`, { headers: { "content-type": "text/html" } }) : new Response(null, { status: 404 }) });
+  test("a page that cannot be opened names the refused address and the reason", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rp-browser-refused-")); let page = "", asked = 0;
+    const serve = (fetch: () => Response) => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+    const other = () => { asked++; return new Response(""); }, control = serve(other), cdn = serve(other);
+    const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => { const { pathname } = new URL(request.url);
+      return pathname === "/" ? new Response(`<!doctype html><title>App</title>${page}`, { headers: { "content-type": "text/html" } }) : pathname === "/moved.js" ? Response.redirect("/app.js") : new Response(null, { status: 404 }); } });
     const provider = new BrowserProvider({ moduleEntry: process.env.RUNPHANTOM_TEST_BROWSER_MODULE, cachePath: process.env.RUNPHANTOM_TEST_BROWSER_CACHE, artifactRoot: fixtureRoot(path.join(root, "artifacts")), controlOrigins: [control.url.origin] });
     try {
-      for (const paired of [true, false]) {
-        snippet = paired ? `<script type="module" src="${control.url.origin}/api/verification/sdk.js"></script>` : "";
+      for (const [html, ...words] of [
+        ["<p>Nothing from outside</p>"],
+        [`<script type="module" src="${control.url.origin}/verification/sdk.js"></script>`, control.url.origin, "Take the pairing snippet out of the page"],
+        [`<link rel="stylesheet" href="${cdn.url.origin}/font.css?key=SECRET">`, cdn.url.origin, "RUNPHANTOM_BROWSER_ASSET_ORIGINS"],
+        [`<iframe src="${cdn.url.origin}/frame"></iframe>`, cdn.url.origin, "in a frame"],
+        [`<script src="/moved.js"></script>`, app.url.origin, "redirect-unavailable"],
+      ]) {
+        page = html;
         const worker = await provider.start("owned"), reply = await worker.request("open", 0, { engine: "chromium", url: app.url.href, recordVideo: false }, 20000);
-        expect(reply.ok, reply.reason).toBe(!paired); if (paired) expect(reply.reason).toContain("Take the pairing snippet out of the page");
+        expect(reply.ok, `${html} ${reply.reason}`).toBe(!words.length);
+        for (const word of words) expect(reply.reason).toContain(word);
+        expect(reply.reason ?? "").not.toContain("SECRET");
         await worker.close();
       }
       expect(asked).toBe(0);
-    } finally { await provider.close(); await Promise.all([control.stop(true), app.stop(true)]); rmSync(root, { recursive: true, force: true }); }
-  }, 60000);
+    } finally { await provider.close(); await Promise.all([control, cdn, app].map(server => server.stop(true))); rmSync(root, { recursive: true, force: true }); }
+  }, 90000);
   test("explicit attached opaque page selects one identical tab and detach preserves the user browser", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "rp-browser-attach-")), fixture = trustedBrowserFixture(), sentinelFixture = trustedBrowserFixture(), staleFixture = trustedBrowserFixture();
     const reservation = createServer(); reservation.listen(0, "127.0.0.1"); await once(reservation, "listening"); const port = (reservation.address() as { port: number }).port; await new Promise<void>(resolve => reservation.close(() => resolve()));

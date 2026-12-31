@@ -32,7 +32,7 @@ export interface BrowserTransportOptions {
   foreignQualified?: boolean;
   cookies(url: string): Promise<readonly unknown[]>;
   authority(request: BrowserTransportRequest): BrowserTransportAuthority;
-  onRefusal(reason: BrowserHttpRefusal): void;
+  onRefusal(reason: BrowserHttpRefusal, request: Pick<BrowserTransportRequest, "url" | "isNavigationRequest">): void;
 }
 type Diagnostic = { result: "refused"; reason: BrowserHttpRefusal } | { result: "completed"; status: number; bytes: number };
 interface Operation {
@@ -147,7 +147,7 @@ export function createBrowserTransport(options: BrowserTransportOptions) {
     if (attempts >= LIMIT.requests) close("route-limit");
     const request = route.request(); let operation: Operation | undefined, acknowledged = false;
     const refuse = async (code: BrowserHttpRefusal) => {
-      const reason = reasonCode(code); loss = true; counts[reason] = increment(counts[reason]); remember({ result: "refused", reason }); options.onRefusal(reason);
+      const reason = reasonCode(code); loss = true; counts[reason] = increment(counts[reason]); remember({ result: "refused", reason }); options.onRefusal(reason, request);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try { await Promise.race([route.abort("blockedbyclient"), new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(1, operation ? operation.until - performance.now() : LIMIT.ms)); })]); }
       catch {} finally { clearTimeout(timer); }
