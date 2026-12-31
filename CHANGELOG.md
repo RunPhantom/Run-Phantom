@@ -351,6 +351,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Replay and **Check my fix** start only the command in the `.runphantom/agents.yaml`
+  of a registered project. Before, a program on a local port could name a command for
+  itself, and Run Phantom ran it later. An agent that already runs still works without
+  registration.
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
   deleted them too and did not say so. `runphantom reset` still deletes everything, and
   now names it before it asks.

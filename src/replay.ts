@@ -131,7 +131,7 @@ function generateReplayRunId(): string {
 
 function missingAgentEndpointMessage(eventName: string): string {
   const suffix = eventName ? ` for "${eventName}"` : "";
-  return `No local replay agent endpoint found${suffix}. Run /setup-agent-replay in the agent repo, then retry replay.`;
+  return `No replay agent is running${suffix}, and Run Phantom starts only registered ones. Start it yourself, or run \`runphantom replay register\` in the agent repo, then retry replay.`;
 }
 
 /**
@@ -349,7 +349,7 @@ async function runLocalAgentReplay(
       setupRequired: true,
       eventName,
       message: missingAgentEndpointMessage(eventName),
-      suggestedAction: "Run /setup-agent-replay in the agent repo.",
+      suggestedAction: "If the agent repo has no .runphantom/agents.yaml yet, run /setup-agent-replay there.",
     });
     res.end();
     return;

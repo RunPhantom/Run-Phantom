@@ -260,11 +260,11 @@ export function loadAgentsConfig(): AgentsConfig {
   const projects = loadReplayProjectsRegistry();
   for (const [cwd, project] of Object.entries(projects)) {
     for (const [eventName, agent] of Object.entries(project.agents ?? {})) {
-      const port = isValidPort(agent.lastSeenPort) ? agent.lastSeenPort : undefined;
+      const port = isValidPort(agent.lastSeenPort) ? agent.lastSeenPort : undefined, own = projectCommand(cwd, eventName);
       merged[eventName] = {
         ...merged[eventName],
-        cwd: agent.cwd || cwd,
-        command: agent.command,
+        cwd: own?.cwd ?? (agent.cwd || cwd),
+        command: own?.command,
         configPath: project.configPath,
         lastSeenPort: port,
         url: port ? `http://127.0.0.1:${port}/replay` : merged[eventName]?.url,
@@ -401,6 +401,19 @@ function resolveAgentCwd(projectCwd: string, agentCwd: string | undefined): stri
   return path.resolve(projectCwd, agentCwd);
 }
 
+/**
+ * How the project itself says to start this agent. The registry is not asked, because older versions stored commands there that a
+ * program on a local port had only reported about itself.
+ */
+function projectCommand(projectCwd: string, eventName: string): { cwd: string; command: string } | null {
+  try {
+    const agent = parseSimpleAgentsYaml(fs.readFileSync(getAgentsYamlPath(projectCwd), "utf8"))[eventName];
+    if (!agent?.command) return null;
+    parseReplayCommand(agent.command);
+    return { cwd: resolveAgentCwd(projectCwd, agent.cwd), command: agent.command };
+  } catch { return null; }
+}
+
 /** A process reports its folder without symlinks, and on macOS /tmp is one. */
 function realPath(folder: string): string {
   try { return fs.realpathSync(folder); } catch { return path.resolve(folder); }
@@ -418,14 +431,6 @@ function healthMatchesAgent(eventName: string, expected: AgentConfig, actual: Ag
   const expectedUrl = normalizeLoopbackHttpUrl(expected.url);
   const actualUrl = normalizeLoopbackHttpUrl(actual.url);
   return expectedUrl !== null && expectedUrl === actualUrl;
-}
-
-function findRegisteredProjectForEvent(registry: ReplayProjectsRegistry, eventName: string): [string, ReplayProjectRegistryEntry] | null {
-  const normalized = normalizeEventName(eventName);
-  for (const [projectCwd, project] of Object.entries(registry)) {
-    if (project.agents?.[normalized]) return [projectCwd, project];
-  }
-  return null;
 }
 
 async function findHealthyAgent(eventName: string, expected: AgentConfig): Promise<AgentConfig | null> {
@@ -529,8 +534,6 @@ export async function registerReplayProject(
       );
       entry = {
         ...entry,
-        cwd: validated.config.cwd ?? agentCwd,
-        command: validated.config.command ?? entry.command,
         lastSeenPort: validated.config.lastSeenPort ?? entry.lastSeenPort,
       };
     }
@@ -649,26 +652,18 @@ async function probeReplayHealth(target: number | string): Promise<AgentConfig |
 
 // Batched: one read-modify-write per call. Fan-out callers must pass every
 // entry in a single call, not loop one-at-a-time, to avoid racing writes.
+/** Any program can answer on a local port, so an answer says where a registered agent is and what it takes, never how to start it. */
 function applyHealthDiscoveries(entries: Array<[string, AgentConfig]>): void {
-  const usable = entries.filter(([, c]) => c.cwd && c.command);
-  if (usable.length === 0) return;
   const registry = loadReplayProjectsRegistry();
-  for (const [eventName, config] of usable) {
-    const cwd = path.resolve(config.cwd!);
-    const existingRegisteredProject = findRegisteredProjectForEvent(registry, eventName);
-    const projectCwd = existingRegisteredProject?.[0] ?? cwd;
-    const existing = existingRegisteredProject?.[1] ?? registry[projectCwd] ?? { configPath: getAgentsYamlPath(projectCwd), agents: {} };
-    existing.agents[eventName] = {
-      cwd,
-      command: config.command!,
-      lastSeenPort: config.lastSeenPort,
-      input: config.input,
-      prefillFromTrace: config.prefillFromTrace,
-      models: config.models,
-    };
-    registry[projectCwd] = existing;
+  let changed = false;
+  for (const [eventName, { cwd, lastSeenPort, input, prefillFromTrace, models }] of entries) {
+    for (const [projectCwd, project] of Object.entries(registry)) {
+      if (!project.agents?.[eventName] || !samePath(projectCommand(projectCwd, eventName)?.cwd, cwd)) continue;
+      Object.assign(project.agents[eventName], { lastSeenPort, input, prefillFromTrace, models });
+      changed = true;
+    }
   }
-  saveReplayProjectsRegistry(registry);
+  if (changed) saveReplayProjectsRegistry(registry);
 }
 
 function updateRegistryFromHealth(eventName: string, config: AgentConfig): void {
@@ -741,11 +736,9 @@ async function spawnReplayCommand(eventName: string, config: AgentConfig): Promi
   return { logPath, pid: child.pid };
 }
 
-/** True when the project names a command for this agent. The registry alone also holds commands that an agent only reported about itself. */
+/** True when the agent is registered and its project names a command for it. */
 export function canStartAgent(eventName: string): boolean {
-  const name = normalizeEventName(eventName), configPath = getAgentEndpoint(name)?.configPath;
-  if (!configPath) return false;
-  try { return !!parseSimpleAgentsYaml(fs.readFileSync(configPath, "utf8"))[name]?.command; } catch { return false; }
+  return !!getAgentEndpoint(normalizeEventName(eventName))?.command;
 }
 
 const START_MS = 10_000;
