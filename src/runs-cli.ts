@@ -294,7 +294,7 @@ async function reviewRun(args: readonly string[], daemon: Daemon): Promise<strin
   const run = await findRun(daemon, flags.words[0]), review = await daemon.read<RunReview>(`${EVALUATIONS}/run-reviews/${encodeURIComponent(run.id)}`);
   if (flags.json) return json({ run, review });
   const link = `Open it: ${daemon.origin}/runs/${encodeURIComponent(run.id)}?review=open`;
-  const out = [`${line(run.agent ?? run.name ?? run.id, 80)}: ${statusText(run)}`, `${idText(run.id)}, started ${started(run.started_at)}, ${duration(Date.now() - run.started_at)} ago`, ...(run.input_preview ? [`Input: ${line(run.input_preview, 200)}`] : [])];
+  const out = [`${line(run.agent ?? run.name ?? run.id, 80)}: ${statusText(run) === "ok" ? "ended without an error" : statusText(run)}`, `${idText(run.id)}, started ${started(run.started_at)}, ${duration(Date.now() - run.started_at)} ago`, ...(run.input_preview ? [`Input: ${line(run.input_preview, 200)}`] : [])];
   if (!review.finished) return `${[...out, "", "This run is still working, so it was not reviewed yet.", link].join("\n")}\n`;
   const problems = review.findings.filter(finding => finding.level === "problem"), gaps = review.areas.filter(area => area.state === "notChecked");
   out.push("", `Reviewed without a model: ${problems.length ? plural(problems.length, "problem") : "no known problem"}, ${review.areas.length - gaps.length} of ${plural(review.areas.length, "area")} checked.`);

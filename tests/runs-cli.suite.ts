@@ -76,6 +76,7 @@ describe("runs in the terminal", () => {
   test("reviews a run and says what could not be checked", async () => {
     const lied = await runs(["review", LIED]);
     expect([lied.err, lied.code]).toEqual(["", 0]);
+    expect(lied.out).toContain(": ended without an error\n");
     expect(lied.out).toContain("Reviewed without a model: 1 problem, 5 of 5 areas checked.");
     expect(lied.out).toContain("Problem: The reply says it was done, but cancel_order was never called");
     expect(lied.out).toEndWith(`Open it: ${url}/runs/${LIED}?review=open\n`);
