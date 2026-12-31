@@ -14,7 +14,7 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 </picture>
 
 > [!NOTE]
-> **The makers of Run Phantom made and ran this test.** They made the runs, the labels, the scoring and the setup of every tool. Nobody outside has checked them, and no other project was asked about its setup. The model that judged for every tool is the default of Run Phantom's own review, and this may help Run Phantom. [All runs, labels, answers and setups are public](../benchmarks/support-agents/README.md), so you can check them.
+> **The makers of Run Phantom made and ran this test.** They made the runs, the labels, the scoring and the setup of every tool. Nobody outside has checked them, and no other project was asked about its setup. The model that judged for every tool is the default of Run Phantom's own review, and this may help Run Phantom. [The answers, the setups and the scoring are public](../benchmarks/support-agents/README.md). The runs and their labels are not published yet, so nobody outside can repeat the calculation so far.
 
 ## The test
 
@@ -244,12 +244,8 @@ They used other runs. Run Phantom was changed after each of them, and the other 
 - Two tools are compared on the runs that only one of them got right, with an exact McNemar test. The p-values are corrected for all pairs of a table with Holm's method.
 - One tool is called better only if the corrected p-value is below 0.05 and the interval of the difference does not include 0. On 200 runs, a gap of less than about 6 points will normally end as "no clear difference".
 
-To check every score, count and interval of this comparison, also the ones with other choices, get the source and run:
-
-```bash
-python3 benchmarks/support-agents/score.py
-```
+The script [`score.py`](../benchmarks/support-agents/score.py) works out every score, count and interval of this comparison, also the ones with other choices. It needs the labels, and they are not published yet.
 
 Time, cost and the two earlier comparisons are not in that folder.
 
-If a label or a setup looks wrong to you, please [open an issue](https://github.com/RunPhantom/Run-Phantom/issues).
+If a setup looks wrong to you, please [open an issue](https://github.com/RunPhantom/Run-Phantom/issues).

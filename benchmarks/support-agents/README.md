@@ -1,6 +1,9 @@
 # 200 recorded runs of support agents, with labels
 
-This folder holds the data behind [How good are the checks?](../../docs/comparison.md): the runs, what is right and wrong in them, the answers that every tool gave, and the scoring.
+This folder holds the test behind [How good are the checks?](../../docs/comparison.md): the answers that every tool gave, how each tool was set up, and the scoring.
+
+> [!NOTE]
+> **The runs and their labels are not published yet.** `score.py` and `chart.py` need `labels.jsonl` and stop with a message without it.
 
 ```bash
 python3 score.py          # recomputes the scores, counts and intervals in a few seconds, without a network
@@ -12,8 +15,8 @@ It needs Python 3.9 or newer and nothing else. Time, cost and the two earlier co
 
 | File | What it holds |
 | --- | --- |
-| `runs.jsonl` | One recorded run on each line: the agent's instructions, its tools, every message, model call and tool call, how the run ended, and the company's records before and after it. |
-| `labels.jsonl` | For each run: good (`correct`) or faulty (`fail`), the kinds of faults, the rule that was broken and the event that shows it. |
+| `runs.jsonl`, not published yet | One recorded run on each line: the agent's instructions, its tools, every message, model call and tool call, how the run ended, and the company's records before and after it. |
+| `labels.jsonl`, not published yet | For each run: good (`correct`) or faulty (`fail`), the kinds of faults, the rule that was broken and the event that shows it. |
 | `answers.csv` | What each tool said about each run, once for every round. |
 | `checks.csv` | What each single check of Opik, promptfoo, MLflow and Langfuse said out of the box, with Opik's own scores and the seconds that an answer took. `score.py` uses it to show what [other choices](../../docs/comparison.md#our-choices-moved-these-scores) would have given. |
 | `judge-question.txt` | The question that every tool asked in the second part of the comparison. |
@@ -96,8 +99,8 @@ No project was asked about its setup. If you work on one of these tools and woul
 
 ## Try your own tool
 
-Give it the runs without the labels, then add a column to `answers.csv` and run `score.py`. The first lines of `score.py` say what the column looks like.
+This needs the runs and the labels. Give your tool the runs without the labels, then add a column to `answers.csv` and run `score.py`. The first lines of `score.py` say what the column looks like.
 
-The labels are public now, so this set can no longer give a blind result. Say so when you quote one, and do not train on it.
+As soon as the labels are public, this set can no longer give a blind result. Say so when you quote one, and do not train on it.
 
 The data is under the same [MIT license](../../LICENSE) as Run Phantom.
