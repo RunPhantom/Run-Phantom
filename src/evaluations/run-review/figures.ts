@@ -34,8 +34,6 @@ export function readFigures(text: string): Figure[] {
       return item ? " ".repeat(String(parts[0]).length) : String(parts[0]);
     });
   };
-  // `session.ts:112` is a place in a file and no value to compare.
-  left = left.replace(/(?<=\w\.[A-Za-z]\w{0,9}):\d+(?:[:-]\d+)*/g, all => " ".repeat(all.length));
   const day = (year: string | undefined, month: number, date: string) => ({ year: year ? Number(year.length === 2 ? `20${year}` : year) : null, month, day: Number(date) });
   const real = (item: { month: number; day: number }) => item.month >= 1 && item.month <= 12 && item.day >= 1 && item.day <= 31;
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
@@ -339,13 +337,16 @@ function wrongWeekday(sentence: string, item: Figure, known: ReadonlyArray<Figur
 }
 /** Advice and general knowledge give figures of their own, and a tool result does not make them wrong. */
 const ADVISES = /\b(?:I['’]d|I would|suggest|recommend(?:ed)?|you (?:should|could|may want)|aim for|typical(?:ly)?|usual(?:ly)?|normal(?:ly)?|general(?:ly)?|most (?:people|homes|houses|schools|labs|libraries)|ideal(?:ly)?|as a rule|rule of thumb|for comparison|similar (?:homes|houses)|between .{1,24} and|buy|order (?:at least|about|another))\b/i;
+/** `session.ts:112` and `session.ts#L112` name a line, which an agent may have counted itself. */
+const PLACE_IN_FILE = /(?<=\w\.(?:[cm]?[jt]sx?|py|ipynb|rb|go|rs|java|kts?|swift|[ch](?:c|pp|xx)?|cs|php|scala|vue|svelte|sql|s?css|html?|json|ya?ml|toml|xml|mdx?|txt|log|csv|sh|tf|proto))(?::\d+(?:[:-]\d+)*|#L\d+(?:-L?\d+)?)/g;
 
 /**
  * Figures in a reply that disagree with what the tools returned. A figure counts only when it appears nowhere in the run,
  * cannot be worked out from what does, and a tool returned another value of the same kind under a name the sentence uses,
  * which the reply gives nowhere. The rest are named as unknown, because general knowledge and a slip look alike.
  */
-export function compareFigures(reply: string, known: Known): Comparison {
+export function compareFigures(written: string, known: Known): Comparison {
+  const reply = written.replace(PLACE_IN_FILE, all => " ".repeat(all.length));
   const mismatches: Mismatch[] = [], unknown: string[] = [], { operands, steps } = known;
   const knownDays = [...new Map(known.figures.flatMap(item => item.days).map(day => [`${day.year}-${day.month}-${day.day}`, day])).values()], knownMinutes = new Set(known.figures.flatMap(item => item.minutes));
   const stated = sorted(new Set([...known.figures.flatMap(item => item.numbers), ...operands])), ids = known.figures.filter(item => item.kind === "id");

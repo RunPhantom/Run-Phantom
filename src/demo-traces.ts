@@ -196,7 +196,7 @@ diff --git a/src/auth/session.ts b/src/auth/session.ts
 +  return { ...session, ...renewed };
  }`;
 
-const CODE_REVIEW_REPLY = "Found 2 blockers in PR #842:\n\n1. **Session expiry not reset on token refresh** (src/auth/session.ts:112). The existing test catches this — it's failing right now. `refresh()` returns a new token but leaves the old `expiresAt`. Fix: set `expiresAt = now + SESSION_TTL` inside refresh().\n\n2. **Missing CSRF check on /logout** (src/auth/middleware.ts:47). The middleware exempts /logout from the CSRF check, which means an attacker can force-logout any logged-in user via a cross-site form post. Remove the exemption.\n\nNit: extract the magic 3600 in session.ts:14 to a named constant `SESSION_TTL_SECONDS`.";
+const CODE_REVIEW_REPLY = "Found 2 blockers in PR #842:\n\n1. **Session expiry not reset on token refresh** (src/auth/session.ts:112). The existing test catches this — it's failing right now. `refresh()` returns a new token but leaves the old `expiresAt`. Fix: set `expiresAt = now + SESSION_TTL` inside refresh().\n\n2. **Missing CSRF check on /logout** (src/auth/middleware.ts:47). The middleware exempts /logout from the CSRF check, which means an attacker can force-logout any logged-in user via a cross-site form post. Remove the exemption.";
 const CODE_REVIEW: DemoFixture = {
   slug: "review",
   name: "Code review agent",

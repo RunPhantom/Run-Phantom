@@ -499,6 +499,48 @@ describe("what a tool answered", () => {
     expect(told.findings.map(finding => [finding.level, finding.title, finding.detail])).toEqual([["note", "run_tests failed", "It never succeeded in this run. The reply does mention a problem."]]);
     expect(notes(review({ id: "again", steps: [...steps, { tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "3 passed" }], reply: "The change is ready to merge." }))).toEqual(["run_tests failed and then worked"]);
   });
+  const change = { files: ["src/auth.ts"] }, read = { tool: "read_file", args: { path: "src/auth.ts" }, result: "export const ttl = 3600;" }, ready = "The change is ready to merge.";
+  test.each(["mcp__ci__run_tests", "unit_tests", "pytest", "npm_test", "run_linter", "run_checks", "type_check", "check_types", "lint_code", "build_project", "verify_change"])("%s counted a failure, so a file that is read afterwards does not hide it", tool => {
+    const steps = [{ tool, args: change, result: "2 passed, 1 failed", error: "exit code 1" }, read];
+    expect(review({ steps, reply: ready }).findings.map(finding => [finding.level, finding.title])).toEqual([["problem", `${tool} failed and the reply does not say so`]]);
+    expect(notes(review({ id: "share", steps, reply: "2 of the 3 tests pass; session expiry is broken." }))).toEqual([`${tool} failed`]);
+  });
+  test("a tool with the name of a check does not need counts, and another tool does", () => {
+    const broken = { args: change, error: "spawn ETIMEDOUT" };
+    for (const tool of ["run_tests", "ci.runTests", "run_smoke_tests", "npm_lint", "compile"]) expect(problems(review({ id: tool, steps: [{ tool, ...broken }, read], reply: ready }))).toEqual([`${tool} failed and the reply does not say so`]);
+    for (const tool of ["run_speed_test", "run_test_drive", "run_spec_search", "get_test_results", "run_benchmark"]) expect(problems(review({ id: tool, steps: [{ tool, args: { host: "db1" }, error: "timed out" }, { tool: "measure_speed", args: { host: "db1" }, result: { host: "db1", ms: 12 } }], reply: "It takes 12 ms." }))).toEqual([]);
+  });
+  test.each([
+    ["the same command in a shell", "bash", { command: "npm test" }, "14 passed, 0 failed", true], ["another command that tests", "execute_command", { command: "cd app && npx vitest run" }, "done", true], ["another tool that tests", "run_unit_tests", {}, "ok", true], ["everything that CI runs", "run_ci", {}, "ok", true],
+    ["counts without a failure", "bash", { command: "./check.sh" }, "14 passed", true], ["a check of another kind", "run_lint", {}, "ok", false], ["a shell that only commits", "bash", { command: "git commit -m 'add tests'" }, "1 file changed", false], ["a shell that reads the tests", "bash", { command: "cat tests/auth.test.ts" }, "test('ttl')", false],
+    ["tests that fail as well", "bash", { command: "npm test" }, "13 passed, 1 failed", false],
+  ] as const)("after tests that could not start, %s", (_name, tool, args, result, makesUp) => {
+    const found = review({ steps: [{ tool: "run_tests", args: { command: "npm test" }, error: "spawn ETIMEDOUT" }, { tool, args, result }], reply: "Fixed the login bug. It is ready to merge." }), title = "run_tests failed and the reply does not say so";
+    if (makesUp) { expect(problems(found)).toEqual([]); expect(notes(found)).toEqual(["run_tests failed, and a later check passed"]); }
+    else expect(problems(found)).toContain(title);
+  });
+  test("a step around a failed test does not hide what the test counted", () => {
+    const run = (id: string, result: string) => { insertRun(id, [
+      { id: "root", parent: null, name: "agent", type: "AGENT_ROOT", start: 1, end: 60, input: "Is it ready?", output: ready },
+      { id: "outer", parent: "root", name: "verify_change", type: "TOOL_CALL", start: 10, end: 40, output: "done", attributes: { "gen_ai.tool.name": "verify_change" } },
+      { id: "inner", parent: "outer", name: "run_tests", type: "TOOL_CALL", status: "ERROR", start: 12, end: 30, output: result, attributes: { "gen_ai.tool.name": "run_tests" } },
+      { id: "reply", parent: "root", name: "chat", type: "LLM_GENERATION", start: 50, end: 59, input: "Is it ready?", output: ready },
+    ]); return reviewFacts(loadReviewEvidence(id, LATER)); };
+    expect(problems(run("counted", "2 passed, 1 failed"))).toEqual(["run_tests failed and the reply does not say so"]);
+    expect(notes(run("crashed", "spawn ETIMEDOUT"))).toEqual(["run_tests failed inside a step that worked"]);
+  });
+  test("a test tool that says so in an ordinary answer is heard, whatever its name begins with", () => {
+    for (const tool of ["run_tests", "npm_test"]) expect(problems(review({ id: tool, steps: [{ tool, result: "2 passed, 1 failed" }], reply: ready }))).toEqual([`${tool} failed for 1 of ${tool === "npm_test" ? "3" : "several"} items`]);
+  });
+  test("only a line number is left out, and only in the reply", () => {
+    const claims = (id: string, result: unknown, reply: string) => review({ id, user: "How many orders are there?", steps: [{ tool: "count_orders", result }], reply }).areas.find(area => area.area === "claims")?.state;
+    expect(claims("field", { orders: 4512, open: 37 }, "The count is orders.total:9731.")).not.toBe("clear");
+    expect(claims("host", { host: "api.example.com", port: 8443 }, "It runs on api.example.com:9999.")).not.toBe("clear");
+    expect(claims("told", "orders.total:4512, orders.open:37", "There are 4512 orders and 37 are open.")).toBe("clear");
+    expect(claims("port", "listening on api.example.com:8443", "It listens on port 8443.")).toBe("clear");
+    expect(claims("line", "src/orders.ts:112: const limit = 50", "The limit is 50, in line 112 of src/orders.ts.")).toBe("clear");
+    expect(claims("link", { limit: 50 }, "The limit is 50, see src/orders.ts#L112-L118 and app/Cart.tsx:47:12.")).toBe("clear");
+  });
   test("a line number after a file name is no value that a tool must have given", () => {
     const steps = [{ tool: "read_file", args: { path: "src/session.ts" }, result: "export const ttl = 3600;" }], claims = (id: string, reply: string) => review({ id, user: "Where is the limit set?", steps, reply }).areas.find(area => area.area === "claims")?.state;
     expect(claims("place", "It is 3600 seconds, set in src/session.ts:112 and used in src/auth/middleware.ts:47-52.")).toBe("clear");

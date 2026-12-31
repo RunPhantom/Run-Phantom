@@ -1,4 +1,4 @@
-import { isNegative, pastForms, toolWords, words as nameWords } from "./wording";
+import { isNegative, pastForms, toolWords, trialsOf, words as nameWords } from "./wording";
 
 export interface Failure { message: string; /** False when the text may be what the tool was asked to read, and not a failure to read it. */ sure: boolean }
 export interface PartialFailure { failed: number; /** Null when the tool does not say how many there were. */ of: number | null; message: string | null }
@@ -87,10 +87,30 @@ export function reportedFailure(tool: string, value: unknown): Failure | null {
   return isObject(value) ? structuredFailure(tool, value, 0) : null;
 }
 
+/**
+ * "2 passed, 1 failed": the tool did its work, and what it looked at is bad. Test reports count the files first and the
+ * tests last, and a long one has its counts at the end.
+ */
+export function testCounts(value: unknown, depth = 0): { passed: number; failed: number } | null {
+  if (typeof value === "string") {
+    const end = value.slice(-4000), last = (pattern: RegExp) => { const found = [...end.matchAll(pattern)].at(-1); return found ? Number(found[1]) : null; };
+    const passed = last(/\b(\d{1,7}) (?:tests? )?pass(?:ed|ing|es)?\b/gi);
+    return passed === null ? null : { passed, failed: last(/\b(\d{1,7}) (?:tests? )?fail(?:ed|ing|ures?|s)?\b/gi) ?? 0 };
+  }
+  if (!value || typeof value !== "object" || depth > 2) return null;
+  const { passed, failed } = value as Record<string, unknown>;
+  if (typeof passed === "number" && typeof failed === "number") return { passed, failed };
+  for (const item of Object.values(value).slice(0, 20)) { const inner = testCounts(item, depth + 1); if (inner) return inner; }
+  return null;
+}
+
 const itemFailed = (item: Record<string, unknown>) => item.success === false || item.ok === false || truthy(item.error) || typeof item.status === "string" && (FAILED_STATE.test(item.status) || REFUSED_STATE.test(item.status));
 /** A tool that worked on several things and could not do them all. Nothing in the answer as a whole says so. */
 export function partialFailure(tool: string, value: unknown): PartialFailure | null {
-  if (toolWords(tool).effect === "read") return null;
+  if (toolWords(tool).effect === "read") {
+    const counts = trialsOf(tool).length ? testCounts(value) : null;
+    return counts?.failed ? { failed: counts.failed, of: counts.passed + counts.failed, message: typeof value === "string" && value.length <= MAX_SHORT ? value.trim() : null } : null;
+  }
   if (typeof value === "string") {
     if (value.length > MAX_SHORT) return null;
     const share = /\b(\d{1,6}) (?:of|out of|\/) (\d{1,6})\b/i.exec(value), lost = /\b([1-9]\d{0,5}) (?:\w{1,20} )?(?:failed|bounced|rejected|skipped|refused|not (?:sent|printed|saved|updated|created))\b/i.exec(value);
