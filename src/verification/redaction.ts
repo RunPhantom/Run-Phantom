@@ -416,7 +416,7 @@ function quotedValueEnd(text: string, start: number, delimiter: string): number 
 /** `n === 1 ? "token" : "tokens"` is a choice and no field. */
 const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
 /** These name a credential and hold none: a kind, the place on a list, or what happened to it. */
-const NO_LOGIN = /type$|(?:(?:next|prev(?:ious)?)[-_]?page|continuation)[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
+const NO_LOGIN = /type$|(?:next|prev(?:ious)?)[-_]?page[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
 function scrubNamedFields(text: string, onlyData = false): string {
   let out = '';

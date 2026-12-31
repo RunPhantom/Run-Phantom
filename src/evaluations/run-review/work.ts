@@ -118,7 +118,7 @@ export function maybeDone(failed: ReviewCall, lookup: ReviewCall, calls: readonl
   if (!verb || verb !== "charge" && !CREATES.has(verb) || !failed.argsKnown || !failed.failure || !OPEN_END.test(failed.failure) || !isObject(failed.args)) return false;
   const values = scalars(failed.args), given = values.map(([key, value]): Given => ({ key, value: plain(value), type: typeof value })), known = new Set(values.map(([, value]) => String(value)));
   // A charge leaves a `charge_id`. An `issue_id` after `issue_refund` is a ticket.
-  const kinds = verb === "charge" ? [verb, ...objects] : objects;
+  const kinds = verb === "charge" ? [verb] : objects;
   const { records, asked, all } = recordsOf(lookup), needed = given.filter(({ key, type }) => type !== "boolean" && !REMARK.test(key));
   if (!needed.some(({ value, type }) => type === "string" && value.length > 2) || !needed.every(({ value }) => all.has(value))) return false;
   return records.some(record => {

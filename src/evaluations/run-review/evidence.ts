@@ -221,18 +221,30 @@ function mergeSteps(steps: readonly ReviewCall[]): void {
   }
 }
 
+/** What the IDs of one model provider have in common, such as `call_` and 29 characters. */
+const kindOfId = (id: string) => `${/^[a-z]+(?:[_-][a-z]+)*[_-]/i.exec(id)?.[0] ?? ""} ${/^\D*\d{1,6}$/.test(id) ? "counted" : id.length}`;
 /**
- * Only where the trace keeps requests and steps under the same IDs. A step before the first model call, or one that this call
- * already knew, was asked for in an earlier trace. A tool that no recorded model call offers belongs to an agent without a trace.
+ * Tool steps that a model must have asked for, although no recorded model call did. A step that code started, or that a second
+ * tracing library copied, has another kind of ID. Where a recorded output may have lost its requests, nothing is concluded. A
+ * tool that no recorded model call offers belongs to an agent without a trace.
  */
 function findUnasked(modelCalls: readonly ModelCall[], calls: readonly ReviewCall[], ids: ReadonlyMap<ReviewCall, string>): ReviewCall[] {
-  const first = modelCalls[0], idOf = (key: string) => key.slice(0, key.lastIndexOf("#"));
-  if (!first || modelCalls.some(call => !call.exchange.output.length)) return [];
-  const asked = new Set(modelCalls.flatMap(call => call.exchange.output.flatMap(part => part.type === "request" ? [idOf(part.key)] : [])));
-  const before = new Set((first.exchange.input ?? []).flatMap(part => part.type === "request" ? [idOf(part.key)] : [])), offered = new Set(modelCalls.flatMap(call => call.exchange.tools.map(tool => tool.name)));
-  const own = calls.filter(call => !call.nested && ids.has(call));
-  if (!own.some(call => asked.has(ids.get(call)!))) return [];
-  return own.filter(call => !asked.has(ids.get(call)!) && !before.has(ids.get(call)!) && offered.has(call.name) && call.startedAt !== null && first.startedAt !== null && call.startedAt > first.startedAt);
+  const idOf = (key: string) => key.slice(0, key.lastIndexOf("#")), own = calls.filter(call => !call.nested && ids.has(call)), ran = new Set(own.map(call => ids.get(call)!));
+  const requests = modelCalls.map(({ exchange }) => exchange.output.flatMap(part => part.type === "request" ? [{ id: idOf(part.key), name: part.name }] : []));
+  if (modelCalls.some(({ exchange }) => !exchange.output.length)) return [];
+  const asked = new Set(requests.flat().map(request => request.id)), matched = [...asked].filter(id => ran.has(id));
+  // The tool did run for this request, under an ID that the output does not have.
+  const kinds = new Set(matched.map(kindOfId)), otherId = new Set(requests.flat().flatMap(request => ran.has(request.id) ? [] : [request.name]));
+  return own.filter(call => {
+    const id = ids.get(call)!, { startedAt } = call;
+    if (startedAt === null || asked.has(id) || !kinds.has(kindOfId(id)) || otherId.has(call.name)) return false;
+    const earlier = modelCalls.flatMap((model, index) => model.startedAt !== null && model.startedAt < startedAt ? [{ ...model, asks: requests[index].length > 0, at: model.startedAt }] : []);
+    // Some libraries record the text of a streamed answer and not the request beside it.
+    if (!earlier.reduce<(typeof earlier)[number] | null>((last, model) => last && last.at > model.at ? last : model, null)?.asks) return false;
+    // What a model call was already given, such as a call that a person approved, was asked for in an earlier trace.
+    return !earlier.some(({ exchange }) => exchange.input?.some(part => part.type === "request" && idOf(part.key) === id))
+      && earlier.some(({ exchange }) => exchange.tools.some(tool => tool.name === call.name));
+  });
 }
 
 /** Pairs what the model asked for with the steps that ran. A tool without a step of its own may still have its answer in the next model call. */
