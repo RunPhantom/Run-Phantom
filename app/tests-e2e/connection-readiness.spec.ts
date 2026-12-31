@@ -103,6 +103,7 @@ test("the offline dialog copies the command that starts this installation", asyn
   await expectOffline(page);
   const start = `RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${path.resolve(import.meta.dirname, "../..")}" src/index.ts start`;
   await expect(offlineDialog(page)).toContainText(start);
+  await expect(offlineDialog(page)).toContainText("Set RUNPHANTOM_DB_PATH as before, or you will see an empty Run Phantom.");
   await offlineDialog(page).getByRole("button", { name: "Copy start command" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(start);
 });

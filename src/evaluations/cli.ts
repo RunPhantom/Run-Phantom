@@ -17,7 +17,7 @@ import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2
 import { changedNote, evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
 import { localDate } from "../local-date";
-import { PROGRAM } from "../source-paths";
+import { startCommand } from "../source-paths";
 import { verdict } from "../terminal-style";
 import { EvaluationError } from "./validation-primitives";
 
@@ -154,7 +154,7 @@ export class Daemon {
   }
   async connect(): Promise<void> {
     const health = await fetch(`${this.origin}/health`, { signal: AbortSignal.timeout(3000), redirect: "error" }).then(response => response.json() as Promise<{ service?: string }>).catch(() => null);
-    if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: ${PROGRAM} start`);
+    if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: ${startCommand(this.origin)}`);
   }
   /** `null` for a missing route or record. Every other refusal ends the command with the daemon's own reason. */
   async find<T>(path: string, body?: unknown, signal = AbortSignal.any([AbortSignal.timeout(30_000), ...this.interrupt ? [this.interrupt] : []]), method: "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST"): Promise<T | null> {

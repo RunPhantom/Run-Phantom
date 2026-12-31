@@ -2,6 +2,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { callVerificationTool, VERIFICATION_TOOLS } from "./verification-tools";
 import { callEvaluationTool, EVALUATION_TOOLS } from "./evaluation-tools";
 import { callFixBriefTool, FIX_BRIEF_TOOLS } from "./fix-brief-tool";
+import { startCommand } from "../source-paths";
 import { parseSearchFilter, SearchFilterError } from "../search-filter";
 import { RUN_STATUS_FILTER_VALUES } from "../run-status-sql";
 import { callPermissionPromptTool, permissionPromptTools } from "./permission-prompt-tool";
@@ -193,7 +194,7 @@ function backendUnreachableError(backendUrl: string, err?: unknown): McpError {
   const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
   return new McpError(
     ErrorCode.InternalError,
-    `Run Phantom backend unreachable at ${backendUrl}${detail}. Start it with: runphantom serve`
+    `Run Phantom backend unreachable at ${backendUrl}${detail}. Start it with: ${startCommand(backendUrl)}`
   );
 }
 

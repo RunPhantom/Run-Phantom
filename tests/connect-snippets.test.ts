@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseOtlpRequest } from "../src/parse";
 import {
-  cliCommand, projectCommand, codingAgentGuides, curlSnippet, endpointForPort, envSnippet, exampleCommand, isConnectTab, openTelemetryEnv,
+  cliCommand, startCommand, projectCommand, codingAgentGuides, curlSnippet, endpointForPort, envSnippet, exampleCommand, isConnectTab, openTelemetryEnv,
   pythonSnippet, setupCommand, setupPrompt, typescriptSnippet, wrapCommand,
 } from "../app/src/components/connect/connect-snippets";
 import { TEST_RUN_NAME, buildTestTrace, sendTestTrace } from "../app/src/components/connect/test-span";
@@ -75,6 +75,13 @@ describe("connect commands", () => {
       const child = Bun.spawn(["sh", "-c", command], { stdout: "pipe" });
       expect((await new Response(child.stdout).text()).split("\n")[0]).toBe(`--cwd=${folder}`);
     }
+  });
+
+  test("the start command for a terminal has the PowerShell form on Windows", () => {
+    const service = { endpoint: "", runtime: "source", folder: "C:\\my work\\Run-Phantom", windows: true } as const;
+    expect(startCommand({ ...service, port: 6503 })).toBe('$env:RUNPHANTOM_PORT=6503; bun --cwd="C:\\my work\\Run-Phantom" src/index.ts start');
+    expect(startCommand({ ...service, port: 5947 })).toBe('bun --cwd="C:\\my work\\Run-Phantom" src/index.ts start');
+    expect(startCommand({ endpoint: "", runtime: "binary", program: "/opt/bin/runphantom", port: 6503 })).toBe("RUNPHANTOM_PORT=6503 /opt/bin/runphantom start");
   });
 
   test("a command for the person's own project never changes the folder", () => {
@@ -334,5 +341,6 @@ describe("local service", () => {
     expect((await readLocalService(fake({ ok: true, service: "runphantom", port: 5947 }))).runtime).toBe("source");
     expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }))).folder).toBe("/opt/Run-Phantom");
     expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "binary", program: "/opt/bin/runphantom" }))).program).toBe("/opt/bin/runphantom");
+    expect(await readLocalService(fake({ service: "runphantom", port: 5947, windows: true, ownDatabase: true }))).toMatchObject({ windows: true, ownDatabase: true });
   });
 });

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { acquireCodingHookOwner } from "../src/coding-hooks/owner";
 import { holdDatabase, processAlive } from "../src/daemon-process";
-import { PROGRAM } from "../src/source-paths";
+import { withPort } from "../src/connect-helper";
+import { PROGRAM, PROGRAM_IN_PROJECT } from "../src/source-paths";
 import { childWaitMs } from "./helpers/state-wait";
 import { freePort } from "./helpers/free-port";
 
@@ -95,7 +96,7 @@ async function until<T>(check: () => T | Promise<T>, timeout = 30_000): Promise<
 
 test("the hints of the terminal name a command that starts from every folder", async () => {
   const status = await run(["status"], {}), help = await run(["runs", "--help"], {});
-  expect([status.status, status.stdout]).toEqual([1, `not running\nhint: start it with \`RUNPHANTOM_PORT=${idlePort} ${PROGRAM} start\`, then open http://localhost:${idlePort}\n`]);
+  expect([status.status, status.stdout]).toEqual([1, `not running\nhint: start it with \`${withPort(idlePort, `${PROGRAM} start`, process.platform === "win32")}\`, then open http://localhost:${idlePort}\n`]);
   expect(help.stdout).toContain(`\n    ${PROGRAM} runs show RUN`);
   expect((await run(["no-such-command"], {})).stderr).toContain(`run \`${PROGRAM} --help\` for usage.`);
 }, TEST_TIMEOUT_MS);
@@ -135,6 +136,8 @@ test("the printed commands start Run Phantom from a project with the same file n
   expect((await inProject(["start", "--without-keys"])).out).toContain("--without-keys changed nothing");
   expect((await inProject(["start"])).out).not.toContain("--without-keys");
   expect((await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { folder?: string }).folder).toBe(path.resolve(import.meta.dir, ".."));
+  expect((await inProject(["runs"])).out).toContain(`Connect an agent with \`${withPort(port, PROGRAM_IN_PROJECT, process.platform === "win32")} connect\``);
+  expect((await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { ownDatabase?: boolean }).ownDatabase).toBe(false);
   const guide = await inProject(["connect", "--print=guide"]);
   expect(guide.status).toBe(0);
   expect(PROGRAM).toBe(`bun --cwd="${path.resolve(import.meta.dir, "..")}" src/index.ts`);

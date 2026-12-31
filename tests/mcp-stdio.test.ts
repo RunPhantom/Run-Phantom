@@ -6,6 +6,7 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { startCommand } from "../src/source-paths";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,6 +33,8 @@ test("CLI MCP stdio transport initializes and advertises Run Phantom tools", asy
     const says = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     expect(says("ask_agent")).toContain("even if the agent used a local or another server");
     expect(says("replay_run")).toContain("can make paid model calls");
+    const refused = await client.callTool({ name: "get_current_run", arguments: {} }).then(() => "answered", (error: Error) => error.message);
+    expect(refused).toContain(`Start it with: ${startCommand("http://127.0.0.1:1")}`);
   } finally {
     await client.close();
   }

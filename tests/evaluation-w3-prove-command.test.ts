@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { agreeToJudges, runProve, type ProveIo } from "../src/evaluations/cli-prove";
+import { startCommand } from "../src/source-paths";
 import type { FixCheckPlan, FixCheckView } from "../src/evaluations/fix-loop-protocol";
 
 const plan = (changes: Partial<FixCheckPlan> = {}): FixCheckPlan => ({ runId: "run", runName: "Run", agent: "shop", agentReady: true, checks: [], judge: { perRun: 0, original: 0 }, problem: null, terminal: null, terminalProblem: null, busy: null, ...changes });
@@ -44,6 +45,13 @@ test("an interrupt before the start starts nothing", async () => {
   const code = await runProve(AGREE, { out: line => lines.push(line), err: line => lines.push(line), ask: null, signal: stop.signal,
     fetch: ((url: string) => { sent.push(url); stop.abort(); return Promise.resolve(Response.json(plan())); }) as unknown as typeof fetch }, "http://127.0.0.1:5947");
   expect([code, sent.length, lines.at(-1)]).toEqual([2, 1, "Nothing was run."]);
+});
+
+test("without an answer it names the start command with the port that was asked", async () => {
+  const lines: string[] = [], url = "http://127.0.0.1:6503";
+  const code = await runProve(AGREE, { out: line => lines.push(line), err: line => lines.push(line), ask: null, fetch: (() => Promise.reject(new Error("refused"))) as unknown as typeof fetch }, url);
+  expect([code, startCommand(url).includes("RUNPHANTOM_PORT=6503")]).toEqual([2, true]);
+  expect(lines.join("\n")).toContain(`Start it with: ${startCommand(url)}`);
 });
 
 test("a model judge needs its own permission", async () => {

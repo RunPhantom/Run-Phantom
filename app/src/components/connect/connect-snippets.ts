@@ -1,4 +1,4 @@
-import { ENDPOINT_VARIABLE, EXAMPLE_MODEL, programInProject, quotedFolder } from "../../../../src/connect-helper";
+import { ENDPOINT_VARIABLE, EXAMPLE_MODEL, programInProject, quotedFolder, withPort } from "../../../../src/connect-helper";
 
 export type LocalRuntime = "source" | "binary";
 
@@ -10,6 +10,9 @@ export interface LocalService {
   runtime: LocalRuntime;
   folder?: string;
   program?: string;
+  windows?: boolean;
+  /** RUNPHANTOM_DB_PATH is set, and a start without it opens another database. */
+  ownDatabase?: boolean;
 }
 
 export const DEFAULT_LOCAL_PORT = 5947;
@@ -62,6 +65,11 @@ export const programOf = ({ runtime, folder, program }: Omit<CliTarget, "port">)
 export function cliCommand(service: CliTarget, args: string): string {
   const port = service.port === DEFAULT_LOCAL_PORT ? "" : `RUNPHANTOM_PORT=${service.port ?? PORT_PLACEHOLDER} `;
   return `${port}${programOf(service)} ${args}`;
+}
+
+/** For the person's own terminal. The other commands are often pasted into a coding agent, which may use Git Bash on Windows. */
+export function startCommand(service: LocalService): string {
+  return service.windows && service.port !== DEFAULT_LOCAL_PORT ? withPort(service.port, `${programOf(service)} start`, true) : cliCommand(service, "start");
 }
 
 /** An `eval` command for the person's own project, where the dataset file and their agent are. */
