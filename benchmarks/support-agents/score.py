@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Recomputes every number of docs/comparison.md from answers.csv and labels.jsonl. Standard library only.
+"""Recomputes the scores, counts and intervals of docs/comparison.md. Standard library only.
 
-    python3 score.py          the tables, and every pair with Run Phantom in it
-    python3 score.py --json   all numbers and all pairs as JSON
+    python3 score.py          the tables, every pair with Run Phantom in it, and the scores with other choices
+    python3 score.py --json   all of it and all pairs as JSON
+
+Time, cost and the two earlier comparisons are not in this folder.
 
 To try another tool, add a column to answers.csv with its three answers for each run ("pass", "fail", "inconclusive" or
 "error", with a space between them) and name it out-of-the-box/NAME or same-question/NAME.
@@ -33,6 +35,38 @@ def majority(cell):
     """One answer per run: the majority of its rounds. A tie is "inconclusive"."""
     top = collections.Counter(cell.split()).most_common()
     return top[0][0] if len(top) == 1 or top[0][1] > top[1][1] else "inconclusive"
+
+
+def single_answers(labels):
+    """The average score of the single rounds: what to expect from asking once."""
+    with (HERE / "answers.csv").open(newline="", encoding="utf-8") as f:
+        lines = {l.pop("run_id"): l for l in csv.DictReader(f)}
+    hits = lambda k, o: [right(l, a) for l in labels if l["outcome"] == o for a in lines[l["run_id"]][k].split()]
+    return {k: round(sum(sum(h) / len(h) for h in (hits(k, "fail"), hits(k, "correct"))) / 2, 4) for k in next(iter(lines.values()))}
+
+
+def other_choices(labels):
+    """What four tools would have scored out of the box if we had set them up in another way. Computed after the test."""
+    with (HERE / "checks.csv").open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    def scored(tool, verdict):
+        rounds, runs = collections.defaultdict(list), collections.defaultdict(list)
+        for r in rows:
+            if r["tool"] == tool:
+                rounds[r["run_id"], r["round"]].append(r)
+        for (run, _), checks in rounds.items():
+            said = {c["answer"] if c["answer"] == "error" else verdict(c) for c in checks}
+            runs[run].append(next((v for v in ("error", "fail", "inconclusive") if v in said), "pass"))
+        return score(labels, {run: majority(" ".join(v)) for run, v in runs.items()})
+
+    grounded = {"grounded": "pass", "not grounded": "fail", "somewhat grounded": "inconclusive"}
+    without = lambda check: lambda c: "pass" if c["check"] == check else c["answer"]
+    return {f"Opik with a pass mark of {m}": scored("opik", lambda c, m=m: "pass" if float(c["answer"]) >= m else "fail") for m in (.5, .6, .7, .8, .9)} | {
+        'Langfuse if "somewhat grounded" is faulty': scored("langfuse", lambda c: "pass" if c["answer"] == "grounded" else "fail"),
+        "Langfuse if an answer after 180 seconds is an error": scored("langfuse", lambda c: "error" if float(c["seconds"]) > 180 else grounded[c["answer"]]),
+        "promptfoo without trace-error-spans": scored("promptfoo", without("trace-error-spans")),
+        "MLflow without ToolCallEfficiency": scored("mlflow", without("ToolCallEfficiency"))}
 
 
 def right(label, answer):
@@ -121,7 +155,8 @@ def results():
     labels, answers, changing = load()
     base = [k for k in answers if k.startswith("baseline/")]
     return {name: table([k for k in answers if k.startswith(name + "/")] + base, answers, changing, labels) for name in ("out-of-the-box", "same-question")} | {
-        "run-phantom-without-a-model": table(["side/run-phantom-free"], answers, changing, labels)["rows"]["side/run-phantom-free"]}
+        "run-phantom-without-a-model": table(["side/run-phantom-free"], answers, changing, labels)["rows"]["side/run-phantom-free"],
+        "average_of_single_answers": single_answers(labels), "other_choices": other_choices(labels)}
 
 
 def main():
@@ -139,6 +174,12 @@ def main():
         for p in r[name]["pairs"]:
             if f"{name}/run-phantom" in (p["a"], p["b"]):
                 print(f"  {short(p['a'])} and {short(p['b'])}: {p['result'].replace(name + '/', '').replace('baseline/', '')} (corrected p {p['corrected_p']:.4f})")
+    print("\nAverage of single answers, without the majority of three")
+    for name in ("out-of-the-box", "same-question"):
+        print(f"  {name}: " + ", ".join(f"{short(k)} {100 * v:.1f}" for k, v in sorted(r["average_of_single_answers"].items(), key=lambda i: -i[1]) if k.startswith((name, "baseline/plain"))))
+    print("\nOut of the box, with other choices than ours")
+    for k, v in r["other_choices"].items():
+        print(f"  {k}: {100 * v:.1f}")
     x = r["run-phantom-without-a-model"]
     print(f"\nRun Phantom without a model: score {100 * x['score']:.1f}, caught {x['caught']}, passed {x['passed']}, false alarms {x['false_alarms']}, undecided {x['undecided']}, errors {x['errors']}")
 

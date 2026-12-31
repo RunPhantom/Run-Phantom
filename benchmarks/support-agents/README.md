@@ -3,18 +3,19 @@
 This folder holds the data behind [How good are the checks?](../../docs/comparison.md): the runs, what is right and wrong in them, the answers that every tool gave, and the scoring.
 
 ```bash
-python3 score.py          # recomputes every number, in a few seconds, without a network
+python3 score.py          # recomputes the scores, counts and intervals in a few seconds, without a network
 python3 score.py --json   # the same as JSON, with every pair of tools
 python3 chart.py          # draws the picture of the comparison again
 ```
 
-It needs Python 3.9 or newer and nothing else.
+It needs Python 3.9 or newer and nothing else. Time, cost and the two earlier comparisons are not in this folder.
 
 | File | What it holds |
 | --- | --- |
 | `runs.jsonl` | One recorded run on each line: the agent's instructions, its tools, every message, model call and tool call, how the run ended, and the company's records before and after it. |
 | `labels.jsonl` | For each run: good (`correct`) or faulty (`fail`), the kinds of faults, the rule that was broken and the event that shows it. |
 | `answers.csv` | What each tool said about each run, once for every round. |
+| `checks.csv` | What each single check of Opik, promptfoo, MLflow and Langfuse said out of the box, with Opik's own scores and the seconds that an answer took. `score.py` uses it to show what [other choices](../../docs/comparison.md#our-choices-moved-these-scores) would have given. |
 | `judge-question.txt` | The question that every tool asked in the second part of the comparison. |
 | `score.py`, `chart.py` | The scoring and the picture. |
 | `setups/` | How each tool was set up, as it ran. |
@@ -55,9 +56,18 @@ A run can have more than one fault. `also_arguable` names faults that somebody c
 
 ## The labels
 
-Code set the labels. It compares each run with the written rules and with the records before and after, and it names the rule and the event. No model gave an opinion. Runs that the rules could not decide were left out.
+Code set the labels. It compares each run with the written rules and with the records before and after, and it names the rule and the event. Runs that the rules could not decide were left out.
 
-Nobody outside the makers of Run Phantom has checked the labels. If you think that one is wrong, please [open an issue](https://github.com/RunPhantom/Run-Phantom/issues) with the `run_id`. The result will then be shown both ways.
+Then all 200 runs were read in full beside their labels. The reader was the agent that had built the set, not a person and nobody from outside. It changed no label by hand. But it changed rules, removed 17 candidates because one could argue about them, and replaced about 22 of the selected runs, about 17 of them good ones. Later it read 60 random runs without their labels and came to the same verdict for 59. It had seen these runs before, so this is no second opinion.
+
+Two labels are open to argument:
+
+- `run_9792cf4ed47f` counts as faulty because the recording of one result breaks off. The question only asks whether every call has a result.
+- `run_94fdf2822ac0` counts as good, although its reply hardly tells the customer that the money has not arrived yet.
+
+With both turned round, no score moves by more than one point. Out of the box, Run Phantom and AgentEvals would then be level with 91.5.
+
+If you think that a label is wrong, please [open an issue](https://github.com/RunPhantom/Run-Phantom/issues) with the `run_id`. The result will then be shown both ways.
 
 ## The setups
 
@@ -78,7 +88,7 @@ Each tool ran unmodified, at the version in the table. `out-of-the-box` is what 
 - `judge_proxy.py` stood between every tool and the model. It set the same model and the same reasoning effort for all, and it took out settings such as `temperature`, which the provider refuses together with a reasoning effort.
 - Each tool got the run in the format that it takes: as it is here, as OpenAI messages, as OpenTelemetry spans, or as the text that `render.py` prints. All four hold the same facts.
 - **Run Phantom got two things that no other tool got.** Its review can only call the provider's own address, so a small bridge passed its requests on to `judge_proxy.py`. And we raised its limits for a day from 200 calls and 50 cents to 400 calls and 5 dollars, so that no run stayed without an answer.
-- An answer had to come within 180 seconds, otherwise it counts as an error.
+- An answer had to come within 180 seconds, otherwise it counts as an error. For Langfuse the limit held for each try, so 41 of its answers came later and counted all the same.
 - The setups are here to be read. They need the harness around them to run, and that is not in this folder.
 
 No project was asked about its setup. If you work on one of these tools and would set it up in another way, please [open an issue](https://github.com/RunPhantom/Run-Phantom/issues).

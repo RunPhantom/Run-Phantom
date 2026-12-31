@@ -37,7 +37,7 @@ Run Phantom records what your agent really did, shows the step that went wrong
 and turns it into a test. If the next version makes the same mistake, the test
 says so before your customers do.
 
-| | |
+| You want to | What Run Phantom does |
 | --- | --- |
 | **See the run** | Every prompt, model call, tool call and error on one time line, with time, tokens and estimated cost. Runs appear while they happen. |
 | **Find the reason** | The header names the step that failed. **Review run** finds known problems, such as a reply that says something worked although the tool failed, without a model and without a key. With a model it also checks whether the agent followed its own rules. |
@@ -306,16 +306,35 @@ score is the average of two shares: faulty runs caught and good runs passed.
   passed 92 good ones. Chance could explain the gap to AgentEvals, which was ahead
   at one of the two test companies and behind at the other.
 - **With the same question for every tool, it came first of seven.** It caught 96
-  and passed 93. LangWatch Scenario, AgentEvals and promptfoo were so close that
-  chance could explain the gap.
+  and passed 93. This lead is not safe. Chance could explain the gap to LangWatch
+  Scenario, AgentEvals and promptfoo, and AgentEvals was ahead at one company. The
+  score counts the majority of three answers. Averaged over single answers,
+  LangWatch Scenario is first.
 - **One plain model call without any tool scored 83.5.** Out of the box, no tool was
   clearly better than that, Run Phantom included.
 
 **We made and ran this test ourselves,** nobody outside has checked it, and no other
-project was asked about its setup. Every tool used `gpt-6-luna`, the default model of
-Run Phantom's review, as its judge. Run Phantom's checks had been practised on 789
-other labelled runs before. The free review without a model finds known problems
-only: it caught 18 of the 100 faulty runs.
+project was asked about its setup. The model that decides was `gpt-6-luna` for every
+tool. It is the default of Run Phantom's own review. Run Phantom's checks had been
+practised on 789 other labelled runs before.
+
+**This was our third comparison,** on new runs. In the first, Run Phantom was last in
+both parts, with 54.5 and 94.0. In the second it was first out of the box with 91.5,
+and fifth of seven with the same question, with 83.5. We changed it after each, and
+the other tools had no such chance. The page shows
+[both earlier results](./docs/comparison.md#two-comparisons-came-before-this-one).
+
+The mix of failure types is our choice, not the mix found in real traffic. By our
+reading of their documentation, the shipped checks of MLflow, Langfuse, AgentEvals and
+Opik do not claim to judge several of these types. Out of the box, a low score there
+shows a missing check, not a bad one. Opik's place also depends on a pass mark that we
+had to choose: with 0.8 instead of 0.5 it would have scored 92.5, more than Run
+Phantom. The page shows
+[every tool within its own scope](./docs/comparison.md#what-the-checks-claim-to-find) and
+[what other choices would have given](./docs/comparison.md#our-choices-moved-these-scores).
+
+**The free review without a model finds known problems only.** It caught 18 of the 100
+faulty runs and scored 45.0, less than calling every run faulty.
 
 <details>
 <summary><strong>The numbers and versions</strong></summary>
@@ -414,7 +433,7 @@ for sending traces, HTTPS, backups and storage limits.
 
 ## More
 
-| | |
+| Page | What you find there |
 | --- | --- |
 | [All guides](./docs/README.md) | Guides for capture, evaluation, verification and shared projects. |
 | [Settings, commands and shortcuts](./docs/reference.md) | Ports, provider keys, the command line and the keyboard. |
