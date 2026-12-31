@@ -351,6 +351,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Steps that start in the same millisecond are listed in the order of their recorded
+  nanoseconds, on the page, in the terminal, in search and in exports.
 - `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be
   sure, it says so and ends with an error instead of **not running**.
 - `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`

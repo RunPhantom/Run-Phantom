@@ -23,7 +23,7 @@ import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
 import { databaseInUse } from "./daemon-process";
 import { matchPattern, PatternError } from "./pattern-matcher";
-import { recordedEndSql, runDurationMs, stepDurationMs, stepDurationSql, type StepTimes } from "./step-time";
+import { byStartSql, recordedEndSql, runDurationMs, stepDurationMs, stepDurationSql, type StepTimes } from "./step-time";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -997,7 +997,7 @@ export function getRunWithSpans(runId: string) {
     .select()
     .from(schema.spans)
     .where(eq(schema.spans.run_id, runId))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .all() as Array<{
     id: string;
     parent_span_id: string | null;
@@ -1591,7 +1591,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
            SUBSTR(COALESCE(output_payload, ''), 1, ?) AS output_head,
            LENGTH(COALESCE(output_payload, '')) AS output_chars
     FROM spans WHERE run_id = ?
-    ORDER BY start_time_ms ASC
+    ORDER BY ${byStartSql()}
   `).all(cap + 1, cap + 1, runId) as any[];
 
   // Build a single id→span index reused for depth + child_count + sub-agents,
@@ -1740,7 +1740,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
     })
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, runId), eq(schema.spans.status, "ERROR")))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .limit(50)
     .all();
 
@@ -1851,11 +1851,11 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
   // bubble up as `no such column: undefined` and the REST handler would
   // surface as a 500.
   const orderBy = (({
-    start_asc: "start_time_ms ASC",
-    start_desc: "start_time_ms DESC",
+    start_asc: byStartSql(),
+    start_desc: byStartSql("spans", "DESC"),
     duration_desc: `${stepDurationSql()} DESC`,
     tokens_desc: "(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) DESC",
-  }) as Record<string, string>)[opts.sort ?? "start_asc"] ?? "start_time_ms ASC";
+  }) as Record<string, string>)[opts.sort ?? "start_asc"] ?? byStartSql();
 
   const sql = `
     SELECT id, parent_span_id, name, span_type, status,
@@ -2126,7 +2126,7 @@ function* searchTexts(runId: string, opts: SearchRunOpts, literal: string, limit
       // The admitted typed companion and requested scopes use this same row
       // population; no raw parallel fetch or prefix can authorize projection.
       return rawQuery(`SELECT ${fields.join(", ")}${scopes.has("span_attributes") ? `, ${receipt} AS otlp_evidence` : ""}
-        FROM spans WHERE ${where} ORDER BY start_time_ms ASC`).all(...spanParams) as any[];
+        FROM spans WHERE ${where} ORDER BY ${byStartSql()}`).all(...spanParams) as any[];
     });
 
     for (const r of rows) {
@@ -2225,7 +2225,7 @@ export function getSpanContext(
     .select()
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, target.run_id), siblingParentFilter))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .all() as any[];
 
   const idx = siblings.findIndex((s) => s.id === spanId);

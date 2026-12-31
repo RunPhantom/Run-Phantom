@@ -1,7 +1,7 @@
 import { countedLlmSpans } from "../../utils/counted-calls";
 import type { Span } from "../../utils/types";
 import { fmt, spanErrorReason } from "../../utils/helpers";
-import { recordedEnd, stepDurationMs } from "../../../../src/step-time";
+import { byStart, recordedEnd, stepDurationMs } from "../../../../src/step-time";
 
 export { countedLlmSpans };
 
@@ -36,8 +36,8 @@ export function traceKind(span: Pick<Span, "id" | "span_type" | "name">, agentRo
 }
 
 /** In start order. Of two steps that started together, the one that is known to end first comes first. */
-function byStart(a: Span, b: Span): number {
-  return a.start_time_ms - b.start_time_ms || (recordedEnd(a) ?? Number.MAX_VALUE) - (recordedEnd(b) ?? Number.MAX_VALUE);
+function inOrder(a: Span, b: Span): number {
+  return byStart(a, b) || (recordedEnd(a) ?? Number.MAX_VALUE) - (recordedEnd(b) ?? Number.MAX_VALUE);
 }
 
 export interface TraceRow {
@@ -76,8 +76,8 @@ export function buildTraceModel(spans: readonly Span[], agentRootIds?: ReadonlyS
       children.set(span.parent_span_id, list);
     }
   }
-  for (const list of children.values()) list.sort(byStart);
-  roots.sort(byStart);
+  for (const list of children.values()) list.sort(inOrder);
+  roots.sort(inOrder);
 
   const rows: TraceRow[] = [];
   const byId = new Map<string, TraceRow>();
@@ -98,7 +98,7 @@ export function buildTraceModel(spans: readonly Span[], agentRootIds?: ReadonlyS
     }
   };
   for (const root of roots) visit(root);
-  for (const span of [...spans].sort(byStart)) if (!byId.has(span.id)) visit(span);
+  for (const span of [...spans].sort(inOrder)) if (!byId.has(span.id)) visit(span);
 
   let start = Infinity;
   let end = -Infinity;
@@ -288,7 +288,7 @@ export function failureSentence(spans: readonly Span[], outcome: "failed" | "com
   if (!errored.length) return null;
   const model = buildTraceModel(spans);
   const steps = model.rows.filter(row => row.depth > 0 || model.rows.length === 1).map(row => row.span)
-    .sort(byStart);
+    .sort(inOrder);
   const erroredSteps = steps.filter(span => span.status === "ERROR");
   const leafFirst = (list: Span[]) => list.find(span => !(model.byId.get(span.id)?.childIds.some(id => model.byId.get(id)?.span.status === "ERROR"))) ?? list[0];
   const culprit = leafFirst(erroredSteps.length ? erroredSteps : errored)!;

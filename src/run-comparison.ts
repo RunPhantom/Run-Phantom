@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { deriveCapturedAgentDefinitions } from "./agent-definitions";
 import { outputCompletionEvidence } from "./spans/completion";
-import { recordedEnd } from "./step-time";
+import { byStart, byStartSql, recordedEnd } from "./step-time";
 import { COMPARISON_FIELDS, RUN_COMPARISON_LIMITS as L, type ComparisonField, type ComparisonFieldName, type ComparisonRow,
   type ComparisonRowState, type ComparisonSpanLink, type ComparisonValue, type RunComparison, type CapturedComparisonSpan, type CapturedComparisonRun } from "./run-comparison-protocol";
 export type { CapturedComparisonSpan, CapturedComparisonRun } from "./run-comparison-protocol";
@@ -74,7 +74,7 @@ export function getRunComparison(client: Database, query: unknown): RunCompariso
       const fields = SPAN_TEXT.map(field => payloads.includes(field)
         ? `CASE WHEN length(CAST(${field} AS BLOB)) <= ${L.fieldBytes} THEN ${field} ELSE NULL END AS ${field}` : field);
       const flags = payloads.map(field => `COALESCE(length(CAST(${field} AS BLOB)) > ${L.fieldBytes}, 0) AS ${field === "input_payload" ? "input" : field === "output_payload" ? "output" : field}_oversized`);
-      const spans = client.prepare(`SELECT ${[...fields, ...NUMBERS, ...flags].join(", ")} FROM spans WHERE run_id = ? ORDER BY start_time_ms, id`).all(id) as CapturedComparisonSpan[];
+      const spans = client.prepare(`SELECT ${[...fields, ...NUMBERS, ...flags].join(", ")} FROM spans WHERE run_id = ? ORDER BY ${byStartSql()}, id`).all(id) as CapturedComparisonSpan[];
       return { ...run, spans };
     };
     return compareCapturedRuns(acquire(input.baseline), acquire(input.candidate), input.offset, input.limit);
@@ -138,7 +138,7 @@ function comparedFields(a: View, b: View): ComparisonField[] {
   });
 }
 interface Aligned { baseline: View[]; candidate: View[]; state: ComparisonRowState; match: ComparisonRow["match"]; reason: string | null; reordered: boolean; orderAvailable?: boolean }
-const sortViews = (a: View, b: View) => (a.span.start_time_ms ?? Infinity) - (b.span.start_time_ms ?? Infinity) || a.span.id.localeCompare(b.span.id);
+const sortViews = (a: View, b: View) => (a.span.start_time_ms ?? Infinity) - (b.span.start_time_ms ?? Infinity) || byStart(a.span, b.span) || a.span.id.localeCompare(b.span.id);
 function structure(views: View[]) {
   const byId = new Map(views.map(item => [item.span.id, item]));
   if (byId.size !== views.length) throw new RunComparisonError("Captured span identifiers are duplicated.", "invalid_evidence", 422);
