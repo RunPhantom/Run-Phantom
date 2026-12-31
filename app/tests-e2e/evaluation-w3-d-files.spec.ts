@@ -63,7 +63,7 @@ test("a long JSONL file becomes several datasets, and a failure halfway continue
   expect((await (await request.get(`${url}/api/evaluations/datasets`)).json() as Dataset[]).map(item => [item.name, item.caseCount]).sort()).toEqual([["orders (1 of 3)", 50], ["orders (2 of 3)", 50], ["orders (3 of 3)", 20]]);
 });
 
-test("a dataset is prepared once, compared with a repository file and changed only on request", async ({ page, request, runPhantom: { url } }, info) => {
+test("a dataset is prepared once, compared with a repository file and changed only on request", async ({ page, request, runPhantom: { url, port } }, info) => {
   const created = await (await request.post(`${url}/api/evaluations/datasets`, { data: { name: "Refunds" } })).json() as DatasetRevision, rules = [{ kind: "json" }];
   await request.put(`${url}/api/evaluations/datasets/${created.datasetId}`, { data: { expectedVersion: 1, cases: ["Refund twice", "Cancel an order", "Track a parcel"].map(name => ({ name, input: name, rules })) } });
   await page.goto(`${url}/evaluations/datasets/${created.datasetId}?version=latest`);
@@ -74,7 +74,7 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await line.getByRole("button", { name: "Download file" }).click();
   const download = await pending, file = JSON.parse(await readFile((await download.path())!, "utf8")) as DatasetFileV2;
   expect(download.suggestedFilename()).toBe("refunds.json");
-  await expect(line).toContainText("runphantom eval run refunds.json");
+  await expect(line).toContainText(`/bin/runphantom-dev" eval run refunds.json --url http://127.0.0.1:${port} --agent NAME`);
   const choose = (value: unknown) => line.getByLabel("Dataset file to compare").setInputFiles({ name: "support.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)) });
   await choose(file); await expect(line.getByRole("status")).toHaveText("support.json · in sync, 3 cases.");
   await choose({ ...file, key: "other" }); await expect(line.getByRole("alert")).toContainText("belongs to the dataset “other”");

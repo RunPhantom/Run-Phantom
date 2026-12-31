@@ -27,7 +27,7 @@ function CopyStatus({ state }: { state: CopyState }) {
 
 /**
  * A labelled, copyable command or file. `label` names the copy button ("Copy curl command").
- * `inline` renders one line with an icon button, for a value rather than a program.
+ * `inline` renders a value or one command with an icon button. A long one wraps, so that its end can be read.
  * `copyValue` is what lands on the clipboard when it should differ from what is shown.
  * `prose` is for a text that people read: it wraps, and copying it is the main action.
  * `unavailable` disables copying and says why, for text that still holds a placeholder.
@@ -49,7 +49,7 @@ export function CodeBlock({ code, copyValue, label, caption, maxHeight, inline =
   if (inline) {
     return (
       <div className={cn("flex min-w-0 items-stretch overflow-hidden rounded-control border border-rp-line bg-rp-canvas", className)} data-code-block>
-        <code tabIndex={0} aria-label={caption} className="min-w-0 flex-1 overflow-x-auto whitespace-pre px-3 py-2.5 font-mono text-12 leading-5 text-rp-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]" {...data}>{code}</code>
+        <code tabIndex={0} aria-label={caption} className="min-w-0 flex-1 whitespace-pre-wrap break-all px-3 py-2.5 font-mono text-12 leading-5 text-rp-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]" {...data}>{code}</code>
         <button type="button" onClick={() => void copy()} disabled={!!unavailable} aria-label={state === "copied" ? "Copied" : unavailable ? `${label}: ${unavailable}` : label} title={unavailable ?? label}
           className={cn(copyButton, "w-11 justify-center border-l border-rp-line disabled:pointer-events-none disabled:opacity-50", state === "failed" && "text-rp-danger")}>
           {icon}

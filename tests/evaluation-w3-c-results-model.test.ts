@@ -53,11 +53,14 @@ describe("the comparison", () => {
     expect([signed(876), signed(-120, " ms"), signed(0), signed(null)]).toEqual(["+876", "−120 ms", "±0", null]);
   });
   test("the copied command repeats the limits in a form that the command accepts", () => {
-    expect(gateCommand("c", "approved", { costUsd: 0.0000001, totalTokens: 1000 })).toBe("bun scripts/check-evaluation.ts --experiment c --baseline approved --max-token-increase 1000 --max-cost-increase-usd 0.0000001 --format markdown");
-    expect(gateCommand("c", null, { costUsd: 1 })).toBe("bun scripts/check-evaluation.ts --experiment c --format markdown");
-    for (const usual of ["http://127.0.0.1:5947", "http://localhost:5947"]) expect(gateCommand("c", null, {}, usual)).toBe("bun scripts/check-evaluation.ts --experiment c --format markdown");
-    expect(gateCommand("c", "b", {}, "http://127.0.0.1:6001")).toBe("bun scripts/check-evaluation.ts --experiment c --baseline b --url http://127.0.0.1:6001 --format markdown");
-    expect(gateCommand("c", "b", {}, "http://127.0.0.1:5947", "binary")).toBe("runphantom eval check --experiment c --baseline b --format markdown");
+    const source = 'bun --cwd="/path/to/Run-Phantom" src/index.ts';
+    expect(gateCommand("c", "approved", { costUsd: 0.0000001, totalTokens: 1000 })).toBe(`${source} eval check --experiment c --baseline approved --max-token-increase 1000 --max-cost-increase-usd 0.0000001 --format markdown`);
+    expect(gateCommand("c", null, { costUsd: 1 })).toBe(`${source} eval check --experiment c --format markdown`);
+    for (const usual of ["http://127.0.0.1:5947", "http://localhost:5947"]) expect(gateCommand("c", null, {}, usual)).toBe(`${source} eval check --experiment c --format markdown`);
+    expect(gateCommand("c", "b", {}, "http://127.0.0.1:6001")).toBe(`${source} eval check --experiment c --baseline b --url http://127.0.0.1:6001 --format markdown`);
+    expect(gateCommand("c", null, {}, undefined, { runtime: "source", folder: "/my work/it's $5" })).toBe("bun --cwd='/my work/it'\\''s $5' src/index.ts eval check --experiment c --format markdown");
+    expect(gateCommand("c", "b", {}, "http://127.0.0.1:5947", { runtime: "binary" })).toBe("runphantom eval check --experiment c --baseline b --format markdown");
+    expect(gateCommand("c", null, {}, undefined, { runtime: "binary", program: "/opt/bin/runphantom" })).toBe("/opt/bin/runphantom eval check --experiment c --format markdown");
     expect(readLimits({ totalTokens: "1.5", durationMs: "250", costUsd: " " })).toEqual({ limits: { durationMs: 250 }, invalid: ["Most extra tokens per case"] });
   });
 });

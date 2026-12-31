@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { quotedFolder } from "./connect-helper";
+import { programInProject, quotedFolder } from "./connect-helper";
 import { IS_PACKAGED_RUNTIME } from "./version";
 
 declare const __RUNPHANTOM_SOURCE_ROOT__: string | undefined;
@@ -29,6 +29,8 @@ const byName = process.platform === "win32";
 export const PROGRAM = !IS_PACKAGED_RUNTIME ? `bun --cwd=${quotedFolder(SOURCE_ROOT)} src/index.ts` : byName ? "runphantom" : installedProgram(process.execPath);
 /** For commands that a person or a coding agent copies from the page into a shell with a PATH of its own. */
 export const PROGRAM_FILE = byName ? "runphantom" : typed(process.execPath);
+/** For commands that use the folder of the shell, such as `connect` and `eval prove`. */
+export const PROGRAM_IN_PROJECT = IS_PACKAGED_RUNTIME ? PROGRAM_FILE : programInProject(SOURCE_ROOT);
 export const SOURCE_ENTRY = path.join(SOURCE_ROOT, "src", "index.ts");
 export const SOURCE_MIGRATIONS_DIR = path.join(SOURCE_ROOT, "drizzle");
 export const SOURCE_SKILLS_DIR = path.join(SOURCE_ROOT, "skills");

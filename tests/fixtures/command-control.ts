@@ -430,7 +430,7 @@ await play({
     const { experiment: failed, proof } = await failure(), [original] = failed.results.filter(item => item.status === "fail"), sent = calls().length;
     // Without a command it says who can run it and how, and starts nothing.
     const told = await prove(2, proof, /Your own command \(\S+ command-agent\.ts\) made this run, so only you can start it again/, []);
-    assert.match(told.err, new RegExp(`runphantom eval prove --experiment ${failed.id} --case ${original.caseId} --url http://127\\.0\\.0\\.1:\\d+ -- YOUR_COMMAND\\n`)); assert.doesNotMatch(told.err, /setup-agent-replay/);
+    assert.match(told.err, new RegExp(`(?:/bin/runphantom-dev|\\\\src\\\\index\\.ts)" eval prove --experiment ${failed.id} --case ${original.caseId} --url http://127\\.0\\.0\\.1:\\d+ -- YOUR_COMMAND\\n`)); assert.doesNotMatch(told.err, /setup-agent-replay/);
     // The same consent as for the first run, and wrong options are found before anything starts.
     const asked = await prove(2, proof, /Nothing was started\. Add --allow-side-effects/);
     for (const text of ["Case 2: 5 runs of your command", "may call paid models and change real data", "side effects can happen 5 times", "There is no cost limit", directory]) assert.ok(asked.err.includes(text), text);

@@ -113,7 +113,7 @@ describe("runs in the terminal", () => {
     expect(out).toMatch(/Failed step\n {2}aaaa000000000003 {2}lookup_order: Order A9 was not found\n/);
     expect(out).not.toContain("agent stopped");
     expect(out).toMatch(/FAILED +3\.0 s {2}invoke_agent support \(agent\)\n.* ok +1\.2 s {4}chat \(model gpt-5-nano\)\n.* FAILED +70 ms {4}lookup_order \(tool\)/);
-    expect(out).toContain(`Read a step: runphantom runs show ${FAILED} --step aaaa000000000003`);
+    expect(out).toContain(`Read a step: ${PROGRAM} runs show ${FAILED} --step aaaa000000000003`);
   });
   test("a run that broke off counts as failed", async () => {
     const [root, ...steps] = trace(CRASHED, NOW - 30_000, [{ name: "invoke_agent crash", ms: 0, attributes: agent }, { name: "pay", ms: 5, parent: 0, error: "connection lost" }]).resourceSpans[0].scopeSpans[0].spans;
@@ -200,6 +200,7 @@ describe("runs in the terminal", () => {
     const { out, err, code } = await runs(args);
     expect([out, code]).toEqual(["", status]);
     expect(err).toContain(message);
+    if (status === 64) expect(err).toEndWith(`Run \`${PROGRAM} runs --help\` for usage.\n`);
   });
   test("never starts a daemon by itself", async () => {
     const { err, code } = await runs([], "http://127.0.0.1:9");

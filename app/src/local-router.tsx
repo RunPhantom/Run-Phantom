@@ -33,6 +33,9 @@ import { useAgentUiCommands } from "./hooks/use-agent-ui-commands";
 import { useDialogFocus } from "./hooks/use-dialog-focus";
 import { safeDecodeParam } from "./utils/helpers";
 import { sectionLabel } from "./shell/navigation";
+import { useLocalService } from "./shell/otlp";
+import { CodeBlock } from "./components/connect/CodeBlock";
+import { cliCommand } from "./components/connect/connect-snippets";
 import { useShortcutDispatcher } from "./shell/keyboard";
 import { CommandPalette } from "./shell/CommandPalette";
 import { ShortcutSheet } from "./shell/ShortcutSheet";
@@ -53,6 +56,7 @@ function AppLayout() {
     ? safeDecodeParam(runMatch.params.runId)
     : null;
   const connectionStatus = useRunPhantomConnectionStatus();
+  const { data: service, refetch: readService } = useLocalService();
   const section = sectionLabel(location.pathname);
   const [launcherSlot, setLauncherSlot] = useState<HTMLDivElement | null>(null);
   useAgentUiCommands();
@@ -69,6 +73,11 @@ function AppLayout() {
     }, DISCONNECTED_NOTICE_DELAY_MS);
     return () => window.clearTimeout(timeout);
   }, [connectionStatus]);
+
+  // Another installation may answer after a restart.
+  useEffect(() => {
+    if (connectionStatus === "connected") void readService({ cancelRefetch: false });
+  }, [connectionStatus, readService]);
 
   useEffect(() => {
     sendRunPhantomMessage({ type: "ui_view", run_id: activeRunId });
@@ -133,8 +142,9 @@ function AppLayout() {
                   </p>
                   <h1 id="runphantom-disconnected-title" className="rp-section-title mt-3">Run Phantom isn&apos;t running.</h1>
                   <div id="runphantom-disconnected-description" className="mt-3 text-sm leading-6 text-rp-ink-muted">
-                    Run <code className="rounded-control border border-rp-line bg-rp-canvas-blue px-1.5 py-0.5 font-mono text-[13px] text-rp-ink">runphantom</code> from your terminal to resume.
+                    {service ? "Start it again with this command in your terminal." : "Start Run Phantom again the way you started it."}
                   </div>
+                  {service && <CodeBlock inline code={cliCommand(service, "start")} label="Copy start command" caption="Command to start Run Phantom" className="mt-3 w-full" />}
                 </div>
               </div>
             )}

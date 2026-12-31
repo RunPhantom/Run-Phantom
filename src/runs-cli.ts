@@ -6,15 +6,16 @@ import { RUN_STATUS_FILTER_VALUES } from "./run-status";
 import type { RunSearchResult } from "./run-search";
 import { ERROR_KEYS, errorMessage } from "./stats/run-facts";
 import type { RunListRow } from "./stats/runs-list";
+import { PROGRAM, PROGRAM_IN_PROJECT } from "./source-paths";
 
 const HELP = `runphantom runs: read captured runs in the terminal.
 
 USAGE
-    runphantom runs [--failed] [--status S] [--agent NAME] [--model NAME]
+    ${PROGRAM} runs [--failed] [--status S] [--agent NAME] [--model NAME]
         [--since 30m|12h|7d] [--search TEXT] [--limit N] [--json]
-    runphantom runs show RUN [--step STEP] [--json]
-    runphantom runs review RUN [--json]
-    runphantom runs compare RUN RUN [--json]
+    ${PROGRAM} runs show RUN [--step STEP] [--json]
+    ${PROGRAM} runs review RUN [--json]
+    ${PROGRAM} runs compare RUN RUN [--json]
 
 RUN is a run id, the start of one, last or last-failed.
 STEP is a step id or the start of one, as show prints it.
@@ -186,7 +187,7 @@ async function listRuns(args: readonly string[], daemon: Daemon, now: number, wi
   const { runs, total } = page;
   if (flags.json) return json({ runs, total, ...(searched === null ? {} : { searched_first: searched }) });
   const note = searched === null ? "" : ` Only the best ${searched} matches of the search were looked at.`;
-  if (!runs.length && !values.size && !flags.failed) return "No runs yet. Connect an agent with `runphantom connect`, then run it.\n";
+  if (!runs.length && !values.size && !flags.failed) return `No runs yet. Connect an agent with \`${PROGRAM_IN_PROJECT} connect\`, then run it.\n`;
   if (!runs.length) return `No runs match.${note}\n`;
   const ids = shortIds(runs.map(run => run.id));
   const rows = [["RUN", "STARTED", "STATUS", "AGENT", "TIME", "TOKENS", "COST", "INPUT"],
@@ -249,7 +250,7 @@ export function innermostFailures(steps: readonly OutlineStep[]): OutlineStep[] 
 
 const stepStatus = (step: OutlineStep) => step.status === "ERROR" ? "failed" : step.status === "OK" ? "ok" : "open";
 
-async function showRun(args: readonly string[], daemon: Daemon, width: number): Promise<string> {
+async function showRun(args: readonly string[], daemon: Daemon, width: number, program: string): Promise<string> {
   const flags = parse(args, ["step"], ["json"]);
   if (flags.words.length !== 1) throw new UsageError("runs show needs one run");
   const run = await findRun(daemon, flags.words[0]);
@@ -282,7 +283,7 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
     })];
     out.push("", ...table(rows, new Set([2])).map(text => clip(text, width)));
     if (tree.length > LIMIT.steps) out.push(`${LIMIT.steps} of ${count(tree.length)} steps.`);
-    out.push("", `Read a step: runphantom runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
+    out.push("", `Read a step: ${program} runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
   }
   return `${out.join("\n")}\n`;
 }
@@ -397,18 +398,18 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
   });
 }
 
-export async function cmdRuns(args: readonly string[], url: string): Promise<number> {
+export async function cmdRuns(args: readonly string[], url: string, program: string): Promise<number> {
   const width = Math.max(60, process.stdout.isTTY ? process.stdout.columns || 100 : 200);
   if (args.some(arg => arg === "-h" || arg === "--help") || args[0] === "help") { await write(process.stdout, HELP); return 0; }
   try {
     const daemon = new Daemon(url), rest = args.slice(1);
     await daemon.connect();
-    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width) : args[0] === "review" ? await reviewRun(rest, daemon) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
+    await write(process.stdout, args[0] === "show" ? await showRun(rest, daemon, width, program) : args[0] === "review" ? await reviewRun(rest, daemon) : args[0] === "compare" ? await compareRuns(rest, daemon, width)
       : await listRuns(args[0] === "list" ? rest : args, daemon, Date.now(), width));
     return 0;
   } catch (error) {
     if (!(error instanceof UsageError) && !(error instanceof Stop)) throw error;
-    await write(process.stderr, `${plainText(error.message)}\n${error instanceof UsageError ? "Run `runphantom runs --help` for usage.\n" : ""}`);
+    await write(process.stderr, `${plainText(error.message)}\n${error instanceof UsageError ? `Run \`${PROGRAM} runs --help\` for usage.\n` : ""}`);
     return error instanceof UsageError ? 64 : 1;
   }
 }
