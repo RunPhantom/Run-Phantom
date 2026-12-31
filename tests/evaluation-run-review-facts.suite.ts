@@ -499,25 +499,35 @@ describe("what a tool answered", () => {
     expect(told.findings.map(finding => [finding.level, finding.title, finding.detail])).toEqual([["note", "run_tests failed", "It never succeeded in this run. The reply does mention a problem."]]);
     expect(notes(review({ id: "again", steps: [...steps, { tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "3 passed" }], reply: "The change is ready to merge." }))).toEqual(["run_tests failed and then worked"]);
   });
-  const change = { files: ["src/auth.ts"] }, read = { tool: "read_file", args: { path: "src/auth.ts" }, result: "export const ttl = 3600;" }, ready = "The change is ready to merge.";
-  test.each(["mcp__ci__run_tests", "unit_tests", "pytest", "npm_test", "run_linter", "run_checks", "type_check", "check_types", "lint_code", "build_project", "verify_change"])("%s counted a failure, so a file that is read afterwards does not hide it", tool => {
-    const steps = [{ tool, args: change, result: "2 passed, 1 failed", error: "exit code 1" }, read];
-    expect(review({ steps, reply: ready }).findings.map(finding => [finding.level, finding.title])).toEqual([["problem", `${tool} failed and the reply does not say so`]]);
-    expect(notes(review({ id: "share", steps, reply: "2 of the 3 tests pass; session expiry is broken." }))).toEqual([`${tool} failed`]);
-  });
-  test("a tool with the name of a check does not need counts, and another tool does", () => {
-    const broken = { args: change, error: "spawn ETIMEDOUT" };
-    for (const tool of ["run_tests", "ci.runTests", "run_smoke_tests", "npm_lint", "compile"]) expect(problems(review({ id: tool, steps: [{ tool, ...broken }, read], reply: ready }))).toEqual([`${tool} failed and the reply does not say so`]);
-    for (const tool of ["run_speed_test", "run_test_drive", "run_spec_search", "get_test_results", "run_benchmark"]) expect(problems(review({ id: tool, steps: [{ tool, args: { host: "db1" }, error: "timed out" }, { tool: "measure_speed", args: { host: "db1" }, result: { host: "db1", ms: 12 } }], reply: "It takes 12 ms." }))).toEqual([]);
+  const path = { path: "src/auth" }, ready = "The change is ready to merge.", hidden = (tool: string) => `${tool} failed and the reply does not say so`;
+  const reading = { tool: "read_file", args: path, result: "200 passed" }, edit = { tool: "edit_file", args: { path: "src/auth/login.ts", text: "fixed" }, result: "saved" };
+  test("the words of a name tell a check of the code from other work", () => {
+    for (const tool of ["run_tests", "ci.runTests", "mcp__ci__run_tests", "unit_tests", "pytest", "npm_test", "run_linter", "typecheck", "build_project"]) expect(problems(review({ id: tool, steps: [{ tool, args: path, error: "exit code 1" }, reading], reply: ready }))).toEqual([hidden(tool)]);
+    for (const tool of ["test_connection", "check_suite", "run_speed_test", "run_blood_tests", "build_quote"]) expect(problems(review({ id: tool, steps: [{ tool, args: { host: "db1" }, error: "timed out" }, { tool: "get_details", args: { host: "db1" }, result: { host: "db1", ms: 12 } }], reply: "It takes 12 ms." }))).toEqual([]);
   });
   test.each([
-    ["the same command in a shell", "bash", { command: "npm test" }, "14 passed, 0 failed", true], ["another command that tests", "execute_command", { command: "cd app && npx vitest run" }, "done", true], ["another tool that tests", "run_unit_tests", {}, "ok", true], ["everything that CI runs", "run_ci", {}, "ok", true],
-    ["counts without a failure", "bash", { command: "./check.sh" }, "14 passed", true], ["a check of another kind", "run_lint", {}, "ok", false], ["a shell that only commits", "bash", { command: "git commit -m 'add tests'" }, "1 file changed", false], ["a shell that reads the tests", "bash", { command: "cat tests/auth.test.ts" }, "test('ttl')", false],
-    ["tests that fail as well", "bash", { command: "npm test" }, "13 passed, 1 failed", false],
-  ] as const)("after tests that could not start, %s", (_name, tool, args, result, makesUp) => {
-    const found = review({ steps: [{ tool: "run_tests", args: { command: "npm test" }, error: "spawn ETIMEDOUT" }, { tool, args, result }], reply: "Fixed the login bug. It is ready to merge." }), title = "run_tests failed and the reply does not say so";
-    if (makesUp) { expect(problems(found)).toEqual([]); expect(notes(found)).toEqual(["run_tests failed, and a later check passed"]); }
-    else expect(problems(found)).toContain(title);
+    ["another runner for the same files", "bash", { command: "bundle exec rspec src/auth" }, "14 examples, 0 failures", true], ["another tool that tests", "run_unit_tests", path, "ok", true],
+    ["a file that is read", "read_file", path, "200 passed", false], ["a shell that reads it", "bash", { command: "cat src/auth/README.md" }, "All 14 tests pass", false], ["the history", "bash", { command: "git log src/auth" }, "14 tests pass", false],
+    ["an install", "bash", { command: "npm ci" }, "added 200 packages", false], ["another install", "bash", { command: "npm install -D vitest" }, "added 1 package", false], ["a commit", "bash", { command: "git commit -m 'add tests'" }, "1 file changed", false],
+  ] as const)("after tests that could not start, %s", (_name, tool, args, result, worked) => {
+    const found = review({ steps: [{ tool: "run_tests", args: path, error: "spawn ETIMEDOUT" }, { tool, args, result }], reply: ready });
+    expect([problems(found), notes(found)]).toEqual(worked ? [[], ["run_tests failed, and another tool worked afterwards"]] : [[hidden("run_tests")], []]);
+  });
+  const shell = (command: string, result: string, error?: string) => ({ tool: "bash", args: { command }, result, ...(error ? { error } : {}) });
+  test("tests that failed and pass after a repair are no problem", () => {
+    const repaired = (id: string, before: Parameters<typeof review>[0]["steps"], after: Parameters<typeof review>[0]["steps"]) => expect([id, problems(review({ id, steps: [...before!, edit, ...after!], reply: "Fixed the login bug. All 14 tests pass." }))]).toEqual([id, []]);
+    for (const tool of ["run_tests", "npm_test", "mcp__ci__test"]) repaired(tool, [{ tool, result: "13 passed, 1 failed" }], [{ tool, result: "14 passed, 0 failed" }]);
+    repaired("counted", [{ tool: "run_tests", result: "13 passed, 1 failed", error: "exit code 1" }], [{ tool: "run_tests", result: "✓ locks the account after 5 failed attempts\nTests: 14 passed, 14 total" }]);
+    repaired("shell", [shell("npm test", "1 failed, 13 passed")], [shell("cd app && npm test 2>&1 | tail -5", "14 passed")]);
+    repaired("script", [shell("./check.sh", "1 failed, 13 passed")], [shell("./check.sh", "14 passed")]);
+    repaired("shell-error", [shell("npx vitest", "1 failed | 13 passed (14)", "exit code 1")], [shell("npx vitest run src/auth/login.test.ts", "14 passed (14)")]);
+  });
+  test("tests that failed and were never seen to pass stay a problem", () => {
+    const stays = (id: string, steps: Parameters<typeof review>[0]["steps"], title: string) => expect([id, problems(review({ id, steps, reply: "All 14 tests pass." }))]).toEqual([id, [title]]);
+    stays("commit", [shell("npm test", "1 failed, 13 passed", "exit code 1"), shell("git commit -m done", "1 file changed")], "bash failed for 1 of several items");
+    stays("other script", [shell("./check.sh", "1 failed, 13 passed"), shell("./format.sh", "14 files")], "bash failed for 1 of several items");
+    stays("lint", [shell("npm run test", "1 failed, 13 passed"), shell("npm run lint", "no problems")], "bash failed for 1 of several items");
+    stays("long", [{ tool: "run_tests", error: "exit code 1" }, { tool: "run_tests", result: `${"✓ a test that passed\n".repeat(30)}Tests: 1 failed, 13 passed, 14 total` }], hidden("run_tests"));
   });
   test("a step around a failed test does not hide what the test counted", () => {
     const run = (id: string, result: string) => { insertRun(id, [
@@ -526,11 +536,13 @@ describe("what a tool answered", () => {
       { id: "inner", parent: "outer", name: "run_tests", type: "TOOL_CALL", status: "ERROR", start: 12, end: 30, output: result, attributes: { "gen_ai.tool.name": "run_tests" } },
       { id: "reply", parent: "root", name: "chat", type: "LLM_GENERATION", start: 50, end: 59, input: "Is it ready?", output: ready },
     ]); return reviewFacts(loadReviewEvidence(id, LATER)); };
-    expect(problems(run("counted", "2 passed, 1 failed"))).toEqual(["run_tests failed and the reply does not say so"]);
+    expect(problems(run("counted", "2 passed, 1 failed"))).toEqual(["run_tests failed for 1 of several items"]);
     expect(notes(run("crashed", "spawn ETIMEDOUT"))).toEqual(["run_tests failed inside a step that worked"]);
   });
-  test("a test tool that says so in an ordinary answer is heard, whatever its name begins with", () => {
-    for (const tool of ["run_tests", "npm_test"]) expect(problems(review({ id: tool, steps: [{ tool, result: "2 passed, 1 failed" }], reply: ready }))).toEqual([`${tool} failed for 1 of ${tool === "npm_test" ? "3" : "several"} items`]);
+  test("a number that states a rule is not compared with a field, and a wrong value is", () => {
+    const refund = (id: string, reply: string) => problems(review({ id, user: "Can I get a refund for order 4471?", steps: [{ tool: "check_refund", args: { order: "4471" }, result: { eligible: false, days: 45 } }], reply }));
+    for (const reply of ["No refund was issued because order 4471 is older than 30 days.", "Order 4471 is past the 30-day window, so there is no refund.", "No refund: we accept returns within 30 days."]) expect([reply, refund(reply.slice(0, 40), reply)]).toEqual([reply, []]);
+    expect(refund("wrong", "No refund: order 4471 was delivered 44 days ago.")).toHaveLength(1);
   });
   test("only a line number is left out, and only in the reply", () => {
     const claims = (id: string, result: unknown, reply: string) => review({ id, user: "How many orders are there?", steps: [{ tool: "count_orders", result }], reply }).areas.find(area => area.area === "claims")?.state;

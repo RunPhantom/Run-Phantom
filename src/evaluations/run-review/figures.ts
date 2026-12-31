@@ -337,6 +337,8 @@ function wrongWeekday(sentence: string, item: Figure, known: ReadonlyArray<Figur
 }
 /** Advice and general knowledge give figures of their own, and a tool result does not make them wrong. */
 const ADVISES = /\b(?:I['’]d|I would|suggest|recommend(?:ed)?|you (?:should|could|may want)|aim for|typical(?:ly)?|usual(?:ly)?|normal(?:ly)?|general(?:ly)?|most (?:people|homes|houses|schools|labs|libraries)|ideal(?:ly)?|as a rule|rule of thumb|for comparison|similar (?:homes|houses)|between .{1,24} and|buy|order (?:at least|about|another))\b/i;
+/** "Older than 30 days" and "the 30-day window" state a rule, so no field has to hold the number. */
+const LIMIT_BEFORE = /\b(?:(?:older|newer|more|less|fewer|longer|shorter|later|earlier|higher|lower|greater|larger|smaller) than|over|under|above|below|within|up to|at least|at most|past the|maximum of|minimum of|limit of) $/i, LIMIT_AFTER = /^[- ]?(?:\w+[- ])?(?:window|limit|period|policy|deadline|maximum|minimum|threshold|rule)\b/i;
 /** `session.ts:112` and `session.ts#L112` name a line, which an agent may have counted itself. */
 const PLACE_IN_FILE = /(?<=\w\.(?:[cm]?[jt]sx?|py|ipynb|rb|go|rs|java|kts?|swift|[ch](?:c|pp|xx)?|cs|php|scala|vue|svelte|sql|s?css|html?|json|ya?ml|toml|xml|mdx?|txt|log|csv|sh|tf|proto))(?::\d+(?:[:-]\d+)*|#L\d+(?:-L?\d+)?)/g;
 
@@ -389,7 +391,7 @@ export function compareFigures(written: string, known: Known): Comparison {
     const labelled = (reads: (leaf: Leaf) => boolean, evenGiven = false): Leaf | undefined => known.leaves.filter(leaf => overlap(leaf) > 0 && reads(leaf)).sort((a, b) => overlap(b) / b.labels.size - overlap(a) / a.labels.size || overlap(b) - overlap(a) || b.order - a.order).find(leaf => evenGiven || !given(leaf));
     /** The sentence names this one field and nothing else, so its value should simply be repeated. */
     const direct = (leaf: Leaf | undefined): boolean => !!leaf && keyCounts.get(leaf.key) === 1 && overlap(leaf) === leaf.labels.size;
-    const advises = item.kind === "number" && ADVISES.test(sentence);
+    const advises = item.kind === "number" && (ADVISES.test(sentence) || LIMIT_BEFORE.test(sentence.slice(Math.max(0, item.at - 20), item.at)) || LIMIT_AFTER.test(sentence.slice(item.at + item.text.length, item.at + item.text.length + 30)));
     const report = (leaf: Leaf | undefined, kind: Mismatch["kind"] = item.kind) => {
       if (isLength) return;
       if (leaf && !advises) mismatches.push({ kind, said: sentence, figure: item.text, found: evidence(leaf), foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: direct(leaf) });

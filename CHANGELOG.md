@@ -351,10 +351,13 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
-- **A failed test run stays a failure.** **Review run** said that a later look at
-  a file made up for a failed test run, build or lint. Now only a later check of
-  the same kind that passes does, also one in a shell. A reply that hides such a
-  failure is reported, and it is named only once.
+- **A failed test run stays a failure until it passes.** **Review run** said that
+  a later look at a file made up for a failed test run, build or lint. It no
+  longer does, so a reply that hides such a failure is reported. When the same
+  check runs again and passes, the first failure is only a note, also for a
+  command in a shell.
+- **A rule in a reply is no wrong number.** "Older than 30 days" was compared with
+  a field such as `days: 45` and reported as a number that differs from it.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

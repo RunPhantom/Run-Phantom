@@ -39,27 +39,26 @@ export function isRunner(name: string): boolean {
   const all = words(name);
   return all.length === 1 && SHELLS.has(all[0]) || all.some(word => RUNS.has(word)) && all.some(word => RUN_THINGS.has(singular(word)));
 }
-const TRIALS = new Map(Object.entries({ test: ["test", "spec", "suite", "pytest", "vitest", "jest"], lint: ["lint", "linter", "eslint", "ruff"], types: ["typecheck", "tsc", "mypy"], build: ["build", "compile"], ci: ["ci"] }).flatMap(([kind, all]) => all.map(word => [word, kind] as const)));
-const RUN_FIRST = new Set(["run", "rerun", "execute", "exec"]), BESIDE_TRIALS = new Set([...RUN_FIRST, ..."and check verify validate npm pnpm yarn bun cargo go make unit integration e2e all code project app package module file type".split(" ")]);
-function trialsIn(text: string): string[] {
-  const all = words(text).map(singular), kinds = all.flatMap(word => TRIALS.get(word) ?? []);
-  return [...new Set(all.some((word, index) => word === "type" && all[index + 1] === "check" || word === "check" && all[index + 1] === "type") ? [...kinds, "types"] : kinds)];
-}
+const TRIALS = new Set("test pytest vitest jest lint linter eslint ruff typecheck tsc mypy build compile ci".split(" ")), BESIDE_TRIALS = new Set("run rerun execute exec npm pnpm yarn bun cargo go make unit integration e2e smoke all code project app".split(" "));
 /**
- * What a tool checks about the work itself, such as `run_tests` and `npm_lint`. `run_speed_test`, `book_test_drive` and
- * `build_report` are other work, so every word of the name has to fit. Only `run_smoke_tests` says enough with one word.
+ * `run_tests` and `npm_lint` tell whether the work is good. When they fail, a file that is read afterwards does not make
+ * up for it. `test_connection` and `run_speed_test` are other work, so every word of the name has to fit.
  */
-export function trialsOf(name: string): string[] {
-  const own = name.split(/__|[./:]/).at(-1) || name, all = words(own);
-  return RUN_FIRST.has(all[0]) && all.includes("tests") || all.map(singular).every(word => TRIALS.has(word) || BESIDE_TRIALS.has(word)) ? trialsIn(own) : [];
+export function isTrial(name: string): boolean {
+  const all = words(name.split(/__|[./:]/).at(-1) || name).map(singular);
+  return all.some(word => TRIALS.has(word)) && all.every(word => TRIALS.has(word) || BESIDE_TRIALS.has(word));
 }
-const FILE_COMMAND = /^(?:git|sed|awk|perl|cat|echo|printf|touch|rm|mv|cp|mkdir|tee|ln|chmod|curl|cd|export)$/;
-/** The same for a command: "npm run lint && npm test" checks two things, and `git add tests` and `rm -rf build` check nothing. */
-export function trialsOfCommand(args: unknown): string[] {
-  return [...new Set((commandIn(args) ?? "").slice(0, 20_000).split(/&&|\|\||[;|\n]/).filter(part => !READ_COMMAND.test(part)).flatMap(part => {
-    const all = part.trim().split(/\s+/).filter(word => !/^\w+=/.test(word));
-    return FILE_COMMAND.test(all[0]) ? [] : all.slice(0, 5).filter(word => !/[/.]\w/.test(word)).flatMap(trialsIn);
-  }))];
+/** "cd app && npx vitest run src/a.test.ts | tail -5" comes down to "npx vitest run". */
+function taskOf(args: unknown): string[] {
+  const part = (commandIn(args) ?? "").slice(0, 4000).split(/&&|\|\||[;|\n]/).filter(text => text.trim() && !READ_COMMAND.test(text)).at(-1) ?? "";
+  return part.trim().split(/\s+/).filter(word => !/^-|[/.]\w|^\w+=|[<>&]/.test(word)).slice(0, 3);
+}
+/** One program alone, such as `python`, may do anything. */
+export function sameCommand(a: unknown, b: unknown): boolean {
+  const written = commandIn(a)?.trim();
+  if (written && written === commandIn(b)?.trim()) return true;
+  const [short, long] = [taskOf(a), taskOf(b)].sort((one, other) => one.length - other.length);
+  return short.length > 0 && (short.length > 1 || long.length === 1) && short.every((word, index) => word === long[index]);
 }
 const READ_COMMAND = /^\s*(?:\w+=\S* )*(?:cat|ls|head|tail|grep|egrep|rg|find|wc|pwd|cd|test|which|tree|stat|file|du|df|ps|date|whoami|git (?:status|diff|log|show|branch|blame|ls-files|rev-parse)|Get-Content|Get-ChildItem)\b/, CHANGES_FILES = />(?!&)|\s-(?:delete|exec)\b/;
 const commandIn = (args: unknown): string | undefined => typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
