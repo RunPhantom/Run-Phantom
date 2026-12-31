@@ -146,6 +146,8 @@ export function bypassesChecks(provider: SwitchableProviderId, allowChanges: boo
 }
 
 export function allowChangesHint(provider: SwitchableProviderId): string {
+  const { variable } = agentAccess(provider, false);
+  if (variable) return `the environment variable ${variable} decides this: the user can remove it and restart Run Phantom to choose in Settings, Agent endpoints`;
   return `the user can allow it in Run Phantom under Settings, Agent endpoints, with the switch "Let ${agentProviderLabel(provider)} change files and run commands without asking"`;
 }
 

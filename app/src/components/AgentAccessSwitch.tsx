@@ -33,7 +33,7 @@ export function AgentAccessSwitch({ provider }: { provider: SwitchableProviderId
         <span className="min-w-0">
           <span className="block text-[13px] font-medium text-rp-ink">Let {name} change files and run commands without asking</span>
           <span id={hintId} className="mt-0.5 block text-12 leading-5 text-rp-ink-muted">
-            If this is on, text inside a recorded run could also tell {name} to do something.
+            {name} can then also replay runs and use every other Run Phantom tool. Text inside a recorded run could tell it to do any of this.
             {access?.variable && <span className="mt-1 block">This is {access.allowed ? "on" : "off"} because <code className="break-all">{access.variable}</code> is set. Remove it and restart Run Phantom to choose here.</span>}
           </span>
         </span>

@@ -51,7 +51,7 @@ describe("arguments", () => {
       expect(after(args, "--disallowedTools")).toContain("mcp__runphantom__replay_run");
       expect(after(args, "--disallowedTools")).not.toContain("permission_prompt");
       expect(after(args, "--append-system-prompt")).toContain("tools that replay a run");
-      expect(after(args, "--append-system-prompt")).toContain('"Let Claude Code change files and run commands without asking"');
+      expect(after(args, "--append-system-prompt")).toContain(permissionMode ? "RUNPHANTOM_CLAUDE_PERMISSION_MODE decides this" : '"Let Claude Code change files and run commands without asking"');
     }
   });
 

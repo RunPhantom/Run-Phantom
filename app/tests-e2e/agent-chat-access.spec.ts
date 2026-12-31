@@ -9,7 +9,7 @@ test("the connect card and Settings show the same choice for each coding agent, 
   const claude = pane.getByRole("switch", { name: label("Claude Code") });
   await expect(claude).toBeEnabled();
   await expect(claude).not.toBeChecked();
-  await expect(claude).toHaveAccessibleDescription(/text inside a recorded run could also tell Claude Code to do something/);
+  await expect(claude).toHaveAccessibleDescription(/Claude Code can then also replay runs and use every other Run Phantom tool\. Text inside a recorded run could tell it to do any of this\./);
 
   await claude.click();
   await expect(claude).toBeChecked();
