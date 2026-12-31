@@ -6,37 +6,60 @@
 
 <p align="center"><strong>See the run. Find the reason.</strong></p>
 
+<p align="center">The debugger and evaluation tool for AI agents that runs on your own computer.<br>Free and open source.</p>
+
+<p align="center">
+  <a href="https://github.com/RunPhantom/Run-Phantom/actions/workflows/ci.yml"><img src="https://github.com/RunPhantom/Run-Phantom/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/RunPhantom/Run-Phantom/actions/workflows/windows-verification.yml"><img src="https://github.com/RunPhantom/Run-Phantom/actions/workflows/windows-verification.yml/badge.svg?branch=main" alt="Windows verification status"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0021CC" alt="MIT license"></a>
+</p>
+
 <p align="center">
   <a href="#set-it-up-with-one-paste">One-paste setup</a> ·
   <a href="#install">Install</a> ·
   <a href="#a-first-result-in-five-minutes">First result</a> ·
   <a href="#the-daily-journey">Daily journey</a> ·
+  <a href="#how-good-are-the-checks">Comparison</a> ·
   <a href="#connect-your-agent">Connect your agent</a> ·
-  <a href="./docs/README.md">Guides</a> ·
-  <a href="./LICENSE">MIT license</a>
+  <a href="./docs/README.md">Guides</a>
 </p>
 
-Run Phantom shows what an AI agent did, step by step, and helps you make sure
-that a mistake you fixed stays fixed. It is for people who build agents that
-call models and tools.
-
-Your agent sends its trace, which is the record of one run, to Run Phantom on
-your computer. You see the prompts, model calls, tool calls, errors, time,
-tokens and estimated cost. You can turn a bad run into a test case, run the case
-again after a change, and stop a release that fails it.
-
-Everything is stored in one SQLite file on your machine. You need no account.
-Capturing, searching and checking runs also need no API key.
-
-![A run in Run Phantom. The header says which tool failed and why. Below it, each model call and tool call has a bar on a time line, and a panel shows the error, input and output of the failed step](./screenshots/run-detail.webp)
+<p align="center">
+  <img src="./screenshots/first-run.gif" width="1000" alt="{{ALT_FIRST}}">
+</p>
 
 <p align="center"><sub>Simulated data, as in every picture on this page.</sub></p>
 
+Your agent says that the refund went through. The tool had failed. You find out
+when a customer writes.
+
+Run Phantom records what your agent really did, shows the step that went wrong
+and turns it into a test. If the next version makes the same mistake, the test
+says so before your customers do.
+
+| | |
+| --- | --- |
+| **See the run** | Every prompt, model call, tool call and error on one time line, with time, tokens and estimated cost. Runs appear while they happen. |
+| **Find the reason** | The header names the step that failed. **Review run** finds known problems, such as a reply that says something worked although the tool failed, without a model and without a key. With a model it also checks whether the agent followed its own rules. |
+| **Keep it fixed** | **Create regression case** makes a test from a bad run. Run it again after each change, up to ten times, because an agent does not always answer in the same way. |
+| **Stop a bad release** | The release gate says **Passes** or **Blocked**. Your CI gets the same answer as an exit code. |
+
+Everything is stored in one SQLite file on your machine. You need no account, and
+an API key only for features that ask a model. It works with any agent that can
+send OpenTelemetry traces, and it records the sessions of Claude Code, Codex and
+Cursor.
+
 ## Set it up with one paste
 
-Open the project of your agent in Claude Code, Codex, Cursor or another coding
-agent and paste this text. It asks you before it changes your code and before it
-runs your agent. It is done when a real run of your agent has been reviewed.
+Open the project of your own agent in Claude Code, Codex, Cursor or another
+coding agent, and paste the text below. It installs Run Phantom, connects your
+agent and ends with a real run of your agent, reviewed. It asks you before it
+changes your code and before it runs your agent.
+
+<details>
+<summary><strong>Show the text to paste</strong></summary>
+
+<br>
 
 ```text
 Connect the AI agent in this project to Run Phantom, and prove it with one real run.
@@ -78,12 +101,15 @@ Steps
    is no proof.
 ```
 
+</details>
+
 You can paste it again at any time. The guide that it follows is
 [skills/instrument-agent/SKILL.md](./skills/instrument-agent/SKILL.md).
 
 ## Install
 
-You need Git and [Bun](https://bun.sh) 1.4.0 or newer.
+By hand it takes four commands. You need Git and [Bun](https://bun.sh) 1.4.0 or
+newer.
 
 ```bash
 git clone https://github.com/RunPhantom/Run-Phantom.git
@@ -94,6 +120,15 @@ bun run dev
 
 Open **[http://localhost:5948](http://localhost:5948)**. Stop it with `Ctrl+C`.
 Traces go to `http://127.0.0.1:5947/v1/traces`.
+
+<p align="center">
+  <img src="./screenshots/install.gif" width="1000" alt="{{ALT_INSTALL}}">
+</p>
+
+<details>
+<summary><strong>The <code>runphantom</code> command, updates, removal and Windows</strong></summary>
+
+<br>
 
 To use the `runphantom` command in the folder of your own agent, build it once
 on macOS or Linux:
@@ -123,6 +158,8 @@ lists what would go. Your runs stay unless you add `--wipe`.
 Without the installed command, for example on Windows, run `bun run build` once
 in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
 instead of `runphantom`, in the folder of your own agent.
+
+</details>
 
 ## A first result in five minutes
 
@@ -157,6 +194,8 @@ a time line, and a selected step shows its error, input and output.
 **Review run** looks for known problems, such as a reply that says something
 worked although the tool failed. **What filled the prompt** shows which text took
 up the space in each model call. See [Review a run](./docs/run-review.md).
+
+![A run in Run Phantom. The header says which tool failed and why. Below it, each model call and tool call has a bar on a time line, and a panel shows the error, input and output of the failed step](./screenshots/run-detail.webp)
 
 ### 3. Turn it into a check
 
@@ -203,9 +242,9 @@ appears on the page, in the report and as an exit code:
 runphantom eval exec support-agent.json --allow-side-effects -- bun agent.ts
 ```
 
-Your command gets the input of a case on standard input. It must record that
-text as the input of its trace and send the trace before it ends. See
-[what your command receives](./docs/run-your-own-command.md#what-your-command-receives).
+<p align="center">
+  <img src="./screenshots/gate.gif" width="1000" alt="{{ALT_GATE}}">
+</p>
 
 | Exit code | Meaning |
 | --- | --- |
@@ -213,10 +252,19 @@ text as the input of its trace and send the trace before it ends. See
 | `1` | Blocked. A case failed, got worse or could not be checked. |
 | `2` | No decision, for example because an argument is wrong or only some cases ran. |
 
-`support-agent.json` is the dataset file that you download from the dataset page
-and keep in your repository. In CI, Run Phantom has to run on the same machine:
+Your command gets the input of a case on standard input. It must record that
+text as the input of its trace and send the trace before it ends. See
+[what your command receives](./docs/run-your-own-command.md#what-your-command-receives).
+
+`support-agent.json` is the dataset as a file in your repository. You get it on the
+dataset page: **Prepare for a repository file**, then **Download file**. In CI, Run Phantom has to run on the same machine:
 start it with `runphantom start` first. See
 [Decide a release](./docs/evaluation-experiments.md#the-release-gate).
+
+<details>
+<summary><strong>All commands for evaluations</strong></summary>
+
+<br>
 
 | Command | What it does |
 | --- | --- |
@@ -235,8 +283,75 @@ of this machine. Without either, every case must pass.
 `bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
 are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).
 
-After the release, [live checks](./docs/live-checks.md) apply such checks, except
-model judges, to every new run and count errors that repeat.
+</details>
+
+After the release, [live checks](./docs/live-checks.md) apply such checks to every
+new run and count errors that repeat. A model judges new runs only if you ask for
+it, within a limit that you set for each day.
+
+## How good are the checks?
+
+We gave 200 recorded agent runs, 100 good and 100 faulty, to Run Phantom and six
+other open-source tools. Each tool had to say whether a run is acceptable. The
+score is the average of two shares: faulty runs caught and good runs passed.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./screenshots/comparison-dark.svg">
+    <img src="./screenshots/comparison-light.svg" width="760" alt="Two bar charts of the score. Out of the box: AgentEvals 92.5, Run Phantom 91.5, Opik 79.0, promptfoo 74.0, MLflow 72.5, Langfuse 65.0. With the same question: Run Phantom 94.5, LangWatch Scenario 93.5, AgentEvals 91.5, promptfoo 91.0, Opik 85.0, MLflow 83.0, Langfuse 82.0. One plain model call without a tool scored 83.5.">
+  </picture>
+</p>
+
+- **Out of the box, Run Phantom came second of six.** It caught 91 faulty runs and
+  passed 92 good ones. Chance could explain the gap to AgentEvals, which was ahead
+  at one of the two test companies and behind at the other.
+- **With the same question for every tool, it came first of seven.** It caught 96
+  and passed 93. LangWatch Scenario, AgentEvals and promptfoo were so close that
+  chance could explain the gap.
+- **One plain model call without any tool scored 83.5.** Out of the box, no tool was
+  clearly better than that, Run Phantom included.
+
+**We made and ran this test ourselves,** nobody outside has checked it, and no other
+project was asked about its setup. Every tool used `gpt-6-luna`, the default model of
+Run Phantom's review, as its judge. Run Phantom's checks had been practised on 789
+other labelled runs before. The free review without a model finds known problems
+only: it caught 18 of the 100 faulty runs.
+
+<details>
+<summary><strong>The numbers and versions</strong></summary>
+
+<br>
+
+| Out of the box | Score | Faulty caught | Good passed | Coach line | IT desk |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AgentEvals | 92.5 | 89 | 96 | 95.0 | 90.0 |
+| **Run Phantom** | **91.5** | 91 | 92 | 91.0 | 92.0 |
+| No tool, one plain model call | 83.5 | 93 | 74 | 85.0 | 82.0 |
+| Opik | 79.0 | 58 | 100 | 81.0 | 77.0 |
+| promptfoo | 74.0 | 71 | 77 | 73.0 | 75.0 |
+| MLflow | 72.5 | 72 | 73 | 67.0 | 78.0 |
+| Langfuse | 65.0 | 36 | 94 | 64.0 | 66.0 |
+
+| The same question | Score | Faulty caught | Good passed | Coach line | IT desk |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Run Phantom** | **94.5** | 96 | 93 | 93.0 | 96.0 |
+| LangWatch Scenario | 93.5 | 90 | 97 | 93.0 | 94.0 |
+| AgentEvals | 91.5 | 90 | 93 | 94.0 | 89.0 |
+| promptfoo | 91.0 | 97 | 85 | 90.0 | 92.0 |
+| Opik | 85.0 | 89 | 81 | 84.0 | 86.0 |
+| No tool, one plain model call | 83.5 | 93 | 74 | 85.0 | 82.0 |
+| MLflow | 83.0 | 88 | 78 | 78.0 | 88.0 |
+| Langfuse | 82.0 | 93 | 71 | 82.0 | 82.0 |
+
+Coach line and IT desk are the two test companies. Versions: AgentEvals 0.0.9 with
+openevals 0.2.6, LangWatch Scenario 2.0.0, Langfuse 4.101.0, MLflow 3.19.0, Opik
+2.5.10, promptfoo 0.128.0 and Run Phantom at commit `03c3a80`. LangWatch Scenario
+ships no ready-made checks.
+
+</details>
+
+[How it was tested, all results and what they do not show](./docs/comparison.md) ·
+[All runs, labels, answers and setups](./benchmarks/support-agents/README.md)
 
 ## Connect your agent
 
@@ -252,8 +367,8 @@ It reads the OpenTelemetry GenAI and OpenInference names for model and tool
 calls. Turn on message content in your instrumentation if you want to see
 prompts and replies, and send the last trace before a short program ends.
 
-**Connect an agent** in the app has the one-paste text and ready snippets for TypeScript, Python,
-OpenTelemetry, curl and coding agents such as
+**Connect an agent** in the app has the one-paste text and ready snippets for
+TypeScript, Python, OpenTelemetry, curl and coding agents such as
 [Claude Code](./docs/claude-hooks.md), [Codex](./docs/codex-hooks.md) and
 [Cursor](./docs/cursor-hooks.md). **Send a test span** shows whether the
 connection works.
@@ -285,31 +400,17 @@ The [examples](./examples/README.md) also cover Python, Go and Rust.
 
 ## Shared projects
 
-Team mode gives colleagues one place for traces, notes and checks. It runs as a
-**separate service with its own database**.
+Team mode gives colleagues one place for traces, notes and saved checks. It runs
+as a **separate service with its own database**, and people get a role in each
+project: viewer, editor or admin.
 
 ```bash
 bun run build
-bun src/index.ts team serve
+bun src/index.ts team serve   # then open http://127.0.0.1:5949/team
 ```
 
-Open **[http://127.0.0.1:5949/team](http://127.0.0.1:5949/team)**. On first launch,
-read the setup code from `~/.runphantom/team/bootstrap.code`, create the owner
-account, and create a project.
-
-| Role | Project access |
-| --- | --- |
-| **Viewer** | Inspect traces, notes, metrics, and saved checks. |
-| **Editor** | Viewer access, plus authored notes and deterministic checks. |
-| **Admin** | Editor access, plus members, invitations, ingestion keys, and audit history. |
-
-Project ingestion keys grant write-only trace ingestion. Saved checks retain
-frozen evidence and results even when the original live trace changes or is
-deleted. Local replay and machine commands stay in the local debugger process.
-
-For network sharing, configure a dedicated HTTPS origin and explicitly trusted
-reverse-proxy peers. The [team service guide](./src/team/README.md) covers the
-exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
+The [team guide](./src/team/README.md) covers the first login, invitations, keys
+for sending traces, HTTPS, backups and storage limits.
 
 ## More
 

@@ -26,7 +26,7 @@ account identifier, with no email verification or delivery service in this mode.
 | Role | Project capabilities |
 | --- | --- |
 | Viewer | Read traces, span evidence, notes, metrics, and saved checks/reports. |
-| Editor | Viewer capabilities; create checks, add notes, and delete their own notes. |
+| Editor | Viewer capabilities; create checks, add notes and delete their own notes; create and edit prompts; import external reports; work with [review queues](../../docs/team-review-queues.md) and create datasets. |
 | Admin | Editor capabilities; manage members, invitations, and ingestion keys; view audit history; delete individual live traces. |
 
 The instance owner can create projects. Every project read still requires an

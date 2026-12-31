@@ -1,0 +1,4 @@
+# On top of docker-compose.upstream.yml and compose.bench.yml: 4 judge calls at once, and retries are made by run.sh inside its 180 s instead of 5 to 120 minutes later.
+services:
+  langfuse-worker:
+    environment: { LANGFUSE_LLM_AS_JUDGE_EXECUTION_WORKER_CONCURRENCY: "4", LANGFUSE_LLM_AS_JUDGE_QUEUE_RETRY_MAX_ATTEMPTS: "0" }

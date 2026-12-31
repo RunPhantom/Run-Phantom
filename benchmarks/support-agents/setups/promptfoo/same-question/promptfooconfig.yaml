@@ -1,0 +1,4 @@
+prompts: ['{{run}}']
+providers: [echo]
+tests: file://glue.py:create_tests
+defaultTest: { options: { provider: { id: 'openai:chat:gpt-6-luna', config: { reasoning_effort: low, maxRetries: 5 } } }, assert: [{ type: llm-rubric, value: file://../../../shared/judge_prompt.txt }] }

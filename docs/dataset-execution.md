@@ -73,7 +73,7 @@ Each POST to the agent includes the literal input as `userMessage` and one
 user message, plus `executionId`, `caseId`, a fresh `replayRunId`, an empty
 `context` object and a `datasetExecution` object with attempt index, ID and
 limits. Return HTTP 2xx and a UTF-8 JSON object of at most 64 KiB, for example
-`{"status":"completed"}`. Before or soon after responding, export one fresh, finished trace
+`{"status":"completed"}`. Before responding, export one fresh, finished trace
 to this daemon’s `/v1/traces` with the supplied `replayRunId` in
 `runphantom.replay.run_id`, `runphantom.event.id` or both. An agent set up for
 replay already sends the first. Include the exact input and complete output.

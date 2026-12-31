@@ -53,9 +53,10 @@ unknown everywhere: in the experiment, its report, comparisons and the gate.
 A trace in which a step names another call is not graded either.
 **Captured runs** are different. You choose a run as it is at that moment, and
 its result stays what it was, also when that run gets more steps later.
-Run again with a fixed wait, which is 0 or 3 to 30 seconds. An agent that exports from several processes can stay
-quiet for longer than 2 seconds between two parts, so give it a
-`runphantom.event.id` on every step and prefer one flush at the end.
+
+An agent that exports from several processes can stay quiet for longer than 2
+seconds between two parts, so give it a `runphantom.event.id` on every step and
+prefer one flush at the end.
 
 ## Import cases from CSV or JSONL
 

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 730" width="760" height="730" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width="760" height="730" rx="8" fill="#0D1117"/>
+<text x="20" y="36" font-size="21" font-weight="650" fill="#E8EBF2" text-anchor="start">Did the tool judge the run right?</text>
+<text x="20" y="60" font-size="14" font-weight="400" fill="#A3AAB8" text-anchor="start">Average of faulty runs caught and good runs passed, in percent. 200 recorded agent runs.</text>
+<text x="20" y="80" font-size="14" font-weight="400" fill="#A3AAB8" text-anchor="start">The thin line on each bar is the 95% interval.</text>
+<text x="20" y="118" font-size="16" font-weight="650" fill="#E8EBF2" text-anchor="start">Out of the box</text>
+<text x="20" y="138" font-size="13" font-weight="400" fill="#A3AAB8" text-anchor="start">What each tool ships for agent runs. Nobody typed in a rule.</text>
+<line x1="170" x2="170" y1="156" y2="336" stroke="#262C38"/>
+<text x="170" y="354" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">0</text>
+<line x1="300.0" x2="300.0" y1="156" y2="336" stroke="#262C38"/>
+<text x="300.0" y="354" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">25</text>
+<line x1="430.0" x2="430.0" y1="156" y2="336" stroke="#262C38"/>
+<text x="430.0" y="354" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">50</text>
+<line x1="560.0" x2="560.0" y1="156" y2="336" stroke="#262C38"/>
+<text x="560.0" y="354" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">75</text>
+<line x1="690" x2="690" y1="156" y2="336" stroke="#262C38"/>
+<text x="690" y="354" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">100</text>
+<text x="158" y="176.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">AgentEvals</text>
+<path d="M170 163.0h477.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-477.0z" fill="#566075"/>
+<line x1="630.2" x2="670.8" y1="171.0" y2="171.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="630.2" x2="670.8" y1="171.0" y2="171.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="176.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">92.5</text>
+<text x="158" y="206.0" font-size="14" font-weight="650" fill="#E8EBF2" text-anchor="end">Run Phantom</text>
+<path d="M170 193.0h471.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-471.8z" fill="#7C93FF"/>
+<line x1="619.3" x2="668.2" y1="201.0" y2="201.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="619.3" x2="668.2" y1="201.0" y2="201.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="206.0" font-size="14" font-weight="650" fill="#E8EBF2" text-anchor="end">91.5</text>
+<text x="158" y="236.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">Opik</text>
+<path d="M170 223.0h406.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-406.8z" fill="#566075"/>
+<line x1="553.2" x2="607.8" y1="231.0" y2="231.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="553.2" x2="607.8" y1="231.0" y2="231.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="236.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">79.0</text>
+<text x="158" y="266.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">promptfoo</text>
+<path d="M170 253.0h380.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-380.8z" fill="#566075"/>
+<line x1="525.7" x2="582.4" y1="261.0" y2="261.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="525.7" x2="582.4" y1="261.0" y2="261.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="266.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">74.0</text>
+<text x="158" y="296.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">MLflow</text>
+<path d="M170 283.0h373.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-373.0z" fill="#566075"/>
+<line x1="513.2" x2="579.8" y1="291.0" y2="291.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="513.2" x2="579.8" y1="291.0" y2="291.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="296.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">72.5</text>
+<text x="158" y="326.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">Langfuse</text>
+<path d="M170 313.0h334.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-334.0z" fill="#566075"/>
+<line x1="474.7" x2="540.8" y1="321.0" y2="321.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="474.7" x2="540.8" y1="321.0" y2="321.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="326.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">65.0</text>
+<line x1="604.2" x2="604.2" y1="150" y2="336" stroke="#E8EBF2" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="604.2" y="144" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">no tool, one plain model call: 83.5</text>
+<text x="20" y="398" font-size="16" font-weight="650" fill="#E8EBF2" text-anchor="start">The same question</text>
+<text x="20" y="418" font-size="13" font-weight="400" fill="#A3AAB8" text-anchor="start">Each tool asks the model one shared question in its own way.</text>
+<line x1="170" x2="170" y1="436" y2="646" stroke="#262C38"/>
+<text x="170" y="664" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">0</text>
+<line x1="300.0" x2="300.0" y1="436" y2="646" stroke="#262C38"/>
+<text x="300.0" y="664" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">25</text>
+<line x1="430.0" x2="430.0" y1="436" y2="646" stroke="#262C38"/>
+<text x="430.0" y="664" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">50</text>
+<line x1="560.0" x2="560.0" y1="436" y2="646" stroke="#262C38"/>
+<text x="560.0" y="664" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">75</text>
+<line x1="690" x2="690" y1="436" y2="646" stroke="#262C38"/>
+<text x="690" y="664" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">100</text>
+<text x="158" y="456.0" font-size="14" font-weight="650" fill="#E8EBF2" text-anchor="end">Run Phantom</text>
+<path d="M170 443.0h487.4a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-487.4z" fill="#7C93FF"/>
+<line x1="644.2" x2="676.5" y1="451.0" y2="451.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="644.2" x2="676.5" y1="451.0" y2="451.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="456.0" font-size="14" font-weight="650" fill="#E8EBF2" text-anchor="end">94.5</text>
+<text x="158" y="486.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">LangWatch Scenario</text>
+<path d="M170 473.0h482.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-482.2z" fill="#566075"/>
+<line x1="635.4" x2="673.9" y1="481.0" y2="481.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="635.4" x2="673.9" y1="481.0" y2="481.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="486.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">93.5</text>
+<text x="158" y="516.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">AgentEvals</text>
+<path d="M170 503.0h471.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-471.8z" fill="#566075"/>
+<line x1="622.4" x2="666.1" y1="511.0" y2="511.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="622.4" x2="666.1" y1="511.0" y2="511.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="516.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">91.5</text>
+<text x="158" y="546.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">promptfoo</text>
+<path d="M170 533.0h469.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-469.2z" fill="#566075"/>
+<line x1="625.0" x2="660.9" y1="541.0" y2="541.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="625.0" x2="660.9" y1="541.0" y2="541.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="546.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">91.0</text>
+<text x="158" y="576.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">Opik</text>
+<path d="M170 563.0h438.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-438.0z" fill="#566075"/>
+<line x1="585.0" x2="637.5" y1="571.0" y2="571.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="585.0" x2="637.5" y1="571.0" y2="571.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="576.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">85.0</text>
+<text x="158" y="606.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">MLflow</text>
+<path d="M170 593.0h427.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-427.6z" fill="#566075"/>
+<line x1="572.0" x2="629.2" y1="601.0" y2="601.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="572.0" x2="629.2" y1="601.0" y2="601.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="606.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">83.0</text>
+<text x="158" y="636.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">Langfuse</text>
+<path d="M170 623.0h422.4a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-422.4z" fill="#566075"/>
+<line x1="569.9" x2="621.4" y1="631.0" y2="631.0" stroke="#0D1117" stroke-width="5"/>
+<line x1="569.9" x2="621.4" y1="631.0" y2="631.0" stroke="#E8EBF2" stroke-width="1.5"/>
+<text x="740" y="636.0" font-size="14" font-weight="400" fill="#E8EBF2" text-anchor="end">82.0</text>
+<line x1="604.2" x2="604.2" y1="430" y2="646" stroke="#E8EBF2" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="604.2" y="424" font-size="12" font-weight="400" fill="#A3AAB8" text-anchor="middle">no tool, one plain model call: 83.5</text>
+<text x="20" y="694" font-size="13" font-weight="400" fill="#A3AAB8" text-anchor="start">Made and run by the makers of Run Phantom. Every tool used the same model, gpt-6-luna, as its judge.</text>
+<text x="20" y="713" font-size="13" font-weight="400" fill="#A3AAB8" text-anchor="start">A tool that calls every run faulty would score 50.</text>
+</svg>

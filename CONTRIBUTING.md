@@ -59,7 +59,9 @@ serves the built UI, so build first:
 
 ```bash
 bun run build:ui
-cd app && bun x playwright test tests-e2e/<spec>.spec.ts --project=chromium
+cd app
+bun x playwright install chromium   # once
+bun x playwright test tests-e2e/<spec>.spec.ts --project=chromium
 ```
 
 Pull request checklist:
@@ -81,6 +83,7 @@ executable, first run `bun scripts/build-bun.ts` on the target host, then run:
 bun scripts/qualify-native.ts --binary=/absolute/path/to/runphantom --sha256=<artifact-sha256> --output=/absolute/path/to/new-receipts-directory
 ```
 
+The command stops if a tracked file has changes that are not committed.
 The output directory must have an existing parent and must not already exist.
 Compute the SHA256 from the artifact you intend to test. The command runs the
 fresh-store and live reconnection journeys in Chromium with one worker and
@@ -94,8 +97,7 @@ qualification. Optional provider credentials are blank during these tests.
 For a direct Playwright invocation, set `RUNPHANTOM_E2E_RUNTIME=installed`,
 `RUNPHANTOM_E2E_BINARY` to an absolute executable path and
 `RUNPHANTOM_E2E_SHA256` to its SHA256. Source remains the default and is labelled
-as source in receipts. The three standalone compiled smoke gates retain their
-existing opt-in commands. The qualifier owns each copied daemon through a
+as source in receipts. The qualifier owns each copied daemon through a
 private authenticated fixture channel and closes those handles even if the
 Playwright runner is interrupted. It accepts only pinned fixture start/stop
 jobs; it cannot execute arbitrary commands or terminate supplied PIDs.
