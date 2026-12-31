@@ -358,6 +358,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - `ask_agent` hides keys, passwords and similar values in a run before it sends the run
   to OpenAI or Anthropic.
 - A damaged `secrets.json` no longer puts a part of its content into the log.
+- The team guide says that sign-in tries behind a proxy share one limit, and what to
+  limit in the proxy.
 - **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
   deleted them too and did not say so. `runphantom reset` still deletes everything, and
   now names it before it asks.

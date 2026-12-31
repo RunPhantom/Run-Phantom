@@ -126,6 +126,10 @@ on a dedicated HTTPS hostname. Configure that HTTPS public origin and the exact
 proxy socket IPs; preserve its Host header. A nonloopback listener refuses startup
 without both settings. Forwarded headers cannot grant network trust. Cookies are
 host-scoped, so separate ports on one hostname do not provide cookie isolation.
+Behind a proxy, everybody shares one limit of ten sign-in, setup and invitation
+requests a minute, so one stranger can keep the others from signing in. Limit
+`/api/team/login`, `/api/team/setup` and `/api/team/invites/accept` per client
+address in the proxy.
 Production sessions use Secure, HttpOnly, SameSite=Strict cookies. Loopback HTTP
 uses a separate development cookie name.
 
