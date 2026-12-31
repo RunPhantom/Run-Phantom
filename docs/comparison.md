@@ -26,6 +26,17 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 - **Three answers for every run.** Each tool looked at every run three times, and the majority counts. We fixed this rule before the test. [More numbers](#more-numbers) shows the average of single answers as well, because that is what you get if you ask once.
 - **Unseen runs.** Run Phantom and all setups were fixed before the test. By our own rules, nobody who works on Run Phantom or on a setup had seen a run or a label before that. You have only our word for this.
 
+## How far apart the tools are
+
+<picture>
+  <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-duels-dark.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="../screenshots/comparison-duels-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="../screenshots/comparison-duels-narrow-light.svg">
+  <img src="../screenshots/comparison-duels-light.svg" width="1000" alt="How many points Run Phantom scored more than each tool. With the same question: Langfuse 12.5, MLflow 11.5, promptfoo 3.5, Opik 9.5, LangWatch Scenario 1.0, AgentEvals 3.0. Out of the box: Langfuse 26.5, MLflow 19.0, promptfoo 17.5, Opik 12.5, and AgentEvals was 1.0 ahead of Run Phantom. More than one plain model call: 11.0 and 8.0.">
+</picture>
+
+Each tool was compared with Run Phantom on the same runs, once in each part. That makes 11 comparisons, because LangWatch Scenario ships no ready-made checks. Run Phantom was ahead in 10. Seven of these leads are clear, also after a correction for making many comparisons. The other three could be chance, and so could the one point by which AgentEvals was ahead. The lead over Opik out of the box depends on [the pass mark that we chose](#our-choices-moved-these-scores).
+
 ## Mistakes at a glance
 
 <picture>
