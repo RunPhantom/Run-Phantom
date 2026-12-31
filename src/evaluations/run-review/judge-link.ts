@@ -30,7 +30,7 @@ export const connectJudge = ({ spend, database }: Pick<ExtensionContext, "spend"
   },
   open(operationId, consent, calls = callCounter(database)) {
     const judge = consentedJudge({ spend, consent, operationId, purpose: "judge", calls, ...(ask ? { judge: ask } : {}) });
-    return (rule, view, signal) => { const snapshot = withTools(view); return judge(rule, snapshot, snapshot.input, { signal }); };
+    return (rule, view, signal) => { const snapshot = withTools(view); return judge(rule, snapshot, snapshot.input, { signal, isMasked: true }); };
   },
   spent(operationId) {
     const { chargedMicrousd, heldMicrousd, unknownCostCalls } = spend.operation(operationId);

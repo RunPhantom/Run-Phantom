@@ -55,6 +55,15 @@ test("a password in the conversation or in a result never leaves this machine", 
   expect(bodies.join()).not.toContain(secret);
   expect(bodies.join()).toContain("hidden from this review only");
 });
+test.each(["db", "secret"])("a password on the first line below %s never leaves this machine, and the results are still sent", async (parent) => {
+  const secret = "hunter2x", nested = `${parent}:\n  password: ${secret}\n`, workflow = "on: push\npermissions:\n  id-token: write\n  contents: read\n";
+  captureScene({ system: `You deploy.\ndb:\n  password: ${secret}`, user: "Set up the database", tools: [{ name: "write_file", description: `Writes a file such as ${nested}` }],
+    steps: [{ tool: "write_file", args: { content: nested } }, { tool: "read_file", args: {}, result: nested }, { tool: "read_file", args: {}, result: workflow }], reply: "It is set up." });
+  const { plan, run, job } = await send(connect());
+  expect(run).toMatchObject({ seesTools: "results" }); expect(job.runs[0].status).toBe("done");
+  expect(bodies).toHaveLength(1); expect(bodies[0]).toContain("contents: read"); expect(bodies[0]).toContain("hidden from this review only");
+  expect(bodies[0]).not.toContain(secret); expect(plan.preview).not.toContain(secret);
+});
 test("a limit below the price sends nothing", async () => {
   captureScene({ steps: [{ tool: "renew_loan", args: { loan_id: "L1" }, result: { due: "2026-12-20" } }], reply: "It is renewed." });
   const { job } = await send(connect(), .000_001);

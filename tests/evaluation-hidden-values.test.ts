@@ -117,3 +117,12 @@ describe("names that are only harmless in their own place", () => {
     ["a placeholder", { "gen_ai.prompt.0.content": "Start with: Hello [NAME]," }], ["a sentence about a password", { "gen_ai.prompt.0.content": "Never ask for the password: send the reset link." }], ["the end of a card number", { "output.value": json({ card: "****4242" }) }],
   ] as Array<[string, object]>)("%s: the run is refused", (_name, attributes) => { expect(holds("LLM_GENERATION", attributes)).toBe(false); });
 });
+
+test("a secret on the first line below a key also hides a run that has a gap", () => {
+  const nested = `db:\n  password: ${SECRET}\n`, plain = "db:\n  host: a\n";
+  // The arguments are no JSON, so they never reach the record. Only the mark can tell that the reply may repeat them.
+  for (const more of [{}, { end_time_ms: null }]) {
+    refused(capture(root(), model(), save({ input_payload: nested, ...more })));
+    expect(capture(root(), model(), save({ input_payload: plain, ...more })).nothingHidden).toBe(true);
+  }
+});

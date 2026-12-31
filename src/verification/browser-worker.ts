@@ -7,7 +7,7 @@ import { BROWSER_LIMITS as L, browserObject, browserId, parseBrowserAction,
   parseBrowserOpen, parseBrowserTarget, parseWorkerFrame, scrubBrowserSecrets, type BrowserTarget, type WorkerFrame, type BrowserAction } from "./browser-contract";
 import { validateOrigin } from "./validation";
 import { scanAccessibility, parseAccessibilityRequest, normalizeAccessibility, type AccessibilityPage } from "./accessibility";
-import { sanitizeWithReport } from "./serialization";
+import { redactNestedText, sanitizeWithReport } from "./serialization";
 import { createBrowserTransport, type BrowserTransportRequest, type BrowserTransportRoute } from "./browser-transport";
 
 // The optional package is host-selected, dynamically loaded and checked at this one seam.
@@ -87,7 +87,7 @@ export async function runBrowserWorker(): Promise<void> {
   };
   const state = (stateName = page && !page.isClosed() ? "ready" : "closed") => send({ kind: "state", state: { origin, engine, engineVersion, state: stateName, coverage, pending: requests.size, loss, video, lastActivity, networkProfile: "bounded-http-v1", compatibility: compatibility() } });
   const event = (type: string, data: Record<string, unknown>, actionId = currentAction): void => {
-    const sanitized = sanitizeWithReport(data, { scrubString: text => scrubBrowserSecrets(text, secrets) });
+    const sanitized = sanitizeWithReport(data, { scrubString: text => redactNestedText(scrubBrowserSecrets(text, secrets)) });
     const safeData = sanitized.value as Record<string, unknown>;
     // Recorder discriminators are not page values. A filled word such as "error"
     // must not erase an error level and invert a console-absence verdict.

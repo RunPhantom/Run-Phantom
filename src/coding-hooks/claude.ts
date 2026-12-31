@@ -3,7 +3,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { parseBoundedHookJson, parseClaudeHookInput, type ClaudeHookInput, type HookJson } from "./shared";
-import { sanitizeWithReport, redactText } from "../verification/serialization";
+import { sanitizeWithReport, redactNestedText } from "../verification/serialization";
 import { defaultIsSensitiveKey, redactUrl, REDACTED_VALUE } from "../verification/redaction";
 
 export const TRANSCRIPT_LIMITS = Object.freeze({ fileBytes: 8388608, chunkBytes: 65536, prefixBytes: 65536, acquisitionMs: 650, pathSegments: 8 });
@@ -193,7 +193,7 @@ const terminal = (phase: EntityPhase): boolean => ["success", "failure", "interr
 function floorText(text: string): string {
   // Refuse ambiguous giant JWT-shaped runs before the shared recognizer can backtrack over them.
   const bounded = text.replace(/[A-Za-z0-9_.-]+/g, token => token.length > 256 && token.includes("eyJ") ? "[UNAVAILABLE]" : token);
-  return redactText(bounded)
+  return redactNestedText(bounded)
     .replace(/https?:\/\/[^\s<>"']+/gi, url => redactUrl(url, defaultIsSensitiveKey))
     .replace(/"([A-Za-z][A-Za-z0-9_.-]{0,127})"\s*:\s*"(?:[^"\\]|\\.)*"/g,
       (match, key: string) => defaultIsSensitiveKey(key) ? `"${key}":"${REDACTED_VALUE}"` : match)

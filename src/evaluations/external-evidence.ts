@@ -2,7 +2,7 @@ import { EVIDENCE_VERSION, EVIDENCE_LIMITS as L, EVIDENCE_PAYLOAD_TYPES, EVIDENC
   type EvidenceAttestationSummary, type EvidenceLeaf, type EvidenceProducerCounts, type EvidenceProducerSummary,
   type EvidenceReason, type NormalizedEvidenceSource } from "./evidence-protocol";
 import { deriveEvidenceCounts, evidenceText, observedExecutedLowerBound, parseNormalizedEvidence } from "./evidence-validation";
-import { redactText } from "../verification/serialization";
+import { redactNestedText } from "../verification/serialization";
 import { decodeEvidence, ReaderRefusal, readerLimits, type ReaderLimits } from "./evidence-reader/limits";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { localName, strictEvidenceXml, xmlChildren, type EvidenceXmlElement } from "./evidence-reader/xml";
@@ -18,7 +18,7 @@ function empty(sourceId: string): NormalizedEvidenceSource {
     assertedIdentity: { runnerId: null, commit: null, sourceSha256: null }, attestation: null, reasonCodes: [], leaves: [] };
 }
 function safeText(value: string, max: number): string {
-  const text = redactText(value);
+  const text = redactNestedText(value);
   if (Buffer.byteLength(text) > max || text.includes("\0")) throw new ReaderRefusal("normalization_limit");
   return text;
 }

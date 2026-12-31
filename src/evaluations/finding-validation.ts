@@ -1,6 +1,6 @@
 import { EvidenceError } from "./evidence-protocol";
 import { evidenceArray, evidenceInteger, evidenceObject, evidenceSha256, evidenceText } from "./evidence-validation";
-import { redactText } from "../verification/serialization";
+import { redactNestedText } from "../verification/serialization";
 import { FINDING_LIMITS, type FindingBatch, type FindingReference } from "./finding-protocol";
 
 function choice<T extends string>(value: unknown, choices: readonly T[], label: string): T {
@@ -9,7 +9,7 @@ function choice<T extends string>(value: unknown, choices: readonly T[], label: 
 }
 function text(value: unknown, label: string, max: number, normalize: boolean, empty = false): { value: string; available: boolean } {
   if (typeof value !== "string" || Buffer.byteLength(value) > max || value.includes("\0") || Buffer.from(value, "utf8").toString("utf8") !== value) throw new EvidenceError(`Invalid ${label}`);
-  const safe = normalize ? redactText(value) : value;
+  const safe = normalize ? redactNestedText(value) : value;
   return { value: evidenceText(safe, label, max, empty), available: safe === value && !safe.includes("[REDACTED]") };
 }
 function path(value: unknown, normalize: boolean): { value: string; available: boolean } {

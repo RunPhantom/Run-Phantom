@@ -1,0 +1,1045 @@
+{
+ "savedBy": "03c3a804",
+ "ids": {
+  "runs": [
+   "11111111111111111111111111111111",
+   "22222222222222222222222222222222",
+   "33333333333333333333333333333333"
+  ],
+  "snapshots": [
+   "ca2a4f9d-f32c-4fdb-951a-6691ff5cfd7d",
+   "f0e81fc0-39e1-46c4-98be-914ea07bfc27"
+  ],
+  "prompts": [
+   "beb1c3da-ee8f-4c24-92f4-09198330d859",
+   "e7b822cc-a622-4411-969e-c1391619a89e",
+   "612f148b-5a72-4121-8b73-1099c2ffa662"
+  ],
+  "comparison": "97a814e8-7752-4528-80fc-d71d23ddc8c3",
+  "dataset": "099f4ab7-d7d5-445a-ac26-755442893073",
+  "sets": [
+   "4acc31b0-b04c-4c28-9c88-38748614f565",
+   "093afcbf-bd03-421e-91ad-cc2cfeda3d98",
+   "70fabb2e-d482-458b-98ed-da36aa097288",
+   "1b324f28-4398-47eb-aa76-a0ef3f1f46ac",
+   "19c98c56-b064-4496-b797-b2ad33c6f177"
+  ],
+  "findings": "25ff4bbf-3ee7-4765-b341-e24098cd0fe4",
+  "reports": [
+   "75e4ab34-984c-4e06-b6f3-a96f86f664bf",
+   "54c9033d-db5b-4c3e-be38-d74080f1ea7a"
+  ]
+ },
+ "cases": [
+  {
+   "id": "c1",
+   "name": "Reads the workflow",
+   "input": "Fix the release workflow",
+   "tags": [],
+   "rules": [
+    {
+     "kind": "output",
+     "operation": "contains",
+     "value": "fixed"
+    },
+    {
+     "kind": "rubric",
+     "provider": "openai",
+     "model": "gpt-4.1-mini",
+     "rubric": "The workflow file was read.",
+     "threshold": 1,
+     "requirements": [
+      {
+       "id": "R1",
+       "text": "The workflow file was read."
+      }
+     ],
+     "evidence": {
+      "toolPath": true,
+      "toolResults": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "c2",
+   "name": "Python",
+   "input": "Fix this:\ndef load_config(path):\n  if path:\n    return 1\n  else:\n    token = load()\n",
+   "tags": [],
+   "rules": [
+    {
+     "kind": "output",
+     "operation": "notContains",
+     "value": "failed"
+    },
+    {
+     "kind": "rubric",
+     "provider": "openai",
+     "model": "gpt-4.1-mini",
+     "rubric": "The workflow file was read.",
+     "threshold": 1,
+     "requirements": [
+      {
+       "id": "R1",
+       "text": "The workflow file was read."
+      }
+     ],
+     "evidence": {
+      "toolPath": true,
+      "toolResults": true
+     }
+    }
+   ]
+  }
+ ],
+ "bundles": {
+  "run": {
+   "format": "runphantom-trace/v2",
+   "run": {
+    "id": "22222222222222222222222222222222",
+    "event_id": null,
+    "name": "invoke_agent coder",
+    "event_name": null,
+    "display_name": null,
+    "user_id": null,
+    "convo_id": null,
+    "metadata": null,
+    "started_at": 1798706082102,
+    "last_updated_at": 1798706083002
+   },
+   "spans": [
+    {
+     "id": "aaaaaaaaaaaaaaaa",
+     "run_id": "22222222222222222222222222222222",
+     "parent_span_id": null,
+     "name": "invoke_agent coder",
+     "span_type": "AGENT_ROOT",
+     "status": "OK",
+     "input_payload": "Fix the release workflow",
+     "output_payload": "Done, the workflow is fixed.",
+     "start_time_ms": 1798706082102,
+     "end_time_ms": 1798706083002,
+     "duration_ms": 900,
+     "model": null,
+     "provider": null,
+     "input_tokens": null,
+     "output_tokens": null,
+     "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"invoke_agent\",\"gen_ai.agent.name\":\"coder\",\"input.value\":\"Fix the release workflow\",\"output.value\":\"Done, the workflow is fixed.\",\"otel.status.code\":1}",
+     "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082102000000\",\"endTimeUnixNano\":\"1798706083002000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"invoke_agent\"}},{\"key\":\"gen_ai.agent.name\",\"value\":{\"stringValue\":\"coder\"}},{\"key\":\"input.value\",\"value\":{\"stringValue\":\"Fix the release workflow\"}},{\"key\":\"output.value\",\"value\":{\"stringValue\":\"Done, the workflow is fixed.\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+    },
+    {
+     "id": "bbbbbbbbbbbbbbbb",
+     "run_id": "22222222222222222222222222222222",
+     "parent_span_id": "aaaaaaaaaaaaaaaa",
+     "name": "read_file",
+     "span_type": "TOOL_CALL",
+     "status": "ERROR",
+     "input_payload": "{\"path\":\"release.yml\"}",
+     "output_payload": "name: release\non: push\npermissions:\n  id-token: write\n  contents: read\n",
+     "start_time_ms": 1798706082202,
+     "end_time_ms": 1798706082402,
+     "duration_ms": 200,
+     "model": null,
+     "provider": null,
+     "input_tokens": null,
+     "output_tokens": null,
+     "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"execute_tool\",\"gen_ai.tool.name\":\"read_file\",\"gen_ai.tool.call.arguments\":\"{\\\"path\\\":\\\"release.yml\\\"}\",\"gen_ai.tool.call.result\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\",\"note\":\"def load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\",\"otel.status.code\":2,\"otel.status.message\":\"Error: token: Unexpected token }\"}",
+     "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082202000000\",\"endTimeUnixNano\":\"1798706082402000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":2,\"message\":\"Error: token: Unexpected token }\"},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"execute_tool\"}},{\"key\":\"gen_ai.tool.name\",\"value\":{\"stringValue\":\"read_file\"}},{\"key\":\"gen_ai.tool.call.arguments\",\"value\":{\"stringValue\":\"{\\\"path\\\":\\\"release.yml\\\"}\"}},{\"key\":\"gen_ai.tool.call.result\",\"value\":{\"stringValue\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\"}},{\"key\":\"note\",\"value\":{\"stringValue\":\"def load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[{\"name\":\"exception\",\"timeUnixNano\":\"1798706082302000000\",\"attributes\":[{\"key\":\"exception.message\",\"value\":{\"stringValue\":\"AssertionError: password: expected string\"}},{\"key\":\"exception.type\",\"value\":{\"stringValue\":\"AssertionError\"}}],\"droppedAttributesCount\":null}],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+    }
+   ],
+   "liveEvents": [],
+   "annotations": []
+  },
+  "snapshots": {
+   "format": "runphantom-semantic-snapshots/v1",
+   "entries": [
+    {
+     "name": "Login page",
+     "origin": "http://localhost:3000",
+     "capturedAt": 1,
+     "tree": {
+      "formatVersion": 1,
+      "source": "sdk-reported",
+      "nameModel": "partial-aria",
+      "documentGeneration": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "availability": "complete",
+      "nodes": [
+       {
+        "kind": "semantic",
+        "region": 0,
+        "parent": {
+         "kind": "root"
+        },
+        "tag": "button",
+        "role": "button",
+        "name": "Sign in",
+        "label": "",
+        "testId": "",
+        "disabled": false,
+        "readonly": false
+       },
+       {
+        "kind": "semantic",
+        "region": 0,
+        "parent": {
+         "kind": "root"
+        },
+        "tag": "button",
+        "role": "button",
+        "name": "Login: Password: required",
+        "label": "",
+        "testId": "",
+        "disabled": false,
+        "readonly": false
+       }
+      ],
+      "regions": [
+       {
+        "kind": "document",
+        "parentRegion": null,
+        "hostIndex": null
+       }
+      ],
+      "coverage": {
+       "scope": "visible-observable-dom",
+       "complete": true,
+       "visitedNodes": 2,
+       "openShadowRoots": 0,
+       "sameOriginFrames": 0,
+       "inaccessibleFrames": 0,
+       "closedShadowRoots": "unobservable",
+       "hiddenSubtrees": 0,
+       "privateSubtrees": 0,
+       "truncated": false,
+       "reasons": [],
+       "unread": []
+      }
+     },
+     "contentDigest": "be786c6ca2169e9dc7a99317ff38e47d4b07b79f4c2048eba9d847085c972c92",
+     "coverageDigest": "2d54a0045cd96e7e299a641cda2b96cda625f2f36562e85c938ebf2324954c54"
+    }
+   ]
+  },
+  "dataset": {
+   "format": "runphantom-evaluations/v1",
+   "name": "Workflows",
+   "cases": [
+    {
+     "name": "Reads the workflow",
+     "input": "Fix the release workflow",
+     "tags": [],
+     "rules": [
+      {
+       "kind": "output",
+       "operation": "contains",
+       "value": "fixed"
+      },
+      {
+       "kind": "rubric",
+       "provider": "openai",
+       "model": "gpt-4.1-mini",
+       "rubric": "The workflow file was read.",
+       "threshold": 1,
+       "evidence": {
+        "toolPath": true,
+        "toolResults": true
+       },
+       "requirements": [
+        {
+         "id": "R1",
+         "text": "The workflow file was read."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Python",
+     "input": "Fix this:\ndef load_config(path):\n  if path:\n    return 1\n  else:\n    token = load()\n",
+     "tags": [],
+     "rules": [
+      {
+       "kind": "output",
+       "operation": "notContains",
+       "value": "failed"
+      },
+      {
+       "kind": "rubric",
+       "provider": "openai",
+       "model": "gpt-4.1-mini",
+       "rubric": "The workflow file was read.",
+       "threshold": 1,
+       "evidence": {
+        "toolPath": true,
+        "toolResults": true
+       },
+       "requirements": [
+        {
+         "id": "R1",
+         "text": "The workflow file was read."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "tables": {
+  "runs": [
+   {
+    "id": "11111111111111111111111111111111",
+    "event_id": null,
+    "name": "invoke_agent coder",
+    "event_name": null,
+    "user_id": null,
+    "convo_id": null,
+    "started_at": 1798706082024,
+    "last_updated_at": 1798706082924,
+    "metadata": null,
+    "display_name": null
+   },
+   {
+    "id": "22222222222222222222222222222222",
+    "event_id": null,
+    "name": "invoke_agent coder",
+    "event_name": null,
+    "user_id": null,
+    "convo_id": null,
+    "started_at": 1798706082102,
+    "last_updated_at": 1798706083002,
+    "metadata": null,
+    "display_name": null
+   },
+   {
+    "id": "33333333333333333333333333333333",
+    "event_id": null,
+    "name": "invoke_agent coder",
+    "event_name": null,
+    "user_id": null,
+    "convo_id": null,
+    "started_at": 1798706082109,
+    "last_updated_at": 1798706083009,
+    "metadata": null,
+    "display_name": null
+   }
+  ],
+  "spans": [
+   {
+    "id": "aaaaaaaaaaaaaaaa",
+    "run_id": "11111111111111111111111111111111",
+    "parent_span_id": null,
+    "name": "invoke_agent coder",
+    "span_type": "AGENT_ROOT",
+    "status": "OK",
+    "input_payload": "Fix the release workflow",
+    "output_payload": "Done, the workflow is fixed.",
+    "start_time_ms": 1798706082024,
+    "end_time_ms": 1798706082924,
+    "duration_ms": 900,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"invoke_agent\",\"gen_ai.agent.name\":\"coder\",\"input.value\":\"Fix the release workflow\",\"output.value\":\"Done, the workflow is fixed.\",\"otel.status.code\":1}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082024000000\",\"endTimeUnixNano\":\"1798706082924000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"invoke_agent\"}},{\"key\":\"gen_ai.agent.name\",\"value\":{\"stringValue\":\"coder\"}},{\"key\":\"input.value\",\"value\":{\"stringValue\":\"Fix the release workflow\"}},{\"key\":\"output.value\",\"value\":{\"stringValue\":\"Done, the workflow is fixed.\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   },
+   {
+    "id": "bbbbbbbbbbbbbbbb",
+    "run_id": "11111111111111111111111111111111",
+    "parent_span_id": "aaaaaaaaaaaaaaaa",
+    "name": "read_file",
+    "span_type": "TOOL_CALL",
+    "status": "OK",
+    "input_payload": "{\"path\":\"release.yml\"}",
+    "output_payload": "name: release\non: push\npermissions:\n  id-token: write\n  contents: read\n",
+    "start_time_ms": 1798706082124,
+    "end_time_ms": 1798706082324,
+    "duration_ms": 200,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"execute_tool\",\"gen_ai.tool.name\":\"read_file\",\"gen_ai.tool.call.arguments\":\"{\\\"path\\\":\\\"release.yml\\\"}\",\"gen_ai.tool.call.result\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\",\"otel.status.code\":1}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082124000000\",\"endTimeUnixNano\":\"1798706082324000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"execute_tool\"}},{\"key\":\"gen_ai.tool.name\",\"value\":{\"stringValue\":\"read_file\"}},{\"key\":\"gen_ai.tool.call.arguments\",\"value\":{\"stringValue\":\"{\\\"path\\\":\\\"release.yml\\\"}\"}},{\"key\":\"gen_ai.tool.call.result\",\"value\":{\"stringValue\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   },
+   {
+    "id": "aaaaaaaaaaaaaaaa",
+    "run_id": "22222222222222222222222222222222",
+    "parent_span_id": null,
+    "name": "invoke_agent coder",
+    "span_type": "AGENT_ROOT",
+    "status": "OK",
+    "input_payload": "Fix the release workflow",
+    "output_payload": "Done, the workflow is fixed.",
+    "start_time_ms": 1798706082102,
+    "end_time_ms": 1798706083002,
+    "duration_ms": 900,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"invoke_agent\",\"gen_ai.agent.name\":\"coder\",\"input.value\":\"Fix the release workflow\",\"output.value\":\"Done, the workflow is fixed.\",\"otel.status.code\":1}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082102000000\",\"endTimeUnixNano\":\"1798706083002000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"invoke_agent\"}},{\"key\":\"gen_ai.agent.name\",\"value\":{\"stringValue\":\"coder\"}},{\"key\":\"input.value\",\"value\":{\"stringValue\":\"Fix the release workflow\"}},{\"key\":\"output.value\",\"value\":{\"stringValue\":\"Done, the workflow is fixed.\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   },
+   {
+    "id": "bbbbbbbbbbbbbbbb",
+    "run_id": "22222222222222222222222222222222",
+    "parent_span_id": "aaaaaaaaaaaaaaaa",
+    "name": "read_file",
+    "span_type": "TOOL_CALL",
+    "status": "ERROR",
+    "input_payload": "{\"path\":\"release.yml\"}",
+    "output_payload": "name: release\non: push\npermissions:\n  id-token: write\n  contents: read\n",
+    "start_time_ms": 1798706082202,
+    "end_time_ms": 1798706082402,
+    "duration_ms": 200,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"execute_tool\",\"gen_ai.tool.name\":\"read_file\",\"gen_ai.tool.call.arguments\":\"{\\\"path\\\":\\\"release.yml\\\"}\",\"gen_ai.tool.call.result\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\",\"note\":\"def load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\",\"otel.status.code\":2,\"otel.status.message\":\"Error: token: Unexpected token }\"}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082202000000\",\"endTimeUnixNano\":\"1798706082402000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":2,\"message\":\"Error: token: Unexpected token }\"},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"execute_tool\"}},{\"key\":\"gen_ai.tool.name\",\"value\":{\"stringValue\":\"read_file\"}},{\"key\":\"gen_ai.tool.call.arguments\",\"value\":{\"stringValue\":\"{\\\"path\\\":\\\"release.yml\\\"}\"}},{\"key\":\"gen_ai.tool.call.result\",\"value\":{\"stringValue\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\"}},{\"key\":\"note\",\"value\":{\"stringValue\":\"def load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[{\"name\":\"exception\",\"timeUnixNano\":\"1798706082302000000\",\"attributes\":[{\"key\":\"exception.message\",\"value\":{\"stringValue\":\"AssertionError: password: expected string\"}},{\"key\":\"exception.type\",\"value\":{\"stringValue\":\"AssertionError\"}}],\"droppedAttributesCount\":null}],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   },
+   {
+    "id": "aaaaaaaaaaaaaaaa",
+    "run_id": "33333333333333333333333333333333",
+    "parent_span_id": null,
+    "name": "invoke_agent coder",
+    "span_type": "AGENT_ROOT",
+    "status": "OK",
+    "input_payload": "Fix the release workflow",
+    "output_payload": "Done, the workflow is fixed.",
+    "start_time_ms": 1798706082109,
+    "end_time_ms": 1798706083009,
+    "duration_ms": 900,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"invoke_agent\",\"gen_ai.agent.name\":\"coder\",\"input.value\":\"Fix the release workflow\",\"output.value\":\"Done, the workflow is fixed.\",\"otel.status.code\":1}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082109000000\",\"endTimeUnixNano\":\"1798706083009000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"invoke_agent\"}},{\"key\":\"gen_ai.agent.name\",\"value\":{\"stringValue\":\"coder\"}},{\"key\":\"input.value\",\"value\":{\"stringValue\":\"Fix the release workflow\"}},{\"key\":\"output.value\",\"value\":{\"stringValue\":\"Done, the workflow is fixed.\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   },
+   {
+    "id": "bbbbbbbbbbbbbbbb",
+    "run_id": "33333333333333333333333333333333",
+    "parent_span_id": "aaaaaaaaaaaaaaaa",
+    "name": "read_file",
+    "span_type": "TOOL_CALL",
+    "status": "OK",
+    "input_payload": "{\"path\":\"release.yml\"}",
+    "output_payload": "name: release\non: push\npermissions:\n  id-token: write\n  contents: read\n",
+    "start_time_ms": 1798706082209,
+    "end_time_ms": 1798706082409,
+    "duration_ms": 200,
+    "model": null,
+    "provider": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "attributes": "{\"service.name\":\"coder\",\"otel.scope.name\":\"x\",\"gen_ai.operation.name\":\"execute_tool\",\"gen_ai.tool.name\":\"read_file\",\"gen_ai.tool.call.arguments\":\"{\\\"path\\\":\\\"release.yml\\\"}\",\"gen_ai.tool.call.result\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\",\"otel.status.code\":1}",
+    "otlp_evidence": "{\"schemaVersion\":1,\"startTimeUnixNano\":\"1798706082209000000\",\"endTimeUnixNano\":\"1798706082409000000\",\"kind\":1,\"flags\":null,\"traceState\":null,\"status\":{\"code\":1,\"message\":null},\"attributes\":[{\"key\":\"gen_ai.operation.name\",\"value\":{\"stringValue\":\"execute_tool\"}},{\"key\":\"gen_ai.tool.name\",\"value\":{\"stringValue\":\"read_file\"}},{\"key\":\"gen_ai.tool.call.arguments\",\"value\":{\"stringValue\":\"{\\\"path\\\":\\\"release.yml\\\"}\"}},{\"key\":\"gen_ai.tool.call.result\",\"value\":{\"stringValue\":\"name: release\\non: push\\npermissions:\\n  id-token: write\\n  contents: read\\n\"}}],\"droppedAttributesCount\":null,\"resource\":{\"schemaUrl\":null,\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"coder\"}}],\"droppedAttributesCount\":null},\"scope\":{\"name\":\"x\",\"version\":null,\"schemaUrl\":null,\"attributes\":[],\"droppedAttributesCount\":null},\"droppedEventsCount\":null,\"droppedLinksCount\":null,\"events\":[],\"links\":[],\"capture\":{\"sourceCountPolicy\":\"absent-is-unknown\",\"droppedEvents\":0,\"droppedLinks\":0,\"droppedAttributes\":0,\"truncatedValues\":0,\"invalidValues\":0,\"redactedValues\":0}}"
+   }
+  ],
+  "run_arrivals": [
+   {
+    "run_id": "11111111111111111111111111111111",
+    "first_at": 1798706142096,
+    "last_at": 1798706142096,
+    "writes": 1,
+    "checked_writes": 0
+   },
+   {
+    "run_id": "22222222222222222222222222222222",
+    "first_at": 1798706142104,
+    "last_at": 1798706142104,
+    "writes": 1,
+    "checked_writes": 0
+   },
+   {
+    "run_id": "33333333333333333333333333333333",
+    "first_at": 1798706142111,
+    "last_at": 1798706142111,
+    "writes": 1,
+    "checked_writes": 0
+   }
+  ],
+  "verification_snapshots": [
+   {
+    "id": "ca2a4f9d-f32c-4fdb-951a-6691ff5cfd7d",
+    "run_id": "11111111111111111111111111111111",
+    "session_id": null,
+    "name": "Login page",
+    "origin": "http://localhost:3000",
+    "captured_at": 1,
+    "stored_at": 1798706142120,
+    "source": "imported-evidence",
+    "content_sha256": "c61dcf3c6b6acb80120acbfa34e57a85c076beadbe6c6bac348e9876b0f164a9",
+    "coverage_sha256": "591b0683072a65c39fbcc780a9c2a0d03a46dde783991341a2bc1dbddcb9f05c",
+    "payload": "{\"formatVersion\":1,\"tree\":{\"formatVersion\":1,\"source\":\"sdk-reported\",\"nameModel\":\"partial-aria\",\"documentGeneration\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"availability\":\"complete\",\"nodes\":[{\"kind\":\"semantic\",\"region\":0,\"parent\":{\"kind\":\"root\"},\"tag\":\"button\",\"role\":\"button\",\"name\":\"Sign in\",\"label\":\"\",\"testId\":\"\",\"disabled\":false,\"readonly\":false}],\"regions\":[{\"kind\":\"document\",\"parentRegion\":null,\"hostIndex\":null}],\"coverage\":{\"scope\":\"visible-observable-dom\",\"complete\":true,\"visitedNodes\":1,\"openShadowRoots\":0,\"sameOriginFrames\":0,\"inaccessibleFrames\":0,\"closedShadowRoots\":\"unobservable\",\"hiddenSubtrees\":0,\"privateSubtrees\":0,\"truncated\":false,\"reasons\":[],\"unread\":[]}},\"connectionGeneration\":null}"
+   },
+   {
+    "id": "f0e81fc0-39e1-46c4-98be-914ea07bfc27",
+    "run_id": "11111111111111111111111111111111",
+    "session_id": null,
+    "name": "Login page",
+    "origin": "http://localhost:3000",
+    "captured_at": 1,
+    "stored_at": 1798706142126,
+    "source": "imported-evidence",
+    "content_sha256": "be786c6ca2169e9dc7a99317ff38e47d4b07b79f4c2048eba9d847085c972c92",
+    "coverage_sha256": "2d54a0045cd96e7e299a641cda2b96cda625f2f36562e85c938ebf2324954c54",
+    "payload": "{\"formatVersion\":1,\"tree\":{\"formatVersion\":1,\"source\":\"sdk-reported\",\"nameModel\":\"partial-aria\",\"documentGeneration\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"availability\":\"complete\",\"nodes\":[{\"kind\":\"semantic\",\"region\":0,\"parent\":{\"kind\":\"root\"},\"tag\":\"button\",\"role\":\"button\",\"name\":\"Sign in\",\"label\":\"\",\"testId\":\"\",\"disabled\":false,\"readonly\":false},{\"kind\":\"semantic\",\"region\":0,\"parent\":{\"kind\":\"root\"},\"tag\":\"button\",\"role\":\"button\",\"name\":\"Login: Password: required\",\"label\":\"\",\"testId\":\"\",\"disabled\":false,\"readonly\":false}],\"regions\":[{\"kind\":\"document\",\"parentRegion\":null,\"hostIndex\":null}],\"coverage\":{\"scope\":\"visible-observable-dom\",\"complete\":true,\"visitedNodes\":2,\"openShadowRoots\":0,\"sameOriginFrames\":0,\"inaccessibleFrames\":0,\"closedShadowRoots\":\"unobservable\",\"hiddenSubtrees\":0,\"privateSubtrees\":0,\"truncated\":false,\"reasons\":[],\"unread\":[]}},\"connectionGeneration\":null}"
+   }
+  ],
+  "evaluation_datasets": [
+   {
+    "id": "099f4ab7-d7d5-445a-ac26-755442893073",
+    "name": "Workflows",
+    "latest_version": 3,
+    "case_count": 2,
+    "created_at": 1798706142236,
+    "dataset_key": null,
+    "gate": null
+   }
+  ],
+  "evaluation_revisions": [
+   {
+    "dataset_id": "099f4ab7-d7d5-445a-ac26-755442893073",
+    "version": 1,
+    "hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "cases": "[]",
+    "created_at": 1798706142236
+   },
+   {
+    "dataset_id": "099f4ab7-d7d5-445a-ac26-755442893073",
+    "version": 2,
+    "hash": "58f4146785bcfd6aab8bd47bb3ea9289098f09a131b18d1b7f10e7d5104a86b1",
+    "cases": "[{\"id\":\"c1\",\"name\":\"Reads the workflow\",\"input\":\"Fix the release workflow\",\"sourceRunId\":null,\"sourceSpanId\":null,\"sourceOutput\":null,\"sourceCapturedAt\":null,\"sourceRedacted\":false,\"sourceTruncated\":false,\"sourceSnapshotVersion\":null,\"tags\":[],\"rules\":[{\"kind\":\"output\",\"operation\":\"contains\",\"value\":\"fixed\"},{\"kind\":\"rubric\",\"provider\":\"openai\",\"model\":\"gpt-4.1-mini\",\"rubric\":\"The workflow file was read.\",\"threshold\":1,\"evidence\":{\"toolPath\":true,\"toolResults\":true},\"requirements\":[{\"id\":\"R1\",\"text\":\"The workflow file was read.\"}]}]},{\"id\":\"c2\",\"name\":\"Python\",\"input\":\"Fix this:\\ndef load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\",\"sourceRunId\":null,\"sourceSpanId\":null,\"sourceOutput\":null,\"sourceCapturedAt\":null,\"sourceRedacted\":false,\"sourceTruncated\":false,\"sourceSnapshotVersion\":null,\"tags\":[],\"rules\":[{\"kind\":\"output\",\"operation\":\"notContains\",\"value\":\"failed\"},{\"kind\":\"rubric\",\"provider\":\"openai\",\"model\":\"gpt-4.1-mini\",\"rubric\":\"The workflow file was read.\",\"threshold\":1,\"evidence\":{\"toolPath\":true,\"toolResults\":true},\"requirements\":[{\"id\":\"R1\",\"text\":\"The workflow file was read.\"}]}]}]",
+    "created_at": 1798706142246
+   },
+   {
+    "dataset_id": "099f4ab7-d7d5-445a-ac26-755442893073",
+    "version": 3,
+    "hash": "c49b5183795ab12224a90e43dbcbd778dd6ee1e70a4785631a8e45dfc2ece7b0",
+    "cases": "[{\"id\":\"c1\",\"name\":\"Reads the workflow\",\"input\":\"Fix the release workflow\",\"sourceRunId\":null,\"sourceSpanId\":null,\"sourceOutput\":null,\"sourceCapturedAt\":null,\"sourceRedacted\":false,\"sourceTruncated\":false,\"sourceSnapshotVersion\":null,\"tags\":[\"y\"],\"rules\":[{\"kind\":\"output\",\"operation\":\"contains\",\"value\":\"fixed\"},{\"kind\":\"rubric\",\"provider\":\"openai\",\"model\":\"gpt-4.1-mini\",\"rubric\":\"The workflow file was read.\",\"threshold\":1,\"evidence\":{\"toolPath\":true,\"toolResults\":true},\"requirements\":[{\"id\":\"R1\",\"text\":\"The workflow file was read.\"}]},{\"kind\":\"errors\",\"max\":5}]},{\"id\":\"c2\",\"name\":\"Python\",\"input\":\"Fix this:\\ndef load_config(path):\\n  if path:\\n    return 1\\n  else:\\n    token = load()\\n\",\"sourceRunId\":null,\"sourceSpanId\":null,\"sourceOutput\":null,\"sourceCapturedAt\":null,\"sourceRedacted\":false,\"sourceTruncated\":false,\"sourceSnapshotVersion\":null,\"tags\":[\"y\"],\"rules\":[{\"kind\":\"output\",\"operation\":\"notContains\",\"value\":\"failed\"},{\"kind\":\"rubric\",\"provider\":\"openai\",\"model\":\"gpt-4.1-mini\",\"rubric\":\"The workflow file was read.\",\"threshold\":1,\"evidence\":{\"toolPath\":true,\"toolResults\":true},\"requirements\":[{\"id\":\"R1\",\"text\":\"The workflow file was read.\"}]},{\"kind\":\"errors\",\"max\":5}]}]",
+    "created_at": 1798706142419
+   }
+  ],
+  "evaluation_evidence_artifacts": [
+   {
+    "scope_key": "local:local",
+    "id": "811f2e1c-2406-4530-a288-ba705bf83621",
+    "job_id": "4c8a77bf-81b7-423a-998e-96d28bc8db8f",
+    "source_id": "unit",
+    "sha256": "b40545ab3c6f89900517449c493d429a027bb4f72bd6fd206dfe4dd38883d695",
+    "byte_length": 54
+   },
+   {
+    "scope_key": "local:local",
+    "id": "4b3cd1ff-4de6-4876-8e90-bc6e8cb1ed42",
+    "job_id": "58e9522c-9067-4e4d-a782-bc8850918f56",
+    "source_id": "unit",
+    "sha256": "1367196429bc67315e67fe14d258d236ee337a29f8855dd4448abd0e25f80080",
+    "byte_length": 189
+   },
+   {
+    "scope_key": "local:local",
+    "id": "ad2af32b-6924-4e78-9983-a48408ef4106",
+    "job_id": "48779793-f13f-49b0-ac01-30beea1dc116",
+    "source_id": "unit",
+    "sha256": "88dd0e9d0447c2045119f11e25a0cdbc8cdc3b00fcb0e61467ea68ffd7acc598",
+    "byte_length": 151
+   },
+   {
+    "scope_key": "local:local",
+    "id": "3fe2edb3-ba88-475a-a8a6-4b3b3f02ced7",
+    "job_id": "bd2e2c85-f537-46f0-b292-0d5ceab86fbb",
+    "source_id": "unit",
+    "sha256": "829072f7aececfa71af425f239e54233dbaa02f20f819af3fc8f3a8e799a65c9",
+    "byte_length": 568
+   },
+   {
+    "scope_key": "local:local",
+    "id": "95b220eb-c4b3-4c95-bf4c-763a515bd6cd",
+    "job_id": "6ff48eba-1555-4c3d-99b8-358b5e827e60",
+    "source_id": "unit",
+    "sha256": "b3a4d73bbad21b24e8b34fc9d0b5ba26e1956b4d258f44f1f1e7a1f5ae818999",
+    "byte_length": 720
+   }
+  ],
+  "evaluation_evidence_blobs": [
+   {
+    "scope_key": "local:local",
+    "artifact_id": "811f2e1c-2406-4530-a288-ba705bf83621",
+    "bytes": {
+     "base64": "PHRlc3RzdWl0ZSB0ZXN0cz0iMSI+PHRlc3RjYXNlIG5hbWU9Im9rIi8+PC90ZXN0c3VpdGU+"
+    }
+   },
+   {
+    "scope_key": "local:local",
+    "artifact_id": "4b3cd1ff-4de6-4876-8e90-bc6e8cb1ed42",
+    "bytes": {
+     "base64": "PHRlc3RzdWl0ZSB0ZXN0cz0iMiIgZmFpbHVyZXM9IjEiPjx0ZXN0Y2FzZSBuYW1lPSJsb2dpbiIvPjx0ZXN0Y2FzZSBuYW1lPSJsb2dpbjogcGFzc3dvcmQ6IHJlamVjdHMgZW1wdHkiPjxmYWlsdXJlPkFzc2VydGlvbkVycm9yOiBwYXNzd29yZDogZXhwZWN0ZWQgc3RyaW5nPC9mYWlsdXJlPjwvdGVzdGNhc2U+PC90ZXN0c3VpdGU+"
+    }
+   },
+   {
+    "scope_key": "local:local",
+    "artifact_id": "ad2af32b-6924-4e78-9983-a48408ef4106",
+    "bytes": {
+     "base64": "PHRlc3RzdWl0ZSB0ZXN0cz0iMSIgZmFpbHVyZXM9IjEiPjx0ZXN0Y2FzZSBuYW1lPSJwYXJzZXMgdGhlIGNvbmZpZyI+PGZhaWx1cmU+RXhwZWN0ZWQ6CnBlcm1pc3Npb25zOgogIGlkLXRva2VuOiB3cml0ZTwvZmFpbHVyZT48L3Rlc3RjYXNlPjwvdGVzdHN1aXRlPg=="
+    }
+   },
+   {
+    "scope_key": "local:local",
+    "artifact_id": "3fe2edb3-ba88-475a-a8a6-4b3b3f02ced7",
+    "bytes": {
+     "base64": "eyJmb3JtYXQiOiJydW5waGFudG9tLWZpbmRpbmdzL3YxIiwicmVwb3NpdG9yeUlkIjoiciIsInNvdXJjZVNuYXBzaG90IjoicyIsImNoZWNrZXIiOnsiaWQiOiJjIiwidmVyc2lvbiI6IjEiLCJydWxlc1NoYTI1NiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJjb25maWd1cmF0aW9uU2hhMjU2IjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiJ9LCJkZWNsYXJlZFNjb3BlIjpbInNyYy9hLnRzIl0sInJlcG9ydGVkRXhlY3V0aW9uIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsImZpbGVzIjpbeyJwYXRoIjoic3JjL2EudHMiLCJzdGF0dXMiOiJjb21wbGV0ZWQifV19LCJmaW5kaW5ncyI6W3siaWQiOiJvMCIsInBhdGgiOiJzcmMvYS50cyIsInJ1bGVJZCI6Im5vLXNlY3JldHMiLCJtZXNzYWdlIjoiSGFyZGNvZGVkIHZhbHVlOiBwYXNzd29yZDogdXNlIHRoZSB2YXVsdCIsInNldmVyaXR5Ijoid2FybmluZyIsInN0YXJ0TGluZSI6MSwiZW5kTGluZSI6MX1dfQ=="
+    }
+   },
+   {
+    "scope_key": "local:local",
+    "artifact_id": "95b220eb-c4b3-4c95-bf4c-763a515bd6cd",
+    "bytes": {
+     "base64": "eyJmb3JtYXQiOiJydW5waGFudG9tLWZpbmRpbmdzL3YxIiwicmVwb3NpdG9yeUlkIjoiciIsInNvdXJjZVNuYXBzaG90IjoicyIsImNoZWNrZXIiOnsiaWQiOiJjIiwidmVyc2lvbiI6IjEiLCJydWxlc1NoYTI1NiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJjb25maWd1cmF0aW9uU2hhMjU2IjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiJ9LCJkZWNsYXJlZFNjb3BlIjpbInNyYy9hLnRzIl0sInJlcG9ydGVkRXhlY3V0aW9uIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsImZpbGVzIjpbeyJwYXRoIjoic3JjL2EudHMiLCJzdGF0dXMiOiJjb21wbGV0ZWQifV19LCJmaW5kaW5ncyI6W3siaWQiOiJvMCIsInBhdGgiOiJzcmMvYS50cyIsInJ1bGVJZCI6Im5vLXNlY3JldHMiLCJtZXNzYWdlIjoiSGFyZGNvZGVkIHZhbHVlOiBwYXNzd29yZDogdXNlIHRoZSB2YXVsdCIsInNldmVyaXR5Ijoid2FybmluZyIsInN0YXJ0TGluZSI6MSwiZW5kTGluZSI6MX0seyJpZCI6Im8xIiwicGF0aCI6InNyYy9hLnRzIiwicnVsZUlkIjoibm8tc2VjcmV0cyIsIm1lc3NhZ2UiOiJIYXJkY29kZWQgdmFsdWU6IHBhc3N3b3JkOiB1c2UgdGhlIHZhdWx0Iiwic2V2ZXJpdHkiOiJ3YXJuaW5nIiwic3RhcnRMaW5lIjoyLCJlbmRMaW5lIjoyfV19"
+    }
+   }
+  ],
+  "evaluation_evidence_interpretations": [
+   {
+    "scope_key": "local:local",
+    "id": "34a02761-0182-4992-a306-65ed671555d3",
+    "artifact_id": "811f2e1c-2406-4530-a288-ba705bf83621",
+    "normalized_sha256": "3b67bf976f25ba5df08f023ff03703fe5fa47e38156ffd310ab20890d757add4",
+    "parser_version": "runphantom-report-reader/2",
+    "policy_version": "redaction/v1",
+    "configuration_sha256": "aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c",
+    "dialect": "junit-xml/v1"
+   },
+   {
+    "scope_key": "local:local",
+    "id": "bfa60b47-1694-4551-846e-e49fca015de1",
+    "artifact_id": "4b3cd1ff-4de6-4876-8e90-bc6e8cb1ed42",
+    "normalized_sha256": "7750d7654b20132b2d043728f01c861b2196bf18c2926f6b9fd49a0d55cda90a",
+    "parser_version": "runphantom-report-reader/2",
+    "policy_version": "redaction/v1",
+    "configuration_sha256": "aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c",
+    "dialect": "junit-xml/v1"
+   },
+   {
+    "scope_key": "local:local",
+    "id": "88a89b32-58ff-4483-8ab3-dcb9f42ea9d3",
+    "artifact_id": "ad2af32b-6924-4e78-9983-a48408ef4106",
+    "normalized_sha256": "e9addacb8e544fb8e492790b4701d9ce945c19143b38ef1df8b6d7f1cd2d06a0",
+    "parser_version": "runphantom-report-reader/2",
+    "policy_version": "redaction/v1",
+    "configuration_sha256": "aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c",
+    "dialect": "junit-xml/v1"
+   },
+   {
+    "scope_key": "local:local",
+    "id": "9c5b9ab7-c0e5-4caf-a960-f8c90141a806",
+    "artifact_id": "3fe2edb3-ba88-475a-a8a6-4b3b3f02ced7",
+    "normalized_sha256": "15a6d22148b11bdf6d67b7aaec649142fef5a296314b386f9579c44b910553e4",
+    "parser_version": "runphantom-report-reader/2",
+    "policy_version": "redaction/v1",
+    "configuration_sha256": "aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c",
+    "dialect": "runphantom-findings-json/v1"
+   },
+   {
+    "scope_key": "local:local",
+    "id": "a5fb0066-7460-4c23-9b84-46750751d7e9",
+    "artifact_id": "95b220eb-c4b3-4c95-bf4c-763a515bd6cd",
+    "normalized_sha256": "ab300b5eb246b9545d6b35e3a8c169a55ae5d688f4a001b211a92891572065b6",
+    "parser_version": "runphantom-report-reader/2",
+    "policy_version": "redaction/v1",
+    "configuration_sha256": "aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c",
+    "dialect": "runphantom-findings-json/v1"
+   }
+  ],
+  "evaluation_evidence_jobs": [
+   {
+    "id": "4c8a77bf-81b7-423a-998e-96d28bc8db8f",
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "operation_key": "d77be651-c9c9-4a5a-8058-6b5a7f0bbde2",
+    "request_digest": "6873b1d7f9f6379061030a6276220d8b17dcc33b83f7d9c80d5fbcb336c985e5",
+    "request_data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"inventory\":null,\"operationKey\":\"d77be651-c9c9-4a5a-8058-6b5a7f0bbde2\",\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"retention\":\"raw_and_normalized\",\"sources\":[{\"artifactSha256\":\"b40545ab3c6f89900517449c493d429a027bb4f72bd6fd206dfe4dd38883d695\",\"byteLength\":54,\"dialect\":\"junit-xml/v1\",\"kind\":\"junit\",\"shardId\":null,\"sourceId\":\"unit\"}],\"target\":null}",
+    "inventory_data": null,
+    "status": "completed",
+    "job_token": "f15e9892-a844-45dc-b41d-4a5c38787643",
+    "admitted_at": 1798706142430,
+    "deadline_at": 1798706157430,
+    "reserved_raw_bytes": 0,
+    "reserved_normalized_bytes": 0,
+    "set_id": "4acc31b0-b04c-4c28-9c88-38748614f565",
+    "failure_code": null
+   },
+   {
+    "id": "58e9522c-9067-4e4d-a782-bc8850918f56",
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "operation_key": "eb9c87ba-ccb4-4e73-99d9-c639b817fb2a",
+    "request_digest": "6b7791191e7b807324757775139c12e058e03ec7137c209c98e724cec9e51232",
+    "request_data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"inventory\":null,\"operationKey\":\"eb9c87ba-ccb4-4e73-99d9-c639b817fb2a\",\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"retention\":\"raw_and_normalized\",\"sources\":[{\"artifactSha256\":\"1367196429bc67315e67fe14d258d236ee337a29f8855dd4448abd0e25f80080\",\"byteLength\":189,\"dialect\":\"junit-xml/v1\",\"kind\":\"junit\",\"shardId\":null,\"sourceId\":\"unit\"}],\"target\":null}",
+    "inventory_data": null,
+    "status": "completed",
+    "job_token": "9e641e84-817c-4274-a4de-f629e532ee2c",
+    "admitted_at": 1798706142499,
+    "deadline_at": 1798706157499,
+    "reserved_raw_bytes": 0,
+    "reserved_normalized_bytes": 0,
+    "set_id": "093afcbf-bd03-421e-91ad-cc2cfeda3d98",
+    "failure_code": null
+   },
+   {
+    "id": "48779793-f13f-49b0-ac01-30beea1dc116",
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "operation_key": "9aff8f59-db63-448e-8964-924a73ad55ac",
+    "request_digest": "6e6d17edb3e95d78d6ea3995e254cf4689749616bfc9be755a9721925ecb1f7d",
+    "request_data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"inventory\":null,\"operationKey\":\"9aff8f59-db63-448e-8964-924a73ad55ac\",\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"retention\":\"raw_and_normalized\",\"sources\":[{\"artifactSha256\":\"88dd0e9d0447c2045119f11e25a0cdbc8cdc3b00fcb0e61467ea68ffd7acc598\",\"byteLength\":151,\"dialect\":\"junit-xml/v1\",\"kind\":\"junit\",\"shardId\":null,\"sourceId\":\"unit\"}],\"target\":null}",
+    "inventory_data": null,
+    "status": "completed",
+    "job_token": "f2e80357-35d1-41b3-a9f1-dc2cf3fb14fc",
+    "admitted_at": 1798706142609,
+    "deadline_at": 1798706157609,
+    "reserved_raw_bytes": 0,
+    "reserved_normalized_bytes": 0,
+    "set_id": "70fabb2e-d482-458b-98ed-da36aa097288",
+    "failure_code": null
+   },
+   {
+    "id": "bd2e2c85-f537-46f0-b292-0d5ceab86fbb",
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "operation_key": "68895e2e-1800-4c9b-9365-5c56e80f9a66",
+    "request_digest": "01e268ac575b843c9f005da8387abddf8da2a60bcbfc9d03f9a62db033870048",
+    "request_data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"inventory\":null,\"operationKey\":\"68895e2e-1800-4c9b-9365-5c56e80f9a66\",\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"retention\":\"raw_and_normalized\",\"sources\":[{\"artifactSha256\":\"829072f7aececfa71af425f239e54233dbaa02f20f819af3fc8f3a8e799a65c9\",\"byteLength\":568,\"dialect\":\"runphantom-findings-json/v1\",\"kind\":\"finding\",\"shardId\":null,\"sourceId\":\"unit\"}],\"target\":null}",
+    "inventory_data": null,
+    "status": "completed",
+    "job_token": "5f3aca20-ea67-48f9-be28-8414dfd1d56d",
+    "admitted_at": 1798706142708,
+    "deadline_at": 1798706157708,
+    "reserved_raw_bytes": 0,
+    "reserved_normalized_bytes": 0,
+    "set_id": "1b324f28-4398-47eb-aa76-a0ef3f1f46ac",
+    "failure_code": null
+   },
+   {
+    "id": "6ff48eba-1555-4c3d-99b8-358b5e827e60",
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "operation_key": "87735de8-3f4e-4620-9ed9-98d659a6683b",
+    "request_digest": "9e56e771f18de9f36c3d9474b57638663b74bf67ab402a9a837cdb1870b9ec9b",
+    "request_data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"inventory\":null,\"operationKey\":\"87735de8-3f4e-4620-9ed9-98d659a6683b\",\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"retention\":\"raw_and_normalized\",\"sources\":[{\"artifactSha256\":\"b3a4d73bbad21b24e8b34fc9d0b5ba26e1956b4d258f44f1f1e7a1f5ae818999\",\"byteLength\":720,\"dialect\":\"runphantom-findings-json/v1\",\"kind\":\"finding\",\"shardId\":null,\"sourceId\":\"unit\"}],\"target\":null}",
+    "inventory_data": null,
+    "status": "completed",
+    "job_token": "3854c4b5-7e7e-4ec9-b852-3e25366bab13",
+    "admitted_at": 1798706142761,
+    "deadline_at": 1798706157761,
+    "reserved_raw_bytes": 0,
+    "reserved_normalized_bytes": 0,
+    "set_id": "19c98c56-b064-4496-b797-b2ad33c6f177",
+    "failure_code": null
+   }
+  ],
+  "evaluation_evidence_payloads": [
+   {
+    "scope_key": "local:local",
+    "interpretation_id": "34a02761-0182-4992-a306-65ed671555d3",
+    "data": "{\"assertedIdentity\":{\"commit\":null,\"runnerId\":null,\"sourceSha256\":null},\"attestation\":null,\"countsConsistent\":true,\"interpretationComplete\":true,\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"1\",\"failed\":\"0\",\"passed\":\"1\",\"skipped\":\"0\",\"unknown\":\"0\"},\"leaves\":[{\"detail\":null,\"durationMs\":null,\"file\":null,\"id\":\"leaf-0\",\"name\":\"ok\",\"status\":\"passed\"}],\"observedExecutedLowerBound\":\"1\",\"parseState\":\"parsed\",\"producerCounts\":{\"tests\":\"1\"},\"producerSummaries\":[{\"counts\":{\"tests\":\"1\"},\"countsConsistent\":true,\"name\":\"\",\"parentSuiteId\":null,\"suiteId\":\"suite-0\"}],\"reasonCodes\":[],\"reportOutcome\":\"reports_pass\",\"sourceId\":\"unit\",\"version\":1}"
+   },
+   {
+    "scope_key": "local:local",
+    "interpretation_id": "bfa60b47-1694-4551-846e-e49fca015de1",
+    "data": "{\"assertedIdentity\":{\"commit\":null,\"runnerId\":null,\"sourceSha256\":null},\"attestation\":null,\"countsConsistent\":true,\"interpretationComplete\":true,\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"2\",\"failed\":\"1\",\"passed\":\"1\",\"skipped\":\"0\",\"unknown\":\"0\"},\"leaves\":[{\"detail\":null,\"durationMs\":null,\"file\":null,\"id\":\"leaf-0\",\"name\":\"login\",\"status\":\"passed\"},{\"detail\":\"AssertionError: password: expected string\",\"durationMs\":null,\"file\":null,\"id\":\"leaf-1\",\"name\":\"login: password: rejects empty\",\"status\":\"failed\"}],\"observedExecutedLowerBound\":\"2\",\"parseState\":\"parsed\",\"producerCounts\":{\"failures\":\"1\",\"tests\":\"2\"},\"producerSummaries\":[{\"counts\":{\"failures\":\"1\",\"tests\":\"2\"},\"countsConsistent\":true,\"name\":\"\",\"parentSuiteId\":null,\"suiteId\":\"suite-0\"}],\"reasonCodes\":[],\"reportOutcome\":\"reports_fail\",\"sourceId\":\"unit\",\"version\":1}"
+   },
+   {
+    "scope_key": "local:local",
+    "interpretation_id": "88a89b32-58ff-4483-8ab3-dcb9f42ea9d3",
+    "data": "{\"assertedIdentity\":{\"commit\":null,\"runnerId\":null,\"sourceSha256\":null},\"attestation\":null,\"countsConsistent\":true,\"interpretationComplete\":true,\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"1\",\"failed\":\"1\",\"passed\":\"0\",\"skipped\":\"0\",\"unknown\":\"0\"},\"leaves\":[{\"detail\":\"Expected:\\npermissions:\\n  id-token: [REDACTED]\",\"durationMs\":null,\"file\":null,\"id\":\"leaf-0\",\"name\":\"parses the config\",\"status\":\"failed\"}],\"observedExecutedLowerBound\":\"1\",\"parseState\":\"parsed\",\"producerCounts\":{\"failures\":\"1\",\"tests\":\"1\"},\"producerSummaries\":[{\"counts\":{\"failures\":\"1\",\"tests\":\"1\"},\"countsConsistent\":true,\"name\":\"\",\"parentSuiteId\":null,\"suiteId\":\"suite-0\"}],\"reasonCodes\":[],\"reportOutcome\":\"reports_fail\",\"sourceId\":\"unit\",\"version\":1}"
+   },
+   {
+    "scope_key": "local:local",
+    "interpretation_id": "9c5b9ab7-c0e5-4caf-a960-f8c90141a806",
+    "data": "{\"assertedIdentity\":{\"commit\":null,\"runnerId\":null,\"sourceSha256\":null},\"attestation\":null,\"countsConsistent\":null,\"findingBatch\":{\"authentication\":\"not_authenticated\",\"checker\":{\"configurationSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"id\":\"c\",\"rulesSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"1\"},\"declaredScope\":[\"src/a.ts\"],\"findings\":[{\"endLine\":1,\"id\":\"o0\",\"identityAvailable\":true,\"message\":\"Hardcoded value: password: use the vault\",\"path\":\"src/a.ts\",\"ruleId\":\"no-secrets\",\"severity\":\"warning\",\"startLine\":1}],\"format\":\"runphantom-findings/v1\",\"identityAvailable\":true,\"reportedExecution\":{\"files\":[{\"path\":\"src/a.ts\",\"status\":\"completed\"}],\"status\":\"completed\"},\"repositoryId\":\"r\",\"sourceSnapshot\":\"s\"},\"interpretationComplete\":true,\"leafCounts\":{\"disabled\":null,\"errored\":null,\"executed\":null,\"failed\":null,\"passed\":null,\"skipped\":null,\"unknown\":null},\"leaves\":[],\"observedExecutedLowerBound\":null,\"parseState\":\"parsed\",\"producerCounts\":null,\"producerSummaries\":[],\"reasonCodes\":[\"identity_unverified\"],\"reportOutcome\":\"unknown\",\"sourceId\":\"unit\",\"version\":1}"
+   },
+   {
+    "scope_key": "local:local",
+    "interpretation_id": "a5fb0066-7460-4c23-9b84-46750751d7e9",
+    "data": "{\"assertedIdentity\":{\"commit\":null,\"runnerId\":null,\"sourceSha256\":null},\"attestation\":null,\"countsConsistent\":null,\"findingBatch\":{\"authentication\":\"not_authenticated\",\"checker\":{\"configurationSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"id\":\"c\",\"rulesSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"1\"},\"declaredScope\":[\"src/a.ts\"],\"findings\":[{\"endLine\":1,\"id\":\"o0\",\"identityAvailable\":true,\"message\":\"Hardcoded value: password: use the vault\",\"path\":\"src/a.ts\",\"ruleId\":\"no-secrets\",\"severity\":\"warning\",\"startLine\":1},{\"endLine\":2,\"id\":\"o1\",\"identityAvailable\":true,\"message\":\"Hardcoded value: password: use the vault\",\"path\":\"src/a.ts\",\"ruleId\":\"no-secrets\",\"severity\":\"warning\",\"startLine\":2}],\"format\":\"runphantom-findings/v1\",\"identityAvailable\":true,\"reportedExecution\":{\"files\":[{\"path\":\"src/a.ts\",\"status\":\"completed\"}],\"status\":\"completed\"},\"repositoryId\":\"r\",\"sourceSnapshot\":\"s\"},\"interpretationComplete\":true,\"leafCounts\":{\"disabled\":null,\"errored\":null,\"executed\":null,\"failed\":null,\"passed\":null,\"skipped\":null,\"unknown\":null},\"leaves\":[],\"observedExecutedLowerBound\":null,\"parseState\":\"parsed\",\"producerCounts\":null,\"producerSummaries\":[],\"reasonCodes\":[\"identity_unverified\"],\"reportOutcome\":\"unknown\",\"sourceId\":\"unit\",\"version\":1}"
+   }
+  ],
+  "evaluation_evidence_scopes": [
+   {
+    "scope_key": "local:local",
+    "generation": 1,
+    "active": 1
+   }
+  ],
+  "evaluation_evidence_sets": [
+   {
+    "scope_key": "local:local",
+    "id": "4acc31b0-b04c-4c28-9c88-38748614f565",
+    "revision": 1,
+    "job_id": "4c8a77bf-81b7-423a-998e-96d28bc8db8f",
+    "data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"coverage\":\"not_declared\",\"createdAt\":1798706142489,\"digest\":\"84b158631ffa5e4afd21cc08eca1bc6e3421f5d49c396753af59b2e682fe2247\",\"duplicates\":[],\"extra\":[],\"id\":\"4acc31b0-b04c-4c28-9c88-38748614f565\",\"initialRetention\":\"raw_and_normalized\",\"inventory\":null,\"jobId\":\"4c8a77bf-81b7-423a-998e-96d28bc8db8f\",\"missing\":[],\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"reasonCodes\":[\"inventory_not_declared\"],\"rejected\":[],\"revision\":1,\"scope\":{\"id\":\"local\",\"kind\":\"local\"},\"scopeGeneration\":1,\"sources\":[{\"artifactId\":\"811f2e1c-2406-4530-a288-ba705bf83621\",\"artifactSha256\":\"b40545ab3c6f89900517449c493d429a027bb4f72bd6fd206dfe4dd38883d695\",\"authentication\":\"not_checked\",\"byteLength\":54,\"commitAssertionMatches\":null,\"countsConsistent\":true,\"dialect\":\"junit-xml/v1\",\"interpretationComplete\":true,\"interpretationId\":\"34a02761-0182-4992-a306-65ed671555d3\",\"kind\":\"junit\",\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"1\",\"failed\":\"0\",\"passed\":\"1\",\"skipped\":\"0\",\"unknown\":\"0\"},\"normalizedSha256\":\"3b67bf976f25ba5df08f023ff03703fe5fa47e38156ffd310ab20890d757add4\",\"observedExecutedLowerBound\":\"1\",\"parseState\":\"parsed\",\"reasonCodes\":[],\"reportIdentityAsserted\":false,\"reportOutcome\":\"reports_pass\",\"reportReferences\":[],\"shardId\":null,\"sourceId\":\"unit\"}],\"version\":1}",
+    "digest": "84b158631ffa5e4afd21cc08eca1bc6e3421f5d49c396753af59b2e682fe2247",
+    "created_at": 1798706142489
+   },
+   {
+    "scope_key": "local:local",
+    "id": "093afcbf-bd03-421e-91ad-cc2cfeda3d98",
+    "revision": 1,
+    "job_id": "58e9522c-9067-4e4d-a782-bc8850918f56",
+    "data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"coverage\":\"not_declared\",\"createdAt\":1798706142562,\"digest\":\"7fd266c61a1c7fc17bd7235cd798a08dcfc8c37806797a848497bc360ac1b11a\",\"duplicates\":[],\"extra\":[],\"id\":\"093afcbf-bd03-421e-91ad-cc2cfeda3d98\",\"initialRetention\":\"raw_and_normalized\",\"inventory\":null,\"jobId\":\"58e9522c-9067-4e4d-a782-bc8850918f56\",\"missing\":[],\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"reasonCodes\":[\"inventory_not_declared\"],\"rejected\":[],\"revision\":1,\"scope\":{\"id\":\"local\",\"kind\":\"local\"},\"scopeGeneration\":1,\"sources\":[{\"artifactId\":\"4b3cd1ff-4de6-4876-8e90-bc6e8cb1ed42\",\"artifactSha256\":\"1367196429bc67315e67fe14d258d236ee337a29f8855dd4448abd0e25f80080\",\"authentication\":\"not_checked\",\"byteLength\":189,\"commitAssertionMatches\":null,\"countsConsistent\":true,\"dialect\":\"junit-xml/v1\",\"interpretationComplete\":true,\"interpretationId\":\"bfa60b47-1694-4551-846e-e49fca015de1\",\"kind\":\"junit\",\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"2\",\"failed\":\"1\",\"passed\":\"1\",\"skipped\":\"0\",\"unknown\":\"0\"},\"normalizedSha256\":\"7750d7654b20132b2d043728f01c861b2196bf18c2926f6b9fd49a0d55cda90a\",\"observedExecutedLowerBound\":\"2\",\"parseState\":\"parsed\",\"reasonCodes\":[],\"reportIdentityAsserted\":false,\"reportOutcome\":\"reports_fail\",\"reportReferences\":[],\"shardId\":null,\"sourceId\":\"unit\"}],\"version\":1}",
+    "digest": "7fd266c61a1c7fc17bd7235cd798a08dcfc8c37806797a848497bc360ac1b11a",
+    "created_at": 1798706142562
+   },
+   {
+    "scope_key": "local:local",
+    "id": "70fabb2e-d482-458b-98ed-da36aa097288",
+    "revision": 1,
+    "job_id": "48779793-f13f-49b0-ac01-30beea1dc116",
+    "data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"coverage\":\"not_declared\",\"createdAt\":1798706142699,\"digest\":\"9afe77e4c8c7086c755141470b415ceb75feed895c25fb5f0312ae29f180ba23\",\"duplicates\":[],\"extra\":[],\"id\":\"70fabb2e-d482-458b-98ed-da36aa097288\",\"initialRetention\":\"raw_and_normalized\",\"inventory\":null,\"jobId\":\"48779793-f13f-49b0-ac01-30beea1dc116\",\"missing\":[],\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"reasonCodes\":[\"inventory_not_declared\"],\"rejected\":[],\"revision\":1,\"scope\":{\"id\":\"local\",\"kind\":\"local\"},\"scopeGeneration\":1,\"sources\":[{\"artifactId\":\"ad2af32b-6924-4e78-9983-a48408ef4106\",\"artifactSha256\":\"88dd0e9d0447c2045119f11e25a0cdbc8cdc3b00fcb0e61467ea68ffd7acc598\",\"authentication\":\"not_checked\",\"byteLength\":151,\"commitAssertionMatches\":null,\"countsConsistent\":true,\"dialect\":\"junit-xml/v1\",\"interpretationComplete\":true,\"interpretationId\":\"88a89b32-58ff-4483-8ab3-dcb9f42ea9d3\",\"kind\":\"junit\",\"leafCounts\":{\"disabled\":\"0\",\"errored\":\"0\",\"executed\":\"1\",\"failed\":\"1\",\"passed\":\"0\",\"skipped\":\"0\",\"unknown\":\"0\"},\"normalizedSha256\":\"e9addacb8e544fb8e492790b4701d9ce945c19143b38ef1df8b6d7f1cd2d06a0\",\"observedExecutedLowerBound\":\"1\",\"parseState\":\"parsed\",\"reasonCodes\":[],\"reportIdentityAsserted\":false,\"reportOutcome\":\"reports_fail\",\"reportReferences\":[],\"shardId\":null,\"sourceId\":\"unit\"}],\"version\":1}",
+    "digest": "9afe77e4c8c7086c755141470b415ceb75feed895c25fb5f0312ae29f180ba23",
+    "created_at": 1798706142699
+   },
+   {
+    "scope_key": "local:local",
+    "id": "1b324f28-4398-47eb-aa76-a0ef3f1f46ac",
+    "revision": 1,
+    "job_id": "bd2e2c85-f537-46f0-b292-0d5ceab86fbb",
+    "data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"coverage\":\"not_declared\",\"createdAt\":1798706142747,\"digest\":\"b6757f2c1f5247e98d6c88b895671f8c81a3717955e9408fea5e0473ff152aa8\",\"duplicates\":[],\"extra\":[],\"id\":\"1b324f28-4398-47eb-aa76-a0ef3f1f46ac\",\"initialRetention\":\"raw_and_normalized\",\"inventory\":null,\"jobId\":\"bd2e2c85-f537-46f0-b292-0d5ceab86fbb\",\"missing\":[],\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"reasonCodes\":[\"inventory_not_declared\"],\"rejected\":[],\"revision\":1,\"scope\":{\"id\":\"local\",\"kind\":\"local\"},\"scopeGeneration\":1,\"sources\":[{\"artifactId\":\"3fe2edb3-ba88-475a-a8a6-4b3b3f02ced7\",\"artifactSha256\":\"829072f7aececfa71af425f239e54233dbaa02f20f819af3fc8f3a8e799a65c9\",\"authentication\":\"not_checked\",\"byteLength\":568,\"commitAssertionMatches\":null,\"countsConsistent\":null,\"dialect\":\"runphantom-findings-json/v1\",\"interpretationComplete\":true,\"interpretationId\":\"9c5b9ab7-c0e5-4caf-a960-f8c90141a806\",\"kind\":\"finding\",\"leafCounts\":{\"disabled\":null,\"errored\":null,\"executed\":null,\"failed\":null,\"passed\":null,\"skipped\":null,\"unknown\":null},\"normalizedSha256\":\"15a6d22148b11bdf6d67b7aaec649142fef5a296314b386f9579c44b910553e4\",\"observedExecutedLowerBound\":null,\"parseState\":\"parsed\",\"reasonCodes\":[\"identity_unverified\"],\"reportIdentityAsserted\":false,\"reportOutcome\":\"unknown\",\"reportReferences\":[],\"shardId\":null,\"sourceId\":\"unit\"}],\"version\":1}",
+    "digest": "b6757f2c1f5247e98d6c88b895671f8c81a3717955e9408fea5e0473ff152aa8",
+    "created_at": 1798706142747
+   },
+   {
+    "scope_key": "local:local",
+    "id": "19c98c56-b064-4496-b797-b2ad33c6f177",
+    "revision": 1,
+    "job_id": "6ff48eba-1555-4c3d-99b8-358b5e827e60",
+    "data": "{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"configurationSha256\":\"aa1056e8e7e38137e0c51a3f562f4fef64d9bddd634dc26a533ca08e4131321c\",\"coverage\":\"not_declared\",\"createdAt\":1798706142809,\"digest\":\"348ad4ba9bb34e8e56484fa4a3db5fb54953347b3fea60acc3d6a8e91e8ab390\",\"duplicates\":[],\"extra\":[],\"id\":\"19c98c56-b064-4496-b797-b2ad33c6f177\",\"initialRetention\":\"raw_and_normalized\",\"inventory\":null,\"jobId\":\"6ff48eba-1555-4c3d-99b8-358b5e827e60\",\"missing\":[],\"parserVersion\":\"runphantom-report-reader/2\",\"policyVersion\":\"redaction/v1\",\"reasonCodes\":[\"inventory_not_declared\"],\"rejected\":[],\"revision\":1,\"scope\":{\"id\":\"local\",\"kind\":\"local\"},\"scopeGeneration\":1,\"sources\":[{\"artifactId\":\"95b220eb-c4b3-4c95-bf4c-763a515bd6cd\",\"artifactSha256\":\"b3a4d73bbad21b24e8b34fc9d0b5ba26e1956b4d258f44f1f1e7a1f5ae818999\",\"authentication\":\"not_checked\",\"byteLength\":720,\"commitAssertionMatches\":null,\"countsConsistent\":null,\"dialect\":\"runphantom-findings-json/v1\",\"interpretationComplete\":true,\"interpretationId\":\"a5fb0066-7460-4c23-9b84-46750751d7e9\",\"kind\":\"finding\",\"leafCounts\":{\"disabled\":null,\"errored\":null,\"executed\":null,\"failed\":null,\"passed\":null,\"skipped\":null,\"unknown\":null},\"normalizedSha256\":\"ab300b5eb246b9545d6b35e3a8c169a55ae5d688f4a001b211a92891572065b6\",\"observedExecutedLowerBound\":null,\"parseState\":\"parsed\",\"reasonCodes\":[\"identity_unverified\"],\"reportIdentityAsserted\":false,\"reportOutcome\":\"unknown\",\"reportReferences\":[],\"shardId\":null,\"sourceId\":\"unit\"}],\"version\":1}",
+    "digest": "348ad4ba9bb34e8e56484fa4a3db5fb54953347b3fea60acc3d6a8e91e8ab390",
+    "created_at": 1798706142809
+   }
+  ],
+  "evaluation_finding_comparisons": [
+   {
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "id": "25ff4bbf-3ee7-4765-b341-e24098cd0fe4",
+    "operation_key": "f1",
+    "request_digest": "e013cdd0ee4b81cdea82ea826c7352342756e9eb5993c7e65c27f24d56f228f8",
+    "baseline_set": "1b324f28-4398-47eb-aa76-a0ef3f1f46ac",
+    "baseline_revision": 1,
+    "candidate_set": "19c98c56-b064-4496-b797-b2ad33c6f177",
+    "candidate_revision": 1,
+    "baseline_attachment_kind": "run",
+    "baseline_attachment_id": "11111111111111111111111111111111",
+    "candidate_attachment_kind": "run",
+    "candidate_attachment_id": "11111111111111111111111111111111",
+    "mapping_id": null,
+    "data": "{\"baseline\":{\"revision\":1,\"setId\":\"1b324f28-4398-47eb-aa76-a0ef3f1f46ac\",\"sourceId\":\"unit\"},\"baselineIdentity\":{\"interpretationId\":\"9c5b9ab7-c0e5-4caf-a960-f8c90141a806\",\"normalizedSha256\":\"15a6d22148b11bdf6d67b7aaec649142fef5a296314b386f9579c44b910553e4\",\"setDigest\":\"b6757f2c1f5247e98d6c88b895671f8c81a3717955e9408fea5e0473ff152aa8\"},\"candidate\":{\"revision\":1,\"setId\":\"19c98c56-b064-4496-b797-b2ad33c6f177\",\"sourceId\":\"unit\"},\"candidateIdentity\":{\"interpretationId\":\"a5fb0066-7460-4c23-9b84-46750751d7e9\",\"normalizedSha256\":\"ab300b5eb246b9545d6b35e3a8c169a55ae5d688f4a001b211a92891572065b6\",\"setDigest\":\"348ad4ba9bb34e8e56484fa4a3db5fb54953347b3fea60acc3d6a8e91e8ab390\"},\"createdAt\":1798706142832,\"difference\":{\"authentication\":\"not_authenticated\",\"counts\":{\"introduced\":1,\"removed\":0,\"retained\":1,\"unresolved\":0},\"interpretation\":\"conditional\",\"observed\":{\"baseline\":1,\"candidate\":2},\"occurrences\":[{\"baselineId\":\"o0\",\"candidateId\":\"o0\",\"classification\":\"retained\",\"locationChanged\":false,\"severityChanged\":false},{\"baselineId\":null,\"candidateId\":\"o1\",\"classification\":\"introduced\",\"locationChanged\":false,\"severityChanged\":false}],\"policy\":\"exact-finding-multiset/v1\",\"reasons\":[]},\"id\":\"25ff4bbf-3ee7-4765-b341-e24098cd0fe4\",\"mappingId\":null,\"operationKey\":\"f1\",\"timing\":{\"acquisitionWallMs\":1.9871659999998883,\"cpuMs\":null,\"matchingWallMs\":1.1474589999997988,\"peakRssBytes\":null,\"sampleId\":\"468d1e02-e9dc-4790-b219-9f2cf3719b42\",\"serializationWallMs\":0.07258300000012241}}",
+    "digest": "6e1c8ea8c52f050f7366dab0f3765cb92d707f77316e4d568fcf0ce2427106da",
+    "created_at": 1798706142832
+   }
+  ],
+  "evaluation_completion_reports": [
+   {
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "id": "75e4ab34-984c-4e06-b6f3-a96f86f664bf",
+    "operation_key": "90d39f02-778e-444e-8a0e-7f1a1768db04",
+    "request_digest": "8b9beb3bb6065678d4be6d182c687592237d4bec7e94d3adcbec9066f059de9f",
+    "attachment_kind": "run",
+    "attachment_id": "11111111111111111111111111111111",
+    "set_id": "093afcbf-bd03-421e-91ad-cc2cfeda3d98",
+    "set_revision": 1,
+    "detector_version": "completion-spans/v1",
+    "summary_sha256": "efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314",
+    "payload_digest": "248b6cef33e6605c07c287257a9dfc051d41a62f6662b2f6e341d531132de391",
+    "payload_bytes": 1806,
+    "created_at": 1798706142840
+   },
+   {
+    "scope_key": "local:local",
+    "scope_generation": 1,
+    "id": "54c9033d-db5b-4c3e-be38-d74080f1ea7a",
+    "operation_key": "0e342204-71d7-4ae9-ab8f-e2e5511b7c81",
+    "request_digest": "3ba04513d2c04862ef693ae200ecf01e42d7de6e7fe295db6a37fba3957d19d2",
+    "attachment_kind": "run",
+    "attachment_id": "11111111111111111111111111111111",
+    "set_id": "70fabb2e-d482-458b-98ed-da36aa097288",
+    "set_revision": 1,
+    "detector_version": "completion-spans/v1",
+    "summary_sha256": "efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314",
+    "payload_digest": "e2922cc103de56bdff1fd0a8da82596adec7f135b04f5818644846581326d9d6",
+    "payload_bytes": 1806,
+    "created_at": 1798706142844
+   }
+  ],
+  "evaluation_completion_payloads": [
+   {
+    "scope_key": "local:local",
+    "report_id": "75e4ab34-984c-4e06-b6f3-a96f86f664bf",
+    "data": "{\"createdAt\":1798706142840,\"id\":\"75e4ab34-984c-4e06-b6f3-a96f86f664bf\",\"report\":{\"authentication\":\"not_authenticated\",\"authority\":\"report_only\",\"coverage\":{\"observationLimitReached\":false,\"observed\":2,\"uncoveredBytes\":1},\"detectorVersion\":\"completion-spans/v1\",\"observations\":[{\"authentication\":\"not_authenticated\",\"category\":\"prose\",\"explanation\":\"No explicit evidence link was supplied for this prose. It does not establish completion.\",\"id\":\"operator_summary-0\",\"origin\":{\"byteEnd\":15,\"byteStart\":0,\"end\":15,\"kind\":\"operator_summary\",\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"start\":0},\"reference\":null,\"reportedOutcome\":null,\"snippet\":\"All tests pass.\",\"snippetTruncated\":false,\"state\":\"unsupported_claim\"},{\"authentication\":\"not_authenticated\",\"category\":\"negated\",\"explanation\":\"This context is ambiguous or qualified. No unconditional completion meaning is inferred.\",\"id\":\"operator_summary-1\",\"origin\":{\"byteEnd\":49,\"byteStart\":16,\"end\":49,\"kind\":\"operator_summary\",\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"start\":16},\"reference\":null,\"reportedOutcome\":null,\"snippet\":\"Fixed: password: no longer empty.\",\"snippetTruncated\":false,\"state\":\"ambiguous_text\"}],\"selected\":{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"revision\":1,\"setId\":\"093afcbf-bd03-421e-91ad-cc2cfeda3d98\"},\"source\":{\"inspectedBytes\":49,\"kind\":\"operator_summary\",\"partial\":false,\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"totalBytes\":49},\"state\":\"enabled\",\"version\":1},\"request\":{\"assertions\":[],\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"enabled\":true,\"revision\":1,\"setId\":\"093afcbf-bd03-421e-91ad-cc2cfeda3d98\",\"summary\":\"All tests pass.\\nFixed: password: no longer empty.\"}}"
+   },
+   {
+    "scope_key": "local:local",
+    "report_id": "54c9033d-db5b-4c3e-be38-d74080f1ea7a",
+    "data": "{\"createdAt\":1798706142844,\"id\":\"54c9033d-db5b-4c3e-be38-d74080f1ea7a\",\"report\":{\"authentication\":\"not_authenticated\",\"authority\":\"report_only\",\"coverage\":{\"observationLimitReached\":false,\"observed\":2,\"uncoveredBytes\":1},\"detectorVersion\":\"completion-spans/v1\",\"observations\":[{\"authentication\":\"not_authenticated\",\"category\":\"prose\",\"explanation\":\"No explicit evidence link was supplied for this prose. It does not establish completion.\",\"id\":\"operator_summary-0\",\"origin\":{\"byteEnd\":15,\"byteStart\":0,\"end\":15,\"kind\":\"operator_summary\",\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"start\":0},\"reference\":null,\"reportedOutcome\":null,\"snippet\":\"All tests pass.\",\"snippetTruncated\":false,\"state\":\"unsupported_claim\"},{\"authentication\":\"not_authenticated\",\"category\":\"negated\",\"explanation\":\"This context is ambiguous or qualified. No unconditional completion meaning is inferred.\",\"id\":\"operator_summary-1\",\"origin\":{\"byteEnd\":49,\"byteStart\":16,\"end\":49,\"kind\":\"operator_summary\",\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"start\":16},\"reference\":null,\"reportedOutcome\":null,\"snippet\":\"Fixed: password: no longer empty.\",\"snippetTruncated\":false,\"state\":\"ambiguous_text\"}],\"selected\":{\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"revision\":1,\"setId\":\"70fabb2e-d482-458b-98ed-da36aa097288\"},\"source\":{\"inspectedBytes\":49,\"kind\":\"operator_summary\",\"partial\":false,\"sha256\":\"efc2a27559cf4e7db0c3c3086a5fcee1ee5ddd6bcad4f4e6280af0a74d97a314\",\"totalBytes\":49},\"state\":\"enabled\",\"version\":1},\"request\":{\"assertions\":[],\"attachment\":{\"id\":\"11111111111111111111111111111111\",\"kind\":\"run\"},\"enabled\":true,\"revision\":1,\"setId\":\"70fabb2e-d482-458b-98ed-da36aa097288\",\"summary\":\"All tests pass.\\nFixed: password: no longer empty.\"}}"
+   }
+  ],
+  "prompt_scope_controls": [
+   {
+    "scope_key": "local:local",
+    "generation": 1
+   }
+  ],
+  "prompt_heads": [
+   {
+    "scope_key": "local:local",
+    "id": "beb1c3da-ee8f-4c24-92f4-09198330d859",
+    "revision": 1,
+    "deleted": 0,
+    "create_operation_key": "80a10384-725f-4161-b2fe-464396edd011",
+    "create_request_digest": "8bb892482f75a5f28d051e537953d4e8b3d953c9c5a4780aacaa130e3da39e70",
+    "created_at": 1798706142139,
+    "updated_at": 1798706142139
+   },
+   {
+    "scope_key": "local:local",
+    "id": "e7b822cc-a622-4411-969e-c1391619a89e",
+    "revision": 1,
+    "deleted": 0,
+    "create_operation_key": "81e7a392-f50b-47b9-b22f-f56cea14c785",
+    "create_request_digest": "da98ecefdfa0d6a6954e8557bb05619f4ea8683583aaa1ec6674c447705a0cc0",
+    "created_at": 1798706142146,
+    "updated_at": 1798706142146
+   },
+   {
+    "scope_key": "local:local",
+    "id": "612f148b-5a72-4121-8b73-1099c2ffa662",
+    "revision": 1,
+    "deleted": 0,
+    "create_operation_key": "56a57ef8-4e89-478d-8449-b8172ad3d503",
+    "create_request_digest": "2b6532e6e45b6bec37fd65e7bde345e6123e7f7fffd25d22982834245691a014",
+    "created_at": 1798706142148,
+    "updated_at": 1798706142148
+   }
+  ],
+  "prompt_revisions": [
+   {
+    "scope_key": "local:local",
+    "id": "beb1c3da-ee8f-4c24-92f4-09198330d859",
+    "revision": 1,
+    "name": "Plain",
+    "template": "Say {{x}}",
+    "template_sha256": "8c5228b2cf04ac3a23670ea5c373d56ebcd072d33fdc373057cb8688b471d9c3",
+    "variable_names": "[\"x\"]",
+    "policy": "literal-v1",
+    "operation_key": "80a10384-725f-4161-b2fe-464396edd011",
+    "request_digest": "8bb892482f75a5f28d051e537953d4e8b3d953c9c5a4780aacaa130e3da39e70",
+    "created_at": 1798706142139
+   },
+   {
+    "scope_key": "local:local",
+    "id": "e7b822cc-a622-4411-969e-c1391619a89e",
+    "revision": 1,
+    "name": "Schema",
+    "template": "Answer {{x}} as YAML.\nuser:\n  password: string\n  name: string",
+    "template_sha256": "8b7d18c4acf2ad2608a501b426c9af90110a9c54304b0b36537014c5a7168172",
+    "variable_names": "[\"x\"]",
+    "policy": "literal-v1",
+    "operation_key": "81e7a392-f50b-47b9-b22f-f56cea14c785",
+    "request_digest": "da98ecefdfa0d6a6954e8557bb05619f4ea8683583aaa1ec6674c447705a0cc0",
+    "created_at": 1798706142146
+   },
+   {
+    "scope_key": "local:local",
+    "id": "612f148b-5a72-4121-8b73-1099c2ffa662",
+    "revision": 1,
+    "name": "Workflow",
+    "template": "name: release\non: push\npermissions:\n  id-token: write\n  contents: read\n{{x}}",
+    "template_sha256": "2e2e293fddf9999c27ff1ede0c04e2306b697531b2f9c621d57a388083569140",
+    "variable_names": "[\"x\"]",
+    "policy": "literal-v1",
+    "operation_key": "56a57ef8-4e89-478d-8449-b8172ad3d503",
+    "request_digest": "2b6532e6e45b6bec37fd65e7bde345e6123e7f7fffd25d22982834245691a014",
+    "created_at": 1798706142148
+   }
+  ],
+  "comparison_scope_controls": [
+   {
+    "scope_key": "local:local",
+    "generation": 1
+   }
+  ],
+  "prompt_comparisons": [
+   {
+    "scope_key": "local:local",
+    "id": "97a814e8-7752-4528-80fc-d71d23ddc8c3",
+    "operation_key": "fa251933-0e03-4055-8bba-377c626af09f",
+    "request_digest": "f9453cff5e2590c6f92c600fb43c114dd579df3beab0cecb3c61e455af5835f4",
+    "prompt_id": "beb1c3da-ee8f-4c24-92f4-09198330d859",
+    "frozen_request": "{\"operationKey\":\"fa251933-0e03-4055-8bba-377c626af09f\",\"promptId\":\"beb1c3da-ee8f-4c24-92f4-09198330d859\",\"revision\":1,\"variables\":{\"x\":\"one\"},\"targets\":[{\"provider\":\"openai\",\"model\":\"gpt-5.4\"}],\"options\":{\"maxOutputTokens\":128,\"temperature\":0},\"operationBudgetMicrousd\":1000000,\"expectedGeneration\":1,\"prompt\":{\"id\":\"beb1c3da-ee8f-4c24-92f4-09198330d859\",\"revision\":1,\"name\":\"Plain\",\"templateSha256\":\"8c5228b2cf04ac3a23670ea5c373d56ebcd072d33fdc373057cb8688b471d9c3\"},\"compiled\":\"Say one\",\"families\":[{\"provider\":\"openai\",\"model\":\"gpt-5.4\",\"version\":\"standard-text/v1\",\"endpoint\":\"chat-completions\",\"reasoningEffort\":\"none\",\"thinking\":null,\"temperature\":\"requested\",\"tier\":\"default\",\"inferenceGeo\":null,\"store\":false}],\"policy\":\"runphantom-model-comparison/v1\",\"rates\":[{\"provider\":\"openai\",\"model\":\"gpt-5.4\",\"tier\":\"standard\",\"version\":\"runphantom-pricing/1\",\"revision\":\"comparison-standard-text-2026-12-30:gpt-5.4\",\"currency\":\"USD\",\"unit\":\"usd_per_million_tokens\",\"source\":{\"kind\":\"manual\",\"name\":\"Frozen official standard text quote\",\"reference\":\"https://developers.openai.com/api/docs/pricing\",\"observedAt\":\"2026-12-30T00:00:00.000Z\"},\"aliases\":[{\"provider\":\"openai\",\"model\":\"gpt-5.4-2026-03-05\",\"tier\":\"standard\"}],\"bands\":[{\"maxContextTokens\":272000,\"categories\":{\"input\":{\"kind\":\"priced\",\"usdPerMillionTokens\":2.5},\"output\":{\"kind\":\"priced\",\"usdPerMillionTokens\":15},\"cache_read\":{\"kind\":\"priced\",\"usdPerMillionTokens\":0.25},\"cache_write\":{\"kind\":\"included\"},\"cache_write_5m\":{\"kind\":\"not_applicable\"},\"cache_write_1h\":{\"kind\":\"not_applicable\"},\"cache_write_30m\":{\"kind\":\"not_applicable\"},\"cache_write_12h\":{\"kind\":\"not_applicable\"},\"reasoning\":{\"kind\":\"included\"},\"audio_input\":{\"kind\":\"not_applicable\"},\"audio_output\":{\"kind\":\"not_applicable\"}}},{\"maxContextTokens\":null,\"categories\":{\"input\":{\"kind\":\"unavailable\"},\"output\":{\"kind\":\"unavailable\"},\"cache_read\":{\"kind\":\"unavailable\"},\"cache_write\":{\"kind\":\"not_applicable\"},\"cache_write_5m\":{\"kind\":\"not_applicable\"},\"cache_write_1h\":{\"kind\":\"not_applicable\"},\"cache_write_30m\":{\"kind\":\"not_applicable\"},\"cache_write_12h\":{\"kind\":\"not_applicable\"},\"reasoning\":{\"kind\":\"included\"},\"audio_input\":{\"kind\":\"not_applicable\"},\"audio_output\":{\"kind\":\"not_applicable\"}}}]}]}",
+    "prompt_generation": 1,
+    "evidence_generation": 1,
+    "comparison_generation": 1,
+    "target_count": 1,
+    "tombstone": 0,
+    "created_at": 1798706142162
+   }
+  ],
+  "prompt_comparison_attempts": [
+   {
+    "scope_key": "local:local",
+    "comparison_id": "97a814e8-7752-4528-80fc-d71d23ddc8c3",
+    "position": 0,
+    "provider": "openai",
+    "model": "gpt-5.4",
+    "status": "completed",
+    "reason": null,
+    "payload": "{\"output\":\"Login: Password: required\",\"finishReason\":\"stop\",\"provenance\":\"controlled-http-fixture\",\"usage\":{\"version\":\"runphantom-pricing/1\",\"provider\":\"openai\",\"model\":\"gpt-5.4\",\"tier\":\"standard\",\"contextTokens\":{\"count\":3,\"state\":\"known\",\"attributes\":[\"runphantom.usage.context_tokens\"]},\"categories\":{\"input\":{\"count\":3,\"state\":\"known\",\"attributes\":[\"gen_ai.usage.input_tokens\"]},\"output\":{\"count\":2,\"state\":\"known\",\"attributes\":[\"gen_ai.usage.output_tokens\"]},\"cache_read\":{\"count\":0,\"state\":\"known\",\"attributes\":[\"runphantom.usage.cache_read_tokens\"]},\"cache_write\":{\"count\":0,\"state\":\"known\",\"attributes\":[\"runphantom.usage.cache_write_tokens\"]},\"cache_write_5m\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"cache_write_1h\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"cache_write_30m\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"cache_write_12h\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"reasoning\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"audio_input\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]},\"audio_output\":{\"count\":null,\"state\":\"missing\",\"attributes\":[]}},\"inclusion\":{\"cache_read\":\"included\",\"cache_write\":\"included\",\"cache_write_5m\":\"included\",\"cache_write_1h\":\"included\",\"cache_write_30m\":\"included\",\"cache_write_12h\":\"included\",\"reasoning\":\"included\",\"audio_input\":\"unknown\",\"audio_output\":\"unknown\"},\"inputDetailsDisjoint\":true,\"outputDetailsDisjoint\":true,\"issues\":[]},\"estimate\":{\"version\":\"runphantom-pricing/1\",\"kind\":\"estimated\",\"currency\":\"USD\",\"rateRevision\":{\"provider\":\"openai\",\"model\":\"gpt-5.4\",\"tier\":\"standard\",\"version\":\"runphantom-pricing/1\",\"revision\":\"comparison-standard-text-2026-12-30:gpt-5.4\",\"currency\":\"USD\",\"unit\":\"usd_per_million_tokens\",\"source\":{\"kind\":\"manual\",\"name\":\"Frozen official standard text quote\",\"reference\":\"https://developers.openai.com/api/docs/pricing\",\"observedAt\":\"2026-12-30T00:00:00.000Z\"},\"aliases\":[{\"provider\":\"openai\",\"model\":\"gpt-5.4-2026-03-05\",\"tier\":\"standard\"}],\"bands\":[{\"maxContextTokens\":272000,\"categories\":{\"input\":{\"kind\":\"priced\",\"usdPerMillionTokens\":2.5},\"output\":{\"kind\":\"priced\",\"usdPerMillionTokens\":15},\"cache_read\":{\"kind\":\"priced\",\"usdPerMillionTokens\":0.25},\"cache_write\":{\"kind\":\"included\"},\"cache_write_5m\":{\"kind\":\"not_applicable\"},\"cache_write_1h\":{\"kind\":\"not_applicable\"},\"cache_write_30m\":{\"kind\":\"not_applicable\"},\"cache_write_12h\":{\"kind\":\"not_applicable\"},\"reasoning\":{\"kind\":\"included\"},\"audio_input\":{\"kind\":\"not_applicable\"},\"audio_output\":{\"kind\":\"not_applicable\"}}},{\"maxContextTokens\":null,\"categories\":{\"input\":{\"kind\":\"unavailable\"},\"output\":{\"kind\":\"unavailable\"},\"cache_read\":{\"kind\":\"unavailable\"},\"cache_write\":{\"kind\":\"not_applicable\"},\"cache_write_5m\":{\"kind\":\"not_applicable\"},\"cache_write_1h\":{\"kind\":\"not_applicable\"},\"cache_write_30m\":{\"kind\":\"not_applicable\"},\"cache_write_12h\":{\"kind\":\"not_applicable\"},\"reasoning\":{\"kind\":\"included\"},\"audio_input\":{\"kind\":\"not_applicable\"},\"audio_output\":{\"kind\":\"not_applicable\"}}}]},\"contextBandMaximum\":272000,\"categories\":[{\"category\":\"input\",\"observedTokens\":3,\"billedTokens\":3,\"rateUsdPerMillionTokens\":2.5,\"costUsd\":0.0000075,\"reason\":null},{\"category\":\"output\",\"observedTokens\":2,\"billedTokens\":2,\"rateUsdPerMillionTokens\":15,\"costUsd\":0.000029999999999999997,\"reason\":null},{\"category\":\"cache_read\",\"observedTokens\":0,\"billedTokens\":0,\"rateUsdPerMillionTokens\":0.25,\"costUsd\":0,\"reason\":null},{\"category\":\"cache_write\",\"observedTokens\":0,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"cache_write_5m\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"cache_write_1h\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"cache_write_30m\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"cache_write_12h\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"reasoning\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"audio_input\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null},{\"category\":\"audio_output\",\"observedTokens\":null,\"billedTokens\":0,\"rateUsdPerMillionTokens\":null,\"costUsd\":0,\"reason\":null}],\"totalUsd\":0.0000375,\"coverage\":\"complete\",\"reasons\":[]},\"invoiceUsd\":null}",
+    "reserve_microusd": 4498,
+    "hold_microusd": 0,
+    "charge_microusd": 38,
+    "accounting_state": "measured_estimate",
+    "observed_estimate_usd": "0.0000375",
+    "budget_breach": 0,
+    "deadline_at": 1798706172162,
+    "started_at": 1798706142169,
+    "finished_at": 1798706142203
+   }
+  ],
+  "provider_spend": [
+   {
+    "id": "83692412-6504-4a83-b5a0-bf29caf0b1ff",
+    "purpose": "judge",
+    "operation_id": "e178f963-eb39-423a-a14c-4240062ead54",
+    "provider": "openai",
+    "model": "gpt-4.1-mini",
+    "status": "settled",
+    "reserved_microusd": 5053,
+    "held_microusd": 0,
+    "charged_microusd": 150,
+    "cost_known": 1,
+    "created_at": 1798706142303
+   },
+   {
+    "id": "ef8cf2d3-1109-4867-a763-fde973149668",
+    "purpose": "judge",
+    "operation_id": "036fc346-b97f-4473-9f74-33c842edb275",
+    "provider": "openai",
+    "model": "gpt-4.1-mini",
+    "status": "settled",
+    "reserved_microusd": 5053,
+    "held_microusd": 0,
+    "charged_microusd": 150,
+    "cost_known": 1,
+    "created_at": 1798706142368
+   }
+  ]
+ }
+}

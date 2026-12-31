@@ -19,7 +19,7 @@ const groups: Record<string, string[]> = {
   "short files 2": [
     "coding-hooks-replay-authority", "cli-dispatch", "prompt-registry-migration", "coding-hooks-projection", "external-evidence-supervisor", "typed-team-search", "review-queue-migration", "team-auth",
     "search-resources", "verification-source-build", "evaluation-core", "coding-hooks-context-v2-boundaries", "evaluation-library-evidence", "coding-hooks-context-v2", "evaluation-distributions",
-    "team-evidence-client", "evidence-store", "migration-cache", "pricing-analytics-api",
+    "team-evidence-client", "evidence-store", "saved-before-nested-redaction", "migration-cache", "pricing-analytics-api",
   ],
   "short files 3": [
     "evaluation-agents-sdk", "qualification/assembly-validation", "evaluation-w3-c-gate", "otlp-tag-source", "evaluation-incomplete-latest", "prompt-comparison-migration",

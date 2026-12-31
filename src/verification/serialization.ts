@@ -417,18 +417,61 @@ export function safeStringify(value: unknown): string {
 // Kept on this module's surface so every existing importer inside the SDK is unaffected.
 export { isSensitiveKey, scrubKnownSecrets };
 
-/** Secret scrubbing runs before truncation, so cutting a token never defeats its recognizer. */
-export function redactText(text: string, isSensitive: (key: string) => boolean = isSensitiveKey): string {
+function redactUnnamed(text: string, isSensitive: (key: string) => boolean): string {
   return scrubKnownSecrets(text)
     // Redact the complete scheme credential before the generic key/value pass, which
     // would otherwise remove only "Bearer" and leave an arbitrary token behind.
     .replace(/\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+[^\s"'&,;}]+/gi, `authorization: ${REDACTED_VALUE}`)
     .replace(/\b(Bearer|Basic)\s+(?=[A-Za-z0-9._~+/=-]{16,})(?=[A-Za-z0-9._~+/=-]*[\d._~+/=-])[A-Za-z0-9._~+/=-]+/gi,
       (_match, scheme: string) => `${scheme} ${REDACTED_VALUE}`)
-    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => redactUrl(url, isSensitive))
+    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => redactUrl(url, isSensitive));
+}
+
+/** Secret scrubbing runs before truncation, so cutting a token never defeats its recognizer. */
+export function redactText(text: string, isSensitive: (key: string) => boolean = isSensitiveKey): string {
+  return redactUnnamed(text, isSensitive)
     .replace(/(^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g,
       (match, prefix: string, key: string, separator: string) =>
         isSensitive(key) ? `${prefix}${key}${separator}${REDACTED_VALUE}` : match);
+}
+
+const NAMED_VALUE = /(?:^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g;
+const NESTED_VALUE = /([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/y;
+const NEXT_FIELD = /^(?:[A-Za-z][A-Za-z0-9_.-]{0,127}[=:]|-$|[#:])/;
+
+/**
+ * Whether the name behind another field is no field: one without a value above the next field, a list or a comment,
+ * a text in quotes that ends with the name, or code such as `a = token => 1`, `a = b.token = c` and `a: Token = {}`.
+ */
+function isNoField(outer: string, separator: string, value: string): boolean {
+  if (/[\r\n]/.test(separator) && NEXT_FIELD.test(value) || /=$/.test(separator) && /^[=>]/.test(value) || separator === ":" && value.startsWith(":")) return true;
+  const quote = /["']$/.exec(outer)?.[0];
+  if (quote && separator.endsWith(quote)) return true;
+  return /^\s+=/.test(separator) && !/[\r\n"']/.test(outer) && (outer.includes("=") || /^[({]/.test(value));
+}
+
+/**
+ * For text on its way in or out to a model. In `db:\n  password: x`, redactText reads `password:` as the value of `db`, so here
+ * what stands in the place of a value is read once more as a field. Never use it to check what is already saved or exported:
+ * that was only cleaned with redactText, and rows, bundles and digests that hold such text have to stay readable.
+ */
+export function redactNestedText(raw: string, isSensitive: (key: string) => boolean = isSensitiveKey): string {
+  const text = redactUnnamed(raw, isSensitive);
+  let out = "", position = 0;
+  const mask = (start: number, value: string) => {
+    if (start < position) return;
+    out += text.slice(position, start) + REDACTED_VALUE; position = start + value.length;
+  };
+  NAMED_VALUE.lastIndex = 0;
+  for (let field = NAMED_VALUE.exec(text); field !== null; field = NAMED_VALUE.exec(text)) {
+    const [, key, separator, value] = field, end = NAMED_VALUE.lastIndex, start = end - value.length;
+    if (isSensitive(key)) mask(start, value);
+    if (!/[\s"']$/.test(separator)) continue;
+    NESTED_VALUE.lastIndex = start;
+    const nested = NESTED_VALUE.exec(text);
+    if (nested && isSensitive(nested[1]) && !isNoField(separator, nested[2], nested[3])) mask(NESTED_VALUE.lastIndex - nested[3].length, nested[3]);
+  }
+  return out + text.slice(position);
 }
 
 /** Apply the same wire redaction again immediately before report/flow persistence. */
