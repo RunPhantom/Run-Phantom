@@ -148,16 +148,18 @@ export function isSensitiveKey(key: string): boolean {
   return activePolicy === undefined ? defaultIsSensitiveKey(key) : activePolicy.isSensitiveKey(key);
 }
 
-/** Names that measure something. `tokens` are counted, unless they are the tokens of a sign-in, and `token_count` says so itself. */
-const MEASURE = /(?:^|[_.-])tokens(?:$|[_.-])|(?:^|[_.-])token_details?$|[_.-](?:counts?|total|usage|used|left|remaining|limit|budget|length|size|attempts|retries|age|days|hours|minutes|seconds|ttl|at|expir(?:y|es|ation)|expires_in)$/i;
-const SIGN_IN = /(?:access|refresh|auth|bearer|api|id|session|csrf|client)[_-]?tokens(?:$|[_.-])/i;
-const AMOUNT = /^[~<>≈+-]{0,2}\d[\d.,_]{0,20}(?:[km%]|m?s)?(?:\/\d[\d.,_]{0,20})?$/i, DATE = /^\d{4}-\d\d-\d\d(?:[T ][\d:.]{4,16}(?:Z|[+-]\d\d:?\d\d)?)?$/;
-/** The marks behind a number in a sentence. */
-const END_MARKS = /[.!?:;)\]*`]+$/;
-const isAmount = (value: unknown): boolean => value === null || typeof value === 'number' || typeof value === 'string' && [AMOUNT, DATE].some(kind => kind.test(value.replace(END_MARKS, '')))
-  || !!value && typeof value === 'object' && Object.values(value).every(isAmount);
-/** Whether this is a number, a time or a date under a name that measures something, such as `total_tokens` or `password_changed_at`. */
-export const isMeasured = (key: string, value: unknown): boolean => MEASURE.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2')) && !SIGN_IN.test(key) && isAmount(value);
+/** Names that count the tokens of a model. The word before `tokens` has to be known, because `backup_tokens` and `api_tokens` open something. */
+const TOKEN_COUNT = /(?:^|\.|(?:^|[_.-])(?:input|output|prompt|completion|candidates|total|max|min|cached?|reasoning|thinking|read|write|creation|audio|text|image|num|new|budget|prediction|used|remaining|context|estimated)[_.-])tokens(?:$|[_.-](?:count|details?|usage|used|left|remaining|limit|budget|per_(?:second|minute|hour|day))$)|(?:^|[_.-])token_(?:count|details?|usage|limit|budget)$/i;
+const COUNT = /^~?(?:\d{1,7}|\d{1,3}(?:[,_]\d{3}){1,3})$/;
+/** Without the marks behind a word in a sentence. A pattern for this takes quadratic time on a long row of marks. */
+export function withoutEndMarks(text: string): string {
+  let end = text.length;
+  while (end > 0 && '.!?:;)]*`'.includes(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+/** Whether this counts the tokens of a model, as `total_tokens: 1200` does. Inside an object, every field has to. */
+export const isMeasured = (key: string, value: unknown): boolean => TOKEN_COUNT.test(key) && (value === null || typeof value === 'number' && COUNT.test(String(value)) || typeof value === 'string' && COUNT.test(withoutEndMarks(value))
+  || !!value && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([name, inner]) => isMeasured(name, inner)));
 /** Whether a field holds a credential, under the policy in force. */
 export const isSensitiveField = (key: string, value?: unknown): boolean => isSensitiveKey(key) && !isMeasured(key, value);
 
@@ -430,7 +432,8 @@ function quotedValueEnd(text: string, start: number, delimiter: string): number 
 /** `n === 1 ? "token" : "tokens"` is a choice and no field. */
 export const AFTER_QUESTION_MARK = /\?\s{0,8}$/;
 /** These name a credential and hold none: a kind, the place on a list, or what happened to it. */
-export const NO_LOGIN = /type$|(?:next|prev(?:ious)?)[-_]?page[-_]?token$/i, STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
+const NO_LOGIN = /type$|(?:next|prev(?:ious)?)[-_]?page[-_]?token$/i;
+export const STATE = /^(?:true|false|yes|no|none|sent|done|pending|requested|required|completed?|succeeded|success|failed|expired|changed|updated)$/i;
 /** Only the start of a field is matched first, so a credential inside the value of another field is found as well. */
 function scrubNamedFields(text: string, onlyData = false): string {
   let out = '';
