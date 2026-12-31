@@ -1,12 +1,12 @@
 import { spawn, type ChildProcessByStdio } from "child_process";
 import type { Readable } from "stream";
 import {
-  agentAccess,
   agentAnnotationSource,
-  allowChangesHint,
+  bypassesChecks,
   defaultAgentLoadout,
   resolveRunPhantomMcpCommand,
   runPhantomSidepanelPrompt,
+  RUN_PHANTOM_MCP_TOOLS,
   type AgentCliChatHandlers,
   type AgentCliChatInput,
   type AgentCliChatResult,
@@ -51,7 +51,7 @@ export function buildCodexArgs(input: CodexCliChatInput): string[] {
     "-c",
     `mcp_servers.runphantom.env={${runPhantomEnv.join(",")}}`,
   ];
-  const checksOn = !bypassesChecks(input);
+  const checksOn = !bypassesChecks("codex", input.allowChanges === true);
   if (checksOn) {
     commonArgs.push(
       "--sandbox",
@@ -62,6 +62,8 @@ export function buildCodexArgs(input: CodexCliChatInput): string[] {
       // Without it, approval policy "never" refuses every Run Phantom tool that is not marked read-only.
       "-c",
       `mcp_servers.runphantom.default_tools_approval_mode="approve"`,
+      "-c",
+      `mcp_servers.runphantom.enabled_tools=${JSON.stringify(RUN_PHANTOM_MCP_TOOLS.withChecks)}`,
     );
   } else {
     commonArgs.unshift("--dangerously-bypass-approvals-and-sandbox");
@@ -80,15 +82,11 @@ export function buildCodexArgs(input: CodexCliChatInput): string[] {
   ];
 }
 
-function bypassesChecks(input: CodexCliChatInput): boolean {
-  const access = agentAccess("codex", input.allowChanges === true);
-  return access.allowed && access.variable !== "RUNPHANTOM_CODEX_SANDBOX";
-}
-
 function directReplySystemPrompt(input: CodexCliChatInput): string {
   return runPhantomSidepanelPrompt({
     provider: "codex",
     localMcpName: "runphantom",
+    allowChanges: input.allowChanges,
     runId: input.runId,
   });
 }
@@ -96,7 +94,6 @@ function directReplySystemPrompt(input: CodexCliChatInput): string {
 function userPrompt(input: CodexCliChatInput): string {
   const lines = [
     directReplySystemPrompt(input),
-    ...(bypassesChecks(input) ? [] : [`You run in a sandbox and cannot ask for permission. If a step is refused, say what you wanted to do and that ${allowChangesHint("codex")}.`]),
     "",
     "<runphantom_message>",
   ];

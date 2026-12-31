@@ -644,7 +644,7 @@ function KeysSection() {
         <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
         <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
           <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
-          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs and the files of the project. If you allow it under Agent endpoints, they can also change files and run commands.</li>
+          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs and the files of the project. If you allow it under Agent endpoints, they can also change files, run commands and replay runs.</li>
           <li>When a coding agent asks Run Phantom about a run, content of that run goes to OpenAI or Anthropic, even if the run used a local or another server. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
           <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
           <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
@@ -713,7 +713,7 @@ function ChatAgentSection() {
   return (
     <section id="settings-chat-agent" aria-labelledby="settings-chat-agent-heading" className="scroll-mt-6 border-t border-rp-line pt-6">
       <h3 id="settings-chat-agent-heading" className="rp-subsection-title">Chat beside each page</h3>
-      <p className="settings-description mt-2">Claude Code and Codex can read your runs and the files of the project. Choose here whether they may do more. A change counts from your next message.</p>
+      <p className="settings-description mt-2">Claude Code and Codex can read your runs and the files of the project, and leave notes on runs. To let them do more, such as change files or replay a run, turn on the switch. A change counts from your next message.</p>
       <div className="mt-3 space-y-3">
         <AgentAccessSwitch provider="claude" />
         <AgentAccessSwitch provider="codex" />

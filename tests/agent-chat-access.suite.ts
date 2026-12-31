@@ -4,9 +4,12 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { agentAccess } from "../src/agent-chat";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { agentAccess, RUN_PHANTOM_MCP_TOOLS } from "../src/agent-chat";
 import { buildClaudeArgs } from "../src/claude-cli-chat";
 import { buildCodexArgs } from "../src/codex-cli-chat";
+import { runMcpServer } from "../src/mcp/index";
 import { freePort } from "./helpers/free-port";
 
 const VARIABLES = ["RUNPHANTOM_CLAUDE_PERMISSION_MODE", "RUNPHANTOM_CODEX_BYPASS_PERMISSIONS", "RUNPHANTOM_CODEX_SANDBOX", "RUNPHANTOM_CODEX_APPROVAL_POLICY"];
@@ -20,9 +23,43 @@ describe("arguments", () => {
   beforeEach(() => { for (const key of VARIABLES) { saved.set(key, process.env[key]); delete process.env[key]; } });
   afterEach(() => { for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
 
-  test("Claude Code keeps its checks unless the user allowed changes, and can always use the Run Phantom tools", () => {
+  test("Claude Code keeps its checks unless the user allowed changes", () => {
     expect([mode(), mode(false), mode(true)]).toEqual(["default", "default", "bypassPermissions"]);
-    expect(after(buildClaudeArgs(input), "--allowedTools")).toBe("mcp__runphantom__*");
+  });
+
+  test("somebody decided for every tool of the server whether it needs the switch", async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const mcp = await runMcpServer({ url: input.backendUrl, transport: serverTransport });
+    const client = new Client({ name: "agent-chat-access-test", version: "1.0.0" });
+    try {
+      await client.connect(clientTransport);
+      const served = (await client.listTools()).tools.map(tool => tool.name);
+      expect([...RUN_PHANTOM_MCP_TOOLS.withChecks, ...RUN_PHANTOM_MCP_TOOLS.withSwitch].sort()).toEqual(served.sort());
+    } finally {
+      await client.close();
+      await mcp.close();
+    }
+  });
+
+  test("with the checks on, Claude Code may use only the listed tools, whatever the user's own settings allow", () => {
+    for (const permissionMode of [undefined, "acceptEdits"]) {
+      if (permissionMode) process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE = permissionMode;
+      const args = buildClaudeArgs(input);
+      expect(after(args, "--allowedTools").split(",")).toEqual(RUN_PHANTOM_MCP_TOOLS.withChecks.map(tool => `mcp__runphantom__${tool}`));
+      expect(after(args, "--allowedTools")).not.toMatch(/replay_run|ask_agent|app_act|\*/);
+      expect(after(args, "--disallowedTools").split(",")).toEqual(["EnterPlanMode", "ExitPlanMode", ...RUN_PHANTOM_MCP_TOOLS.withSwitch.map(tool => `mcp__runphantom__${tool}`)]);
+      expect(after(args, "--disallowedTools")).toContain("mcp__runphantom__replay_run");
+      expect(after(args, "--disallowedTools")).not.toContain("permission_prompt");
+      expect(after(args, "--append-system-prompt")).toContain("tools that replay a run");
+      expect(after(args, "--append-system-prompt")).toContain('"Let Claude Code change files and run commands without asking"');
+    }
+  });
+
+  test("with the switch on, Claude Code gets every Run Phantom tool", () => {
+    const args = buildClaudeArgs({ ...input, allowChanges: true });
+    expect(after(args, "--allowedTools")).toBe("mcp__runphantom__*");
+    expect(after(args, "--disallowedTools")).toBe("EnterPlanMode,ExitPlanMode");
+    expect(after(args, "--append-system-prompt")).not.toContain("switched off");
   });
 
   test("RUNPHANTOM_CLAUDE_PERMISSION_MODE wins over the switch", () => {
@@ -36,13 +73,17 @@ describe("arguments", () => {
     expect(agentAccess("claude", false).allowed).toBe(true);
   });
 
-  test("Codex runs read-only without approvals, for a new and a resumed chat, and can use the Run Phantom tools", () => {
+  test("Codex runs read-only without approvals, for a new and a resumed chat, and gets only the listed Run Phantom tools", () => {
     for (const resumeSessionId of [null, "session-1"]) {
       const args = buildCodexArgs({ ...input, resumeSessionId });
       expect(args).not.toContain(BYPASS);
       expect(after(args, "--sandbox")).toBe("read-only");
       expect(args).toContain('approval_policy="never"');
       expect(args).toContain('mcp_servers.runphantom.default_tools_approval_mode="approve"');
+      const enabled = args.find(arg => arg.startsWith("mcp_servers.runphantom.enabled_tools="));
+      expect(JSON.parse(enabled!.split("=")[1])).toEqual([...RUN_PHANTOM_MCP_TOOLS.withChecks]);
+      expect(enabled).not.toMatch(/replay_run|ask_agent|app_act/);
+      expect(args.at(-1)).toContain("tools that replay a run");
       expect(args.slice(args.indexOf("exec"), -1)).toEqual(resumeSessionId
         ? ["exec", "resume", "--json", "--skip-git-repo-check", "session-1"]
         : ["exec", "--json", "--skip-git-repo-check"]);
@@ -54,6 +95,7 @@ describe("arguments", () => {
     const args = buildCodexArgs({ ...input, allowChanges: true });
     expect(args[0]).toBe(BYPASS);
     expect(args).not.toContain("--sandbox");
+    expect(args.join(" ")).not.toContain("enabled_tools");
     expect(args.at(-1)).not.toContain("without asking");
   });
 
@@ -71,6 +113,7 @@ describe("arguments", () => {
     const args = buildCodexArgs({ ...input, allowChanges: true });
     expect(args).not.toContain(BYPASS);
     expect(after(args, "--sandbox")).toBe("workspace-write");
+    expect(args.join(" ")).toContain("enabled_tools");
     expect(args).toContain('approval_policy="on-request"');
     expect(agentAccess("codex", false)).toEqual({ allowed: true, variable: "RUNPHANTOM_CODEX_SANDBOX" });
   });

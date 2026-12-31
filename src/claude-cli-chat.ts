@@ -1,10 +1,12 @@
 import { spawn, type ChildProcessByStdio } from "child_process";
 import type { Readable } from "stream";
 import {
-  agentAccess,
   agentAnnotationSource,
+  bypassesChecks,
+  claudePermissionMode,
   resolveRunPhantomMcpCommand,
   runPhantomSidepanelPrompt,
+  RUN_PHANTOM_MCP_TOOLS,
   type AgentLoadout,
   type AgentStreamEvent,
 } from "./agent-chat";
@@ -66,9 +68,9 @@ export async function runClaudeCliChat(
 export function buildClaudeArgs(input: ClaudeCliChatInput): string[] {
   const mcpCommand = resolveRunPhantomMcpCommand();
   const mcpConfig = buildMcpConfig(input.backendUrl, mcpCommand);
-  const allowedMcpTools = Object.keys(mcpConfig.mcpServers)
-    .map((name) => `mcp__${name}__*`)
-    .join(",");
+  const allowChanges = input.allowChanges === true;
+  const checksOn = !bypassesChecks("claude", allowChanges);
+  const ruleNames = (tools: readonly string[]) => tools.map((tool) => `mcp__runphantom__${tool}`);
 
   const args = [
     "-p",
@@ -79,9 +81,9 @@ export function buildClaudeArgs(input: ClaudeCliChatInput): string[] {
     "--mcp-config",
     JSON.stringify(mcpConfig),
     "--permission-mode",
-    process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE || (agentAccess("claude", input.allowChanges === true).allowed ? "bypassPermissions" : "default"),
+    claudePermissionMode(allowChanges),
     "--allowedTools",
-    allowedMcpTools,
+    ruleNames(checksOn ? RUN_PHANTOM_MCP_TOOLS.withChecks : ["*"]).join(","),
     // Claude Code (checked 2.1.281-2.1.283) offers AskUserQuestion in print
     // mode only when a permission prompt tool is set, and exits on the first
     // tool call if no connected MCP server serves it (buildMcpConfig enables
@@ -91,7 +93,8 @@ export function buildClaudeArgs(input: ClaudeCliChatInput): string[] {
     "--permission-prompt-tool",
     `mcp__runphantom__${PERMISSION_PROMPT_TOOL}`,
     "--disallowedTools",
-    "EnterPlanMode,ExitPlanMode",
+    // --allowedTools adds to the allow rules in the user's own settings, which may name all Run Phantom tools. A deny rule wins over both.
+    ["EnterPlanMode", "ExitPlanMode", ...(checksOn ? ruleNames(RUN_PHANTOM_MCP_TOOLS.withSwitch) : [])].join(","),
     "--settings",
     JSON.stringify(askUserQuestionHookSettings(input.backendUrl)),
     "--append-system-prompt",
@@ -188,6 +191,7 @@ function directReplySystemPrompt(input: ClaudeCliChatInput): string {
   return runPhantomSidepanelPrompt({
     provider: "claude",
     localMcpName: "runphantom",
+    allowChanges: input.allowChanges,
     runId: input.runId,
   });
 }
