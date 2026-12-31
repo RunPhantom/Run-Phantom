@@ -45,6 +45,16 @@ describe.serial("secret store filesystem security", () => {
     }
   });
 
+  test("does not repeat what a damaged store holds", () => {
+    const storePath = path.join(temporaryRoot(), "secrets.json");
+    process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV] = storePath;
+    fs.writeFileSync(storePath, '{"gemini": AIzaInventedKeyWithoutQuotes}', { mode: 0o600 });
+    let message = "";
+    try { getStoredSecret("gemini"); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain(`${storePath} is not valid JSON`);
+    expect(message).not.toContain("AIza");
+  });
+
   test("rejects a symlinked store directory", () => {
     const root = temporaryRoot();
     const target = path.join(root, "target");
