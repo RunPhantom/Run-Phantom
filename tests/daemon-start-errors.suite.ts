@@ -288,7 +288,7 @@ test("a failed start drops a record whose pid now belongs to another program", a
   writeFileSync(database(), "not a database ".repeat(100));
   expect((await run(["start"], { RUNPHANTOM_PORT: String(await freePort()) })).status).toBe(1);
   expect(recorded()).toEqual([null, null]);
-  expect((await run(["stop"], {})).stdout).toContain("not running");
+  expect((await run(["stop"], { RUNPHANTOM_PORT: String(await freePort()) })).stdout).toContain("not running");
   expect(alive(unrelated.pid)).toBe(true);
 }, TEST_TIMEOUT_MS);
 
@@ -328,7 +328,7 @@ for (const [name, args, sign] of [["does not run the daemon command", [], false]
     mkdirSync(path.join(path.dirname(state("pid")), "daemons"), { mode: 0o700 });
     writeFileSync(path.join(path.dirname(state("pid")), "daemons", `${unrelated.pid}.json`), JSON.stringify({ identity: "an earlier process", port: 1 }));
   }
-  const stopped = await run(["stop"], {});
+  const stopped = await run(["stop"], { RUNPHANTOM_PORT: String(await freePort()) });
   expect(alive(unrelated.pid)).toBe(true);
   expect(stopped).toMatchObject({ status: 0, stderr: "" }); expect(stopped.stdout).toContain(`not running (stale pid ${unrelated.pid})`);
   expect(recorded()).toEqual([null, null]);
@@ -509,6 +509,24 @@ test("stop and reset reach a foreground daemon that started after its port file,
   }
 }, TEST_TIMEOUT_MS);
 
+test("stop finds the foreground daemon that status finds, also when no file names its port", async () => {
+  const env = { RUNPHANTOM_PORT: String(await freePort()) }, daemon = cli(["serve"], env);
+  await until(() => healthyPid(Number(env.RUNPHANTOM_PORT))); await signed(daemon.pid);
+  expect(recorded()).toEqual([null, null]);
+  expect((await run(["status"], env)).stdout).toContain("no pid file");
+  expect((await run(["stop"], env)).stdout).toBe(`Run Phantom stopped (pid ${daemon.pid})\n`);
+  expect(alive(daemon.pid)).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+test("stop leaves the daemon of another profile alone, and does not say that nothing is running", async () => {
+  const other = path.join(profile, "other"), env = { RUNPHANTOM_PORT: String(await freePort()) };
+  mkdirSync(other);
+  const daemon = cli(["serve"], { ...env, HOME: other, USERPROFILE: other, RUNPHANTOM_DB_PATH: database("other.db") });
+  await until(() => healthyPid(Number(env.RUNPHANTOM_PORT)));
+  expect(await run(["stop"], env)).toEqual({ status: 0, stdout: "", stderr: `Nothing was signalled: something answers on :${env.RUNPHANTOM_PORT}, but it could not be confirmed as this profile's daemon. If it is Run Phantom, press Ctrl+C in its terminal.\n` });
+  expect(alive(daemon.pid)).toBe(true);
+}, TEST_TIMEOUT_MS);
+
 test("start clears a dead pid when it finds a running daemon, so stop can reach it", async () => {
   const port = await freePort(), daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port) });
   await until(() => healthyPid(port)); await signed(daemon.pid);
@@ -531,7 +549,7 @@ test("stop ignores another kind of service on the recorded port", async () => {
   const service = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("hello") });
   try {
     await recordDead(service.port!);
-    const stopped = await run(["stop"], {});
+    const stopped = await run(["stop"], { RUNPHANTOM_PORT: String(await freePort()) });
     expect(stopped).toMatchObject({ status: 0, stderr: "" });
     expect(recorded()).toEqual([null, null]);
   } finally { await service.stop(true); }

@@ -292,6 +292,11 @@ async function cmdStop(foundPort?: number): Promise<number> {
     // The login service runs a daemon that no file names, so look again once it has stopped.
     startup = stopRunPhantomStartup();
     if (found.doubt) found = await findRecordedDaemon(STATE_DIR, foundPort);
+    else if (!startup.ok || startup.skipped) {
+      // `serve` leaves no file that names its port, so look where `status` looks. No usable port means nothing of ours to stop.
+      const selection = await selectConfiguredRunPhantomPort().catch(() => null);
+      if (selection?.alreadyRunning) found = await findRecordedDaemon(STATE_DIR, selection.port);
+    }
   }
   const { pid, doubt, strayPid } = found;
   if (!pid && startup?.ok && !startup.skipped) console.log(startup.message);
@@ -304,7 +309,7 @@ async function cmdStop(foundPort?: number): Promise<number> {
     if (!(startup?.ok && !startup.skipped) && (stale || !doubt)) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
     if (doubt) {
       // Both files stay, so that running `stop` again reaches the same answer.
-      console.error(`Nothing was signalled: ${doubt}. If it is Run Phantom, press Ctrl+C in its terminal; otherwise delete ${PORT_PATH}.`);
+      console.error(`Nothing was signalled: ${doubt}. If it is Run Phantom, press Ctrl+C in its terminal${fs.existsSync(PORT_PATH) ? `; otherwise delete ${PORT_PATH}` : ""}.`);
       return 0;
     }
     try { fs.unlinkSync(PID_PATH); } catch {}
