@@ -195,7 +195,8 @@ describe("snippets run as written", () => {
 
 describe("one-paste setup", () => {
   test("the README shows the same text as the app", () => {
-    expect(readFileSync(path.join(import.meta.dir, "../README.md"), "utf8")).toContain(`\`\`\`text\n${setupPrompt()}\n\`\`\``);
+    // Git gives the file Windows line ends on Windows.
+    expect(readFileSync(path.join(import.meta.dir, "../README.md"), "utf8").replaceAll("\r\n", "\n")).toContain(`\`\`\`text\n${setupPrompt()}\n\`\`\``);
   });
 
   test("a running service is used and never installed again", () => {
