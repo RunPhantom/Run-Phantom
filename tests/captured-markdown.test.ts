@@ -26,3 +26,14 @@ test("captured text keeps its links, code and emphasis", () => {
   expect(html).toContain("code</code>");
   expect(html).toContain("docs");
 });
+
+test.each([
+  ["after a closed element", "<div>note</div> The refund was NOT sent", "The refund was NOT sent"],
+  ["inside an element that Markdown splits", "<details>\n<summary>Log</summary>\nThe deploy FAILED with code 7\n\n</details>", "The deploy FAILED with code 7"],
+  ["inside an element that is never closed", "<p>line one<br>line two", "line two"],
+  ["after a comment", "<!-- note --> The refund was NOT sent", "The refund was NOT sent"],
+])("captured text keeps its last words: %s", (_name, text, words) => {
+  const html = render(text);
+  expect(html).toContain(words);
+  expect(html).not.toContain("Formatting is off");
+});
