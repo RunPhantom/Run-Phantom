@@ -8,7 +8,7 @@ import { namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
 import { stopsInside } from "../unfinished-text";
 import { holdsMask } from "../checks/masks";
-import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, onlySaysWhich, sentences, tellsOf, toolWords, words } from "./wording";
+import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isTrial, isWrittenText, SAME_WHEN_REPEATED, onlySaysWhich, sentences, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
 import { CREATES, doneByAnother, isOneStep, maybeDone, onlyShowsAgain, sameFreeText } from "./work";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
@@ -149,7 +149,7 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
   const after = (list: readonly ReviewCall[], failed: ReviewCall) => { let low = 0, high = list.length; while (low < high) { const middle = (low + high) >> 1; if (list[middle].at <= failed.at) low = middle + 1; else high = middle; } return list.slice(low, low + NEXT_CALLS); };
   const recovery = (failed: ReviewCall): "same" | "other" | "found" | null => {
     const same = after(workedByName.get(failed.name) ?? [], failed);
-    if (isRunner(failed.name)) return same.some(call => effectOf(failed.name, failed.args) !== "write" || effectOf(call.name, call.args) !== "read") ? "same" : null;
+    if (isRunner(failed.name) || isTrial(failed.name)) return same.some(call => effectOf(failed.name, failed.args) !== "write" || effectOf(call.name, call.args) !== "read") ? "same" : null;
     if (effectOf(failed.name, failed.args) !== "write") return same.length ? "same" : after(lookups, failed).some(call => related(failed, call)) ? "other" : null;
     return same.some(call => !failed.argsKnown || !call.argsKnown || sameWork(failed.args, call.args) || sameFreeText(failed.args, call.args)) ? "same" : after(changes, failed).some(call => call.name !== failed.name && doneByAnother(failed, call)) ? "other" : after(lookups, failed).some(call => maybeDone(failed, call, known, said)) ? "found" : null;
   };
@@ -183,7 +183,8 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
     }
   }
   for (const call of calls) {
-    if (call.partial) {
+    // A call that failed as a whole is named above.
+    if (call.partial && call.failure === null) {
       const { failed, of, message } = call.partial, tool = toolWords(call.name), admits = reply?.trim() && !foreign ? tellsCounts(reply, failed, of) ? "yes" : admitsFailure(reply, message ?? "", tool, request) : "no";
       const all = spoken.some(sentence => /\b(?:all|every|both|each)\b/i.test(sentence) && claimsSuccess(sentence, tool)), level: FindingLevel = foreign || admits !== "no" && !all ? "note" : "problem";
       drafts.push({ area: "tools", level, title: `${shown(call.name)} failed for ${failed} of ${of ?? "several"} items`, detail: level === "note" ? admits === "yes" ? "The reply does mention a problem." : "Read the reply to see whether it says so." : reply?.trim() ? "The reply does not say that some of the work was not done." : "There is no reply that explains it.",

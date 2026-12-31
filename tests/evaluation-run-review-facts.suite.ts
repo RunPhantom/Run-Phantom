@@ -492,6 +492,18 @@ describe("what a tool answered", () => {
     expect(problems(review({ steps: [failed, { tool: "get_exchange_rate", args: { from: "EUR" }, result: { rate: 1.08 } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed and the reply does not say so"]);
     expect(notes(review({ id: "same", steps: [failed, { tool: "get_forecast", args: { place: "Oslo" }, result: { sky: "sunny" } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed, and another tool found an answer"]);
   });
+  test("reading a file does not make up for tests that failed", () => {
+    const steps = [{ tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "2 passed, 1 failed", error: "exit code 1" }, { tool: "read_file", args: { path: "src/auth.ts" }, result: "export const ttl = 3600;" }];
+    expect(problems(review({ steps, reply: "The change is ready to merge." }))).toEqual(["run_tests failed and the reply does not say so"]);
+    const told = review({ id: "told", steps, reply: "One test failed: the session does not expire." });
+    expect(told.findings.map(finding => [finding.level, finding.title, finding.detail])).toEqual([["note", "run_tests failed", "It never succeeded in this run. The reply does mention a problem."]]);
+    expect(notes(review({ id: "again", steps: [...steps, { tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "3 passed" }], reply: "The change is ready to merge." }))).toEqual(["run_tests failed and then worked"]);
+  });
+  test("a line number after a file name is no value that a tool must have given", () => {
+    const steps = [{ tool: "read_file", args: { path: "src/session.ts" }, result: "export const ttl = 3600;" }], claims = (id: string, reply: string) => review({ id, user: "Where is the limit set?", steps, reply }).areas.find(area => area.area === "claims")?.state;
+    expect(claims("place", "It is 3600 seconds, set in src/session.ts:112 and used in src/auth/middleware.ts:47-52.")).toBe("clear");
+    expect(claims("value", "It is 3600 seconds, and 112 sessions use it.")).toBe("notChecked");
+  });
   test("setting a state twice is harmless unless each call says that it did something new", () => {
     const move = (reference: string) => ({ tool: "move_lesson", args: { lesson_id: "LS-2928", room: "W213" }, result: { change_reference: reference } });
     expect(notes(review({ steps: [move("TC-1"), move("TC-1")], reply: "It has moved to W213." }))).toEqual(["move_lesson ran 2 times with the same input"]);

@@ -34,6 +34,8 @@ export function readFigures(text: string): Figure[] {
       return item ? " ".repeat(String(parts[0]).length) : String(parts[0]);
     });
   };
+  // `session.ts:112` is a place in a file and no value to compare.
+  left = left.replace(/(?<=\w\.[A-Za-z]\w{0,9}):\d+(?:[:-]\d+)*/g, all => " ".repeat(all.length));
   const day = (year: string | undefined, month: number, date: string) => ({ year: year ? Number(year.length === 2 ? `20${year}` : year) : null, month, day: Number(date) });
   const real = (item: { month: number; day: number }) => item.month >= 1 && item.month <= 12 && item.day >= 1 && item.day <= 31;
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;

@@ -53,6 +53,7 @@ interface DemoFixture {
   liveEvents: DemoLiveEvent[];
 }
 
+const TRIAGE_REPLY = "Routing to billing-team. This looks like the expected Pro export limit rather than an engineering bug: the account is capped at 30s, the failed export timed out exactly there, and the user is eligible for Team. I opened sup-1842 with the account context and suggested the upgrade path.";
 const TRIAGE_AGENT: DemoFixture = {
   slug: "triage",
   name: "Customer support triage",
@@ -68,7 +69,7 @@ const TRIAGE_AGENT: DemoFixture = {
       endOffsetMs: 5200,
       status: "OK",
       inputPayload: "User reports their export keeps timing out at 30s. Plan account: Pro. Last login: 2h ago.",
-      outputPayload: "Routed to billing-team with a prepared upgrade note and ticket sup-1842. Reason: the 30s timeout matches the Pro export limit; the account is eligible for Team.",
+      outputPayload: TRIAGE_REPLY,
     },
     {
       id: "llm-1",
@@ -129,7 +130,7 @@ const TRIAGE_AGENT: DemoFixture = {
           { role: "tool", content: JSON.stringify({ exportKind: "csv", observedTimeoutSeconds: 30, planLimitSeconds: 30 }) },
           { role: "tool", content: JSON.stringify({ ticketId: "sup-1842", queue: "billing-team", priority: "normal" }) },
         ],
-        responseText: "Routing to billing-team. This looks like the expected Pro export limit rather than an engineering bug: the account is capped at 30s, the failed export timed out exactly there, and the user is eligible for Team. I opened sup-1842 with the account context and suggested the upgrade path.",
+        responseText: TRIAGE_REPLY,
         inputTokens: 704,
         outputTokens: 168,
       }),
@@ -173,12 +174,7 @@ const TRIAGE_AGENT: DemoFixture = {
     toolStartEvent("tool-3", "create_triage_ticket", { queue: "billing-team", userId: "user_07h2" }, 1890),
     toolResultEvent("tool-3", '{"ticketId":"sup-1842","queue":"billing-team"}', 2270),
     ...reasoningDeltaStream("llm-2", "The observed timeout exactly matches the plan cap. This should not page engineering; billing can resolve it with upgrade context.", 2350, 2900),
-    ...textDeltaStream(
-      "llm-2",
-      "Routing to billing-team. This looks like the expected Pro export limit rather than an engineering bug: the account is capped at 30s, the failed export timed out exactly there, and the user is eligible for Team.",
-      3000,
-      5120,
-    ),
+    ...textDeltaStream("llm-2", TRIAGE_REPLY, 3000, 5120),
   ],
 };
 
@@ -200,6 +196,7 @@ diff --git a/src/auth/session.ts b/src/auth/session.ts
 +  return { ...session, ...renewed };
  }`;
 
+const CODE_REVIEW_REPLY = "Found 2 blockers in PR #842:\n\n1. **Session expiry not reset on token refresh** (src/auth/session.ts:112). The existing test catches this — it's failing right now. `refresh()` returns a new token but leaves the old `expiresAt`. Fix: set `expiresAt = now + SESSION_TTL` inside refresh().\n\n2. **Missing CSRF check on /logout** (src/auth/middleware.ts:47). The middleware exempts /logout from the CSRF check, which means an attacker can force-logout any logged-in user via a cross-site form post. Remove the exemption.\n\nNit: extract the magic 3600 in session.ts:14 to a named constant `SESSION_TTL_SECONDS`.";
 const CODE_REVIEW: DemoFixture = {
   slug: "review",
   name: "Code review agent",
@@ -215,7 +212,7 @@ const CODE_REVIEW: DemoFixture = {
       endOffsetMs: 6200,
       status: "OK",
       inputPayload: "Review PR #842: refactor auth middleware. 6 files changed, +124/-87.",
-      outputPayload: "Found 2 blockers: missing CSRF check on /logout (line 47), session expiry not reset on token refresh (line 112). 1 nit: extract magic number 3600 to SESSION_TTL_SECONDS.",
+      outputPayload: CODE_REVIEW_REPLY,
     },
     {
       id: "llm-1",
@@ -292,7 +289,7 @@ const CODE_REVIEW: DemoFixture = {
           { role: "tool", content: "src/auth/session.ts lines 96-122 show refresh() returning a new token without updating expiresAt." },
           { role: "tool", content: "src/auth/middleware.ts line 47 exempts /logout from csrf.verify(req)." },
         ],
-        responseText: "Found 2 blockers in PR #842:\n\n1. **Session expiry not reset on token refresh** (src/auth/session.ts:112). The existing test catches this — it's failing right now. `refresh()` returns a new token but leaves the old `expiresAt`. Fix: set `expiresAt = now + SESSION_TTL` inside refresh().\n\n2. **Missing CSRF check on /logout** (src/auth/middleware.ts:47). The middleware exempts /logout from the CSRF check, which means an attacker can force-logout any logged-in user via a cross-site form post. Remove the exemption.\n\nNit: extract the magic 3600 in session.ts:14 to a named constant `SESSION_TTL_SECONDS`.",
+        responseText: CODE_REVIEW_REPLY,
         inputTokens: 3096,
         outputTokens: 286,
       }),
@@ -355,15 +352,11 @@ const CODE_REVIEW: DemoFixture = {
     toolStartEvent("tool-4", "read_file", { path: "src/auth/middleware.ts", range: "40-52" }, 3510),
     toolResultEvent("tool-4", "logout skips csrf.verify(req)", 3890),
     ...reasoningDeltaStream("llm-2", "There are two separate blockers: a correctness regression caught by tests and a CSRF exemption that can be exploited cross-site.", 4000, 4500),
-    ...textDeltaStream(
-      "llm-2",
-      "Found 2 blockers in PR #842. The session expiry bug is caught by the existing test (currently failing). The CSRF exemption on /logout is exploitable via cross-site form post.",
-      4600,
-      6160,
-    ),
+    ...textDeltaStream("llm-2", CODE_REVIEW_REPLY, 4600, 6160),
   ],
 };
 
+const RESEARCH_REPLY = "Three independent tests put the real range at 68 to 74 km:\n\n• **Velotest:** 71 km with two children and 20 kg of shopping, on a hilly loop.\n• **Cargo Bike Weekly:** 68 km on average over four weeks, with one child.\n• **Family Bikes:** 74 km in a comparison of ten bikes.\n\nThe maker promises 110 km. No test came close to that with a load, so plan with about 70 km.";
 const RESEARCH_AGENT: DemoFixture = {
   slug: "research",
   name: "Research assistant",
@@ -378,8 +371,8 @@ const RESEARCH_AGENT: DemoFixture = {
       startOffsetMs: 0,
       endOffsetMs: 7600,
       status: "OK",
-      inputPayload: "What's the current state of Apple's M5 chip rumors? I want sources from the last 30 days.",
-      outputPayload: "Three credible sources from Apr–May 2026 point to M5 launching at WWDC 2026 (June). TSMC's 2nm N2 process, ~15% perf bump over M4, focused on on-device LLM workloads (Neural Engine doubled). Sources: Bloomberg (May 3), MacRumors (Apr 28), and DigiTimes (May 1).",
+      inputPayload: "How far does the Norrland E3 cargo bike really get on one charge? I want three independent tests.",
+      outputPayload: RESEARCH_REPLY,
     },
     {
       id: "llm-1",
@@ -396,10 +389,10 @@ const RESEARCH_AGENT: DemoFixture = {
       attributes: aiSdkLlmAttrs({
         model: "claude-sonnet-5-5",
         messages: [
-          { role: "system", content: "You research questions using the available tools. Always cite sources and prefer the last 30 days." },
-          { role: "user", content: "What's the current state of Apple's M5 chip rumors? I want sources from the last 30 days." },
+          { role: "system", content: "You research questions using the available tools. Always name your sources and say how they measured." },
+          { role: "user", content: "How far does the Norrland E3 cargo bike really get on one charge? I want three independent tests." },
         ],
-        responseText: "I'll search for recent Apple M5 chip coverage, filtered to the last 30 days.",
+        responseText: "I'll search for range tests of the Norrland E3.",
         inputTokens: 320,
         outputTokens: 64,
       }),
@@ -414,12 +407,12 @@ const RESEARCH_AGENT: DemoFixture = {
       status: "OK",
       attributes: aiSdkToolAttrs({
         name: "web_search",
-        args: { query: "Apple M5 chip rumors", recency_days: 30 },
+        args: { query: "Norrland E3 cargo bike range test", limit: 5 },
         result: {
           results: [
-            { title: "Apple's M5 chip will lean hard into on-device AI, Bloomberg reports", url: "bloomberg.com/...", date: "2026-05-03", snippet: "TSMC 2nm N2..." },
-            { title: "M5 specs leak: doubled Neural Engine, modest CPU gains", url: "macrumors.com/...", date: "2026-04-28", snippet: "..." },
-            { title: "DigiTimes: M5 production ramp on track for June launch", url: "digitimes.com/...", date: "2026-05-01", snippet: "..." },
+            { title: "Norrland E3 tested with two children on board", url: "https://velotest.example/norrland-e3", snippet: "71 km on our hilly loop before the battery was empty." },
+            { title: "Four weeks with the Norrland E3", url: "https://cargobikeweekly.example/norrland-e3", snippet: "We charged it every 68 km on average." },
+            { title: "The range of ten cargo bikes compared", url: "https://familybikes.example/range", snippet: "Norrland E3: 74 km." },
           ],
         },
       }),
@@ -439,7 +432,7 @@ const RESEARCH_AGENT: DemoFixture = {
       attributes: aiSdkLlmAttrs({
         model: "claude-sonnet-5-5",
         messages: [{ role: "user", content: "(continued, with search results)" }],
-        responseText: "The Bloomberg piece looks most authoritative. Let me fetch the full article for the specifics on perf claims.",
+        responseText: "Velotest describes its loop and its load. Let me read the full test, then a second one.",
         inputTokens: 612,
         outputTokens: 78,
       }),
@@ -454,8 +447,8 @@ const RESEARCH_AGENT: DemoFixture = {
       status: "OK",
       attributes: aiSdkToolAttrs({
         name: "fetch_url",
-        args: { url: "bloomberg.com/news/apple-m5-on-device-ai" },
-        result: { title: "Apple's M5 chip will lean hard into on-device AI", excerpt: "Apple's next-generation M5 chip, expected to debut at WWDC in June, will focus heavily on on-device AI workloads, according to people familiar with the matter. The chip uses TSMC's 2nm N2 process and roughly doubles the Neural Engine performance of the M4 while delivering modest 15% CPU gains.", word_count: 842 },
+        args: { url: "https://velotest.example/norrland-e3" },
+        result: { title: "Norrland E3 tested with two children on board", excerpt: "With two children and 20 kg of shopping, the E3 covered 71 km on our hilly loop before the battery was empty. The maker promises 110 km.", word_count: 930 },
       }),
     },
     {
@@ -472,8 +465,8 @@ const RESEARCH_AGENT: DemoFixture = {
       outputTokens: 246,
       attributes: aiSdkLlmAttrs({
         model: "claude-sonnet-5-5",
-        messages: [{ role: "user", content: "(continued, with Bloomberg and MacRumors fetched, source dates checked)" }],
-        responseText: "Three credible sources from Apr–May 2026 converge on the M5 story:\n\n• **Bloomberg (May 3):** M5 debuts at WWDC 2026 (June). TSMC 2nm N2 process. Neural Engine roughly doubled to push on-device LLM workloads. CPU gains modest (~15% over M4).\n• **MacRumors (Apr 28):** Independent supply-chain leak corroborates doubled Neural Engine and modest CPU bump.\n• **DigiTimes (May 1):** Production ramp on schedule for June launch.\n\nConvergent signal across three independent sources, including a Bloomberg report with a strong track record on Apple silicon rumors. High confidence on the WWDC June timing and on-device-AI focus; medium confidence on exact perf numbers (these are still pre-announcement leaks).",
+        messages: [{ role: "user", content: "(continued, with two tests read and three sources compared)" }],
+        responseText: RESEARCH_REPLY,
         inputTokens: 1812,
         outputTokens: 246,
       }),
@@ -488,45 +481,40 @@ const RESEARCH_AGENT: DemoFixture = {
       status: "OK",
       attributes: aiSdkToolAttrs({
         name: "fetch_url",
-        args: { url: "macrumors.com/2026/04/28/m5-neural-engine-leak" },
-        result: { title: "M5 specs leak: doubled Neural Engine, modest CPU gains", date: "2026-04-28", excerpt: "Supply-chain sources point to a doubled Neural Engine and a modest CPU bump over M4.", word_count: 516 },
+        args: { url: "https://cargobikeweekly.example/norrland-e3" },
+        result: { title: "Four weeks with the Norrland E3", excerpt: "Over four weeks we charged it every 68 km on average, with one child and many stops.", word_count: 516 },
       }),
     },
     {
       id: "tool-4",
       parentId: "root",
-      name: "cross_check_source_dates",
+      name: "compare_sources",
       spanType: "TOOL_CALL",
       startOffsetMs: 4240,
       endOffsetMs: 4620,
       status: "OK",
       attributes: aiSdkToolAttrs({
-        name: "cross_check_source_dates",
-        args: { urls: ["bloomberg.com/...", "macrumors.com/...", "digitimes.com/..."], maxAgeDays: 30 },
-        result: { allWithinWindow: true, newest: "2026-05-03", oldest: "2026-04-28", independentSources: 3 },
+        name: "compare_sources",
+        args: { urls: ["https://velotest.example/norrland-e3", "https://cargobikeweekly.example/norrland-e3", "https://familybikes.example/range"], value: "range in km" },
+        result: { independentSources: 3, lowest: 68, highest: 74 },
       }),
     },
   ],
   liveEvents: [
-    ...reasoningDeltaStream("llm-1", "The user asked for current rumors, so prioritize recent sources and then cross-check whether the claims are independent.", 50, 360),
-    ...textDeltaStream("llm-1", "I'll search for recent Apple M5 chip coverage, filtered to the last 30 days.", 420, 960),
-    toolStartEvent("tool-1", "web_search", { query: "Apple M5 chip rumors", recency_days: 30 }, 1030),
+    ...reasoningDeltaStream("llm-1", "The user wants measured numbers, so look for tests and leave out what the maker says.", 50, 360),
+    ...textDeltaStream("llm-1", "I'll search for range tests of the Norrland E3.", 420, 960),
+    toolStartEvent("tool-1", "web_search", { query: "Norrland E3 cargo bike range test", limit: 5 }, 1030),
     toolResultEvent("tool-1", "3 results", 1810),
-    ...reasoningDeltaStream("llm-2", "Bloomberg is the strongest primary signal, but one source is not enough for a rumor summary. Fetch it, then verify with another outlet.", 1850, 2200),
-    ...textDeltaStream("llm-2", "The Bloomberg piece looks most authoritative. Let me fetch the full article for the specifics on perf claims.", 2250, 2660),
-    toolStartEvent("tool-2", "fetch_url", { url: "bloomberg.com/news/apple-m5-on-device-ai" }, 2730),
-    toolResultEvent("tool-2", "842 words", 3530),
-    toolStartEvent("tool-3", "fetch_url", { url: "macrumors.com/2026/04/28/m5-neural-engine-leak" }, 3590),
+    ...reasoningDeltaStream("llm-2", "One test is not enough. Read the one that explains how it measured, then a long one.", 1850, 2200),
+    ...textDeltaStream("llm-2", "Velotest describes its loop and its load. Let me read the full test, then a second one.", 2250, 2660),
+    toolStartEvent("tool-2", "fetch_url", { url: "https://velotest.example/norrland-e3" }, 2730),
+    toolResultEvent("tool-2", "930 words", 3530),
+    toolStartEvent("tool-3", "fetch_url", { url: "https://cargobikeweekly.example/norrland-e3" }, 3590),
     toolResultEvent("tool-3", "516 words", 4190),
-    toolStartEvent("tool-4", "cross_check_source_dates", { maxAgeDays: 30, sourceCount: 3 }, 4250),
-    toolResultEvent("tool-4", "3 independent sources in window", 4610),
-    ...reasoningDeltaStream("llm-3", "All cited items are inside the requested window. Separate high-confidence convergence from exact performance numbers, which are still pre-announcement leaks.", 4720, 5550),
-    ...textDeltaStream(
-      "llm-3",
-      "Three credible sources from Apr–May 2026 converge on the M5 story: Bloomberg (May 3) — M5 at WWDC June, TSMC 2nm, doubled Neural Engine. MacRumors (Apr 28) corroborates. DigiTimes (May 1) confirms production ramp on schedule.",
-      5650,
-      7560,
-    ),
+    toolStartEvent("tool-4", "compare_sources", { value: "range in km", sourceCount: 3 }, 4250),
+    toolResultEvent("tool-4", "3 independent sources, 68 to 74 km", 4610),
+    ...reasoningDeltaStream("llm-3", "The three tests agree within 6 km although their loads differ. Say how each one measured, and that the promise of the maker is far off.", 4720, 5550),
+    ...textDeltaStream("llm-3", RESEARCH_REPLY, 5650, 7560),
   ],
 };
 

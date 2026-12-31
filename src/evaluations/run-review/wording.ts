@@ -39,6 +39,12 @@ export function isRunner(name: string): boolean {
   const all = words(name);
   return all.length === 1 && SHELLS.has(all[0]) || all.some(word => RUNS.has(word)) && all.some(word => RUN_THINGS.has(singular(word)));
 }
+const RUN_FIRST = new Set(["run", "rerun", "execute", "exec"]), TRIALS = new Set("test build lint suite spec typecheck benchmark".split(" "));
+/** `run_tests` tells whether the work is good. When it fails, a file that is read afterwards does not make up for it. */
+export function isTrial(name: string): boolean {
+  const all = words(name).map(singular);
+  return (all.length === 1 || RUN_FIRST.has(all[0])) && all.some(word => TRIALS.has(word));
+}
 const READ_COMMAND = /^\s*(?:\w+=\S* )*(?:cat|ls|head|tail|grep|egrep|rg|find|wc|pwd|cd|test|which|tree|stat|file|du|df|ps|date|whoami|git (?:status|diff|log|show|branch|blame|ls-files|rev-parse)|Get-Content|Get-ChildItem)\b/, CHANGES_FILES = />(?!&)|\s-(?:delete|exec)\b/;
 /** Only a single insert surely does more when it runs twice. Anything unclear stays unknown. */
 function effectOfText(args: unknown): ToolWords["effect"] {

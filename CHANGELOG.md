@@ -351,6 +351,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **A failed test run stays a failure.** **Review run** said that a later look at
+  a file made up for a failed test run, build or lint. Now only the same tool
+  does, a reply that hides such a failure is reported, and it is named only once.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

@@ -7,7 +7,7 @@ type GhostStatus = "ok" | "errors" | "failed" | "running";
 /** Illustrative rows for the labelled ghost only; never shown as data. */
 const GHOST_ROWS: readonly { name: string; status: GhostStatus; input: string; model: string; duration: string; tokens: string; cost: string; age: string }[] = [
   { name: "code_review_agent", status: "ok", input: "Review PR #842: refactor auth middleware", model: "claude-sonnet-5-5", duration: "6.2s", tokens: "14.2K", cost: "$0.021", age: "2m" },
-  { name: "research_agent", status: "running", input: "Current state of M5 chip rumours, last 30 days", model: "gpt-5-mini", duration: "—", tokens: "3.1K", cost: "$0.004", age: "3m" },
+  { name: "research_agent", status: "running", input: "How far does the Norrland E3 cargo bike get on one charge?", model: "gpt-5-mini", duration: "—", tokens: "3.1K", cost: "$0.004", age: "3m" },
   { name: "triage_agent", status: "errors", input: "Export keeps timing out at 30s", model: "claude-haiku-4-5", duration: "5.2s", tokens: "8.8K", cost: "$0.007", age: "6m" },
   { name: "support_bot", status: "failed", input: "Refund order A1005, damaged on arrival", model: "gpt-5-nano", duration: "1.9s", tokens: "2.4K", cost: "$0.001", age: "9m" },
   { name: "planner", status: "ok", input: "Plan the migration to the new billing API", model: "gemini-3.8-flash", duration: "3.4s", tokens: "6.0K", cost: "$0.003", age: "14m" },
