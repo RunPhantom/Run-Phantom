@@ -1,23 +1,111 @@
-# Semantic observations in Run Phantom
+# Compare what a page shows before and after a change
 
-Pair a local application with the current browser SDK, then open **Verification → Semantic snapshots**. Give each observation a name and capture it before or after a change. Choose two saved observations to compare. Run Phantom shows represented additions, removals, matches and order changes; duplicates are counted separately.
+A snapshot lists the buttons, links, headings, fields and similar parts that a
+page shows at one moment. Take one before a change and one after it, for example
+when a coding agent has reworked a form, and see what was added and what is
+gone. A comparison never passes or fails. To test one thing that has to happen,
+use a [check](../src/verification/README.md#check-an-action).
 
-These are SDK-reported observations with partial ARIA names. Differences do not establish which action caused them. “No observed semantic changes in the captured scope” describes the captured visible population, including its disclosed limitations. It does not establish that the entire application or business result is unchanged. Snapshots and comparisons create no verification verdicts.
+## Take and compare snapshots
 
-The projected tree records the nearest retained semantic ancestor and explicit observed open-shadow or same-origin-frame boundaries. Ordinary wrappers can be omitted without inventing a parent from traversal depth. Hidden/private subtrees and form values are excluded. Closed shadow roots are unobservable; inaccessible frames, privacy loss and capture limits are disclosed. Partial text and uncertain boundary ownership are excluded from definite matches.
+1. [Connect your app](../src/verification/README.md#connect-an-application). In
+   **Verification**, go to **Snapshots**.
+2. Enter a **Snapshot name**, such as "Before the change", and choose
+   **Capture snapshot**. The page lists what it holds and selects it as
+   **Before snapshot**.
+3. Change your app or use it.
+4. Enter another name and choose **Capture snapshot** again. This one becomes
+   the **After snapshot**.
+5. Choose **Compare snapshots**.
 
-The current SDK negotiates protocol version 5 and the `semantic-tree` capability. Existing versions 1–4 keep their original capability contracts. Consumers can disable tree capture with `semanticSnapshots: false`; the capability is omitted and capture does not traverse the page. Disabling tree capture leaves separately enabled semantic references and optional source provenance available.
+Snapshots are saved, so you can reload the page, restart Run Phantom or pair the
+app again in between. You can compare any two of the same address and port. If
+you opened **Verification** from an agent run, the lists show only the snapshots
+of that run.
 
-```ts
-const connection = connect({ url, sessionId, token, semanticSnapshots: false });
-```
+## Read the comparison
 
-Saved observations remain available after the target disconnects or the daemon restarts. Content digests describe represented content, not a DOM object. Saved indexes/digests never become live handles, cannot target `ref-click` or `ref-fill`, and do not consume or refresh the runtime's live-reference allowance. A document generation is page-reported provenance; the connection generation records the daemon's owned capture turn. Capture refuses a disconnected, replaced or malformed response instead of saving an empty success.
+| What you see | What it means |
+| --- | --- |
+| **+ Insert** | Only the second snapshot has this element |
+| **− Remove** | Only the first one has it |
+| Both, with the same text apart from the ID in brackets | The element stayed, but it moved, was enabled or disabled, or has another label or test ID |
+| "Represented order changed." | Appears with every change. Without additions and removals, elements have changed places |
+| "No observed semantic changes in the captured scope" | Everything that the two snapshots hold is the same |
+| "Partial or unavailable comparison" | A snapshot is not complete. A change in the missing part is not shown |
+| "incomparable before/after" | Elements that were left out of the comparison: their text or the text of an element around them was cut, their place in the page could not be told, or they are inside one of two frames or components that look the same |
 
-The local database retains at most 100 immutable observations. Each stored payload is at most 32 KiB. Captures retain at most 100 nodes/32 regions, 240 characters per text field and 16 KiB of tree JSON; the existing cumulative transport serializer can bind earlier. At capacity, delete an observation explicitly before capturing or importing. Existing observations are never silently evicted or overwritten. Explicit deletion also permits recovery from a known corrupt immutable record; corrupt records refuse read/export.
+An element with a new text counts as one removal and one addition, together with
+everything inside it. Equal elements are counted one by one, so a second
+"Remove" button is an addition.
 
-Use **Export selected snapshots** for one or two observations, and **Import snapshots** to transfer them. The separate `runphantom-semantic-snapshots/v1` artifact is bounded to 96 KiB and excludes local session/run/record IDs, pairing tokens and connection authority. Import validates the complete artifact, graph, privacy bounds and recomputed digests before one transaction. An invalid second observation or insufficient capacity saves none. Imported records get fresh local IDs and no live session/generation; repeated import creates distinct local records with the same represented content digest. A user-selected local run association is resolved only against the current database.
+## What a snapshot holds
 
-Comparison requires the same exact local origin and name model. Different document generations can be compared but are labeled as different documents. A partial capture retaining no comparable observations gives an unavailable comparison and unknown change counts; it cannot establish absence or unchanged content. A complete empty captured scope remains a distinct observation. The deterministic ordered display uses a bounded LCS; its insert/delete script is separate from the multiset counts. Work, output and partial-coverage limits are explicit. The compact display never changes the hashed or compared population.
+For every visible element with a role, a name or a `data-testid`, a snapshot
+keeps the tag, role, name, label and test ID, whether it is disabled or
+read-only, and the listed element it is in.
 
-Run Phantom is owned and maintained by Divyam Talwar.
+- **Text** comes from buttons, links, headings, list items, table cells,
+  options, menu items, tabs and tooltips. Text in a plain paragraph or box is
+  missing, unless one of these is around it.
+- **Fields** are listed by their label. What is typed into them is never kept.
+- **Hidden elements** are left out, and so is everything inside an element with
+  the attribute `data-runphantom-private`.
+- **Frames** of the same address and open shadow roots are included. Frames of
+  another address and closed shadow roots cannot be read.
+
+**Only the beginning of a longer page is kept.** There is room for about 25 to
+40 elements, in the order of the page. After that you see "Partial capture:
+transport-budget-limit", and a change further down is not noticed. To make room,
+put `data-runphantom-private` on parts that you do not need, such as the
+navigation. **Find a live element** no longer finds them either.
+
+## Pass snapshots on
+
+**Export selected snapshots** saves the one or two that you selected as
+`runphantom-semantic-snapshots.json`. The file holds their names, the address of
+the app, the time and the visible text, but no token and no link to a run. Read
+it before you share it, because Run Phantom hides only passwords and keys that
+it recognises.
+
+**Import snapshots** reads such a file, also without a connected app. If one of
+its snapshots is not valid, none is saved. Importing a file twice makes copies.
+
+## Delete or turn off
+
+Snapshots are kept in the database on this computer. Delete them under
+**Saved observations**. They also go with the agent run that they are linked to.
+
+If your app must never be captured this way, pass `semanticSnapshots: false` to
+[`connect`](../src/verification/README.md#options-of-connect).
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Saved snapshots | 100. Then delete one first, because none is removed for you |
+| Text of an element | 240 characters. Longer text is cut, and this element and what is inside it are not compared |
+| Page | 10,000 nodes, 64 levels deep, 31 frames and shadow roots |
+| Export or import | 2 snapshots and 96 KiB |
+| Comparison | 200 rows |
+
+## Reasons for a partial capture
+
+| Reason | What it means |
+| --- | --- |
+| `transport-budget-limit` | The page has more elements than a snapshot can hold |
+| `inaccessible-frame` | A frame of another address was not read |
+| `summary-truncated-or-redacted` | A text was longer than 240 characters or looked like a password or key |
+| `name-limit` | A text was longer than 1,024 characters |
+| `node-limit`, `depth-limit`, `tree-region-limit` | The page is larger than the limits above |
+| `visibility-unavailable`, `role-limit`, `parentage-unavailable` | Single elements could not be read or placed |
+
+## When something does not work
+
+| What you see | What to do |
+| --- | --- |
+| "Snapshot origin or model does not match" | Compare two snapshots of the same address. `localhost` and `127.0.0.1` count as two |
+| "Saved snapshot limit reached; delete a snapshot first" | Delete one under **Saved observations** |
+| "Snapshot evidence contains credentials" | The file holds something that looks like a password or key. Take a new snapshot without it |
+| "Unsupported snapshot transfer format", "Snapshot transfer digest mismatch" | The file is not an export of snapshots, or it was changed |
+| "This runtime has no semantic tree capability" | The app was connected with `semanticSnapshots: false` |

@@ -1,102 +1,264 @@
-# Application verification
+# Check what your web app really did
 
-Run Phantom can inspect an agent's execution and verify what happened in the application it worked on. The Verification workspace connects to a local development page, records runtime evidence, checks declared outcomes, and saves results alongside an optional agent run.
+An agent can say "the order is saved" while the request failed. **Verification**
+looks into your web app while it runs on this computer: at its requests, its
+console, the elements on the page and its state. You say what should have
+happened, and every check ends as **Pass**, **Fail** or **Inconclusive**. You
+can link the result to the agent run it belongs to.
+
+## What you need
+
+- Run Phantom, [installed](../../README.md#install) and running.
+- A web app that you open in a browser on this computer, at `localhost`,
+  `127.0.0.1` or `[::1]`.
+- Access to its code, because you add a few lines to the development version.
+  Without that, use the [trusted browser](../../docs/trusted-browser.md).
 
 ## Connect an application
 
-1. Start Run Phantom using `bun run dev` or your locally built binary.
-2. Open **Verification** in the sidebar. Enter the application's exact local origin, such as `http://localhost:3000`. Optionally link an existing run.
-3. Create the session and copy its setup snippet into the application's development entry point. The snippet imports the SDK from the Run Phantom daemon and supplies the session's temporary connection credential.
-4. Open the application. The workspace shows when its SDK connects.
+1. Open **Verification** in the sidebar. It is one long page, and the links at
+   the top jump to its parts. Some of them appear only after an app is paired.
+2. Under **Pair an application**, enter the address of your app in
+   **App origin**, such as `http://localhost:3000`, without a path. If the
+   checks belong to an agent run, choose it in **Link to run (optional)**.
+3. Tick **Capture response evidence** if a check has to look
+   [inside a response](../../docs/verification-business-evidence.md), and
+   **Also record page performance (no location data)** for
+   [layout shifts and slow frames](../../docs/verification-performance.md).
+4. Choose **Pair app**, then **Copy setup**. The token in it is shown only here.
+5. Paste the code where your app starts in development, and load the app. The
+   page then shows **Connected**.
 
-The SDK must run only during local development. Remove the setup code from production builds. Pairing is scoped to the exact application origin; different localhost ports are different origins. Application connection credentials do not authorize Run Phantom's control APIs. Credentials are returned when a session is created and are not included in session lists or saved reports.
-
-The generated SDK is an ES module at `http://localhost:5947/verification/sdk.js` (use your daemon's actual address/port):
+Keep the token out of source control and the code out of production. The copied
+code uses a plain import, so your app does not start while Run Phantom is not
+running. This form always lets it start, and Vite leaves it out of a production
+build. For other build tools, ask for `process.env.NODE_ENV !== "production"`.
 
 ```js
-import { connect } from 'http://localhost:5947/verification/sdk.js';
-
-const verification = connect({
-  url: 'http://localhost:5947',
-  sessionId: 'SESSION_FROM_RUN_PHANTOM',
-  token: 'TEMPORARY_TOKEN_FROM_RUN_PHANTOM',
-});
-
-const unregisterCart = verification.registerStore('cart', () => cartStore.getState());
-// Emit this only after your application has actually saved the order.
-verification.signal('order:saved', { orderId: 'example-order' });
-
-// On development teardown:
-unregisterCart();
-verification.disconnect();
+if (import.meta.env.DEV) {
+  import("http://127.0.0.1:5947/verification/sdk.js")
+    .then(({ connect }) => {
+      const verification = connect({
+        url: "http://127.0.0.1:5947",
+        sessionId: "FROM_THE_COPIED_CODE",
+        token: "FROM_THE_COPIED_CODE",
+      });
+      // Register stores and send signals with `verification`.
+    })
+    .catch(() => console.info("Run Phantom is not running."));
+}
 ```
 
-Keep the session credential out of source control and production bundles. It expires with the local session; restarting the daemon requires pairing again.
+TypeScript cannot read types from an address, so put `// @ts-ignore` above the
+import. If your build tool refuses such an import, put the code into a
+`<script type="module">` of the HTML page.
 
-## Optional React source context
+What to know about the connection:
 
-Source capture is disabled by default. An application can explicitly add `sourceProvenance: { enabled: true, repoRoot: '/your/repository' }` to its development-only `connect` options. The optional root stays in the browser; it permits a captured development filename to become a bounded repository-relative path. Absolute and outside-root filenames are withheld. Omitting the option or setting `enabled: false` performs no source probe and negotiates no source capability.
+- The address must be exactly the one in the browser. `localhost` and
+  `127.0.0.1` count as two addresses, and so do two ports.
+- One tab can be connected at a time. Close other tabs of the app.
+- After a reload the same code connects again. Earlier events are gone.
+- After one hour, or after a restart of Run Phantom, pair the app again.
+- If your dev server swaps code without a reload, call
+  `verification.disconnect()` before the code runs again.
+- If your app sets a Content Security Policy, allow `http://127.0.0.1:5947` in
+  `script-src` and `ws://127.0.0.1:5947` in `connect-src`.
 
-Run Phantom captures at most one SDK-reported observation for the validated control before a click or fill is dispatched, including live semantic references. Real React 18 development metadata can supply a location. React 19 can omit that private metadata, so the [optional Vite source adapter](./build/README.md) can stamp eligible React DOM JSX in development. Missing, unsafe, cyclic, oversized or inaccessible metadata produces explicit unavailability. Private fiber inspection is bounded; it reads own data descriptors, never component hooks, props or state. Reflection can trigger a Proxy trap, which is caught; it does not provide a sandbox against a malicious page.
+## Check an action
 
-The saved check retains only a minimized source observation, its action identity, boundary cursors and connection generation. A synchronous unmount does not erase that context. A full document navigation can retain the old-generation observation in its report while the result stays **Inconclusive**; reconnecting cannot make the old source current. Source locations are SDK-reported context for finding code. They do not establish source authenticity or cause, and cannot change a verification verdict.
+1. Under **Find a live element**, enter the role and name of a button or field,
+   such as `button` and `Save`, and choose **Find element**. Exactly one element
+   has to match. **Find by** also searches by name, label or test ID.
+2. Choose **Click selected element**, or enter a value and choose
+   **Fill selected element**.
+3. Under **Check the outcome**, pick a **Check type**, fill in its fields and
+   choose **Check outcome**. **Add expected outcome** puts up to 10 outcomes in
+   one check, and **Combine outcomes** says whether all of them must pass.
+4. The result appears with its reason and is saved under
+   **Verification reports**.
 
-The optional adapter does not inject the SDK or a connection token. Keep the SDK and its session values behind an application's development gate. For explicitly installed consumers it strips reserved static stamps from eligible production JSX and preserves requested production maps with source contents omitted and bounded relative or anonymous names. Read the adapter guide for excluded files, dynamic-spread limitations and the production debugging tradeoff.
+**Inspect visible elements** lists what can be found. On a small page, with up
+to about 25 elements, you can **Choose** one there. **Exercise the app** clicks
+and fills with a CSS selector instead. Use it when the page holds a frame from
+another site, because then nothing can be selected in the first way.
 
-## Inspect, act and check
+These clicks and entries are made by script, not by a real mouse or keyboard. For
+real input, use the [trusted browser](../../docs/trusted-browser.md).
 
-The SDK observes fetch/XHR metadata, console messages and route changes. It can read DOM snapshots, click a uniquely matching CSS selector, fill an editable input, read explicitly registered stores, and receive application signals. It does not capture request/response bodies or authorization headers. A fetch response records headers becoming available; use an application signal to verify completion of a streamed body.
+A check covers the time since the last action that you started here, and events
+are kept for 60 seconds. So check within a minute. To check something that you
+do by hand, run the action **Snapshot** first, then use your app, then check.
 
-An assertion checks a declared outcome: a network response with the expected status, an application signal, a store value, an element's presence, or the absence/presence of console errors. Combine checks when several consequences must hold.
+| Check type | You enter | It passes when |
+| --- | --- | --- |
+| **Element** | A CSS selector, **Present** or **Absent** | At least one element matches, or none does |
+| **Network response** | A part of the address, the method and the status | A request that began after the action got this status. Without a status, a request that failed passes too |
+| **Console** | **Errors** or **Warnings**, and whether you expect any | At least one was seen, or none |
+| **Application signal** | A name | Your app [sent this signal](#report-what-the-page-does-not-show) |
+| **Registered state** | A [store](#report-what-the-page-does-not-show), a path such as `items.length`, a value and its type | The value is equal. The text `2` is not the number `2` |
+| **Action transition** | A store value or a number of elements, and how it should change | It changed like this while the click ran. Choose the action **Click** and fill in this check before **Run action** |
+| **Business response contract** | See [Response evidence](../../docs/verification-business-evidence.md) | The response holds the expected value |
 
-Every result is one of:
+## Read the result
 
-- **Pass:** the required evidence supports the assertion in the observed interval.
-- **Fail:** the observed behavior contradicts the assertion, or a completed observation did not produce the required outcome.
-- **Inconclusive:** capture or coverage was incomplete, the application disconnected, or the available evidence could not decide the assertion.
-
-Action checks use fresh observation boundaries. A network response retains the action identity from when its request started, so a previous action's delayed response cannot satisfy a newer one. Absence checks wait for a bounded quiet interval with continuous coverage. A pass describes that interval; it cannot establish that an error will never occur later.
-
-To compare an evaluation with a linked app response, follow the [refund example](run-outcomes.md).
-
-## Save and replay flows
-
-A flow stores a sequence of actions and expected outcomes. Replay runs against a connected application of the same origin and produces a durable report. Selectors must still identify the intended elements; Verification does not silently repair a selector that no longer matches.
-
-Live input filling is supported, but **saved flows reject fill steps**. This prevents arbitrary input text from becoming a stored credential. Prepare the application's state before replay, or use application-specific test fixtures and clicks. Fill values are excluded from evidence and reports.
-
-Reports and flows use Run Phantom's existing SQLite database. Pairings and raw recent-event buffers are temporary; reports survive daemon restarts. Each report retains the executed checks, their expected outcomes, observer coverage, observation boundaries and capture-loss facts. Sensitive or oversized expectations are visibly withheld; commands and entered values are not retained in that context. Deleting a flow or disconnecting its app leaves the report readable. A report linked to a run appears with a link back to that run. Deleting the linked run removes its reports, and clearing local data clears verification data as well.
-
-## Use from an AI agent
-
-The existing Run Phantom MCP server includes:
-
-| Tool | Purpose |
+| Result | What it means |
 | --- | --- |
-| `app_session` | List, create or disconnect application sessions |
-| `app_observe` | Read bounded recent evidence and coverage |
-| `app_act` | Inspect the page, click, fill or read a store |
-| `app_assert` | Check a predicate and save its result |
-| `app_flow` | Save, list, replay or delete verification flows |
+| **Pass** | What you expected was seen, and the page was quiet afterwards |
+| **Fail** | The app did something else, or it did not happen within 5 seconds |
+| **Inconclusive** | It cannot be decided. This never counts as a pass |
 
-These complement the existing agent trace tools. `replay_run` still reruns an instrumented agent; `app_flow` replays an application's interaction flow.
+A check is **Inconclusive** when the app was disconnected, when events were lost
+or older than 60 seconds, or when a value was hidden, cut or missing. It also
+happens when the page does not get quiet: Run Phantom waits for 0.3 seconds
+without an open request or a new event.
 
-## Scope and development
+A result covers only the time that was watched. **Absent** and **None observed**
+do not say that nothing happens later. A response counts as soon as its headers
+arrive. If a stream has to be finished, send a signal at its end.
 
-The supported environment is an instrumented local development page. CSS selector actions use synthetic browser events. Verification does not provide trusted native input, cross-origin iframe traversal, desktop shell capture, process snapshots, or a guarantee that all future application behavior is correct. Opt-in React source context remains best effort. Explicit registered stores and application signals provide additional evidence when DOM/network checks are insufficient.
+## Report what the page does not show
 
-The browser SDK is generated from the source in `browser/`; run `bun scripts/build-verification-sdk.ts` after changing it. `bun scripts/build-verification-sdk.ts --check` checks freshness without writing files and runs as part of the root build. The bundle is embedded so serving it does not require the source checkout at runtime.
+Your app can say itself that something is done, and let a check read its state:
 
-Retained control source shares the complete saved context’s 64 KiB UTF-8 budget. Optional locations are omitted before existing expectations or action readings need reduction. The daemon records `controlSourceOmitted: "context-limit"` and marks context truncated; this saved-context reason is not a new browser source event or a probe failure. Executed check verdicts, observation windows, connection generations and coverage remain retained.
+```js
+// After your app has really saved the order:
+verification.signal("order.saved", { orderId: "A-17" });
 
-If location, expectation and reading reductions still do not fit, the largest serialized UTF-8 human reason in saved check context becomes `[TRUNCATED]`; the truncation marker is included in the same byte measurement. The full report’s evaluated reason and verdict remain unchanged. An impossible mandatory context floor refuses persistence instead of dropping executed checks or returning oversized context.
+// A store that checks can read:
+const release = verification.registerStore("cart", () => ({
+  count: cart.items.length,
+}));
+```
 
-Saved click flows now use a version 2 JSON document inside the existing steps column. Reading an original CSS array adds an in-memory CSS anchor and content revision; the original row bytes remain unchanged until a reviewed repair is committed. The original command selector and predicate remain exact. Saved fills and live references remain prohibited.
+Return only the few plain values that you want to check. A function, a date,
+`undefined`, or a field named like a password anywhere in the returned value
+makes every check on that store **Inconclusive**. For Zustand, Redux, Pinia and
+TanStack Query there are
+[ready-made readers](../../docs/verification-store-adapters.md).
 
-In Verification → Saved flows → Review repair, choose a step, request a proposal, compare the old match and source with the new candidates, and explicitly select one identity. Commit rechecks the current app document and candidate, then atomically compares the saved content revision. Cancel changes no saved bytes. A proposal expires after 60 seconds, is bound to its app connection, and is unavailable after daemon restart. Repair never clicks the app; replay remains a separate action.
+`release()` removes the store. `verification.disconnect()` ends the connection.
 
-Semantic anchors use exact role/name/label or test-id plus a complete instance signature, with optional SDK-reported source metadata. Similar names, row positions and source pointers alone do not establish identity. Changed sources, duplicate exact instances, unavailable observations and partial visible scope stop replay without dispatch. Relative CSS baselines retain the original CSS action path. Open shadow and same-origin frame coverage stays separate from inaccessible frames and closed roots.
+## Save a flow and replay it
 
-Source capture remains opt-in. Discovery checks a 16-control / 8ms aggregate source budget before each bounded source probe and emits explicit `probe-limit` unavailability beyond either limit. This is a same-thread admission deadline; a running page-owned reflection trap cannot be preempted by this runtime. Source metadata grants no execution authority. Current semantic live handles are additionally bound to the discovered observable list and signatures; list or semantic changes require fresh discovery before click, focus or fill.
+1. Set the action under **Exercise the app** and its check under
+   **Check the outcome**. Then choose **Add step to flow**. For a step that only
+   checks, clear **Include current action in step**.
+2. Add up to 20 steps, enter a **Flow name** and choose **Save flow**.
+3. Under **Saved flows**, choose **Replay** while an app with the same address
+   is connected. The replay stops at the first step that does not pass and saves
+   one report.
 
-When source discovery is enabled, each live reference keeps only its canonical, bounded source observation privately. A changed or unavailable source witness invalidates that selection; source reflection is followed by another document/list check before action-source or action-boundary events, click, focus, or fill. This witness adds an identity constraint and grants no browser authority. The runtime does not cache Fiber objects, props, state, or form values for repair.
+A flow never holds typed text, so it cannot have a **Fill** step. Fill in the
+form yourself before you replay.
+
+When a button has changed so much that its step no longer finds it, choose
+**Review repair**, pick the step and choose **Propose repair**. Compare the old
+element with the new ones, select one and choose **Commit selected repair**.
+This changes only the flow and clicks nothing. A proposal is valid for 60
+seconds. Only click steps without an **Action transition** can be repaired.
+
+## Hand a failed check to a coding agent
+
+First choose your project folder in the chat behind **Debug** on a run page,
+with **Choose folder…**. It must be the root of a Git repository.
+
+Then open a report, choose **Prepare failure handoff**, tick the folder and
+choose **Review selected changes**. The page lists the files that Git shows as
+changed, and tests with a similar name. It runs no tests and keeps no file
+contents. **Copy measured handoff** copies the result and its checks as JSON.
+
+## More evidence
+
+| Guide | Use it to |
+| --- | --- |
+| [Response evidence](../../docs/verification-business-evidence.md) | Check a value inside a response, such as the amount of a refund |
+| [Store adapters](../../docs/verification-store-adapters.md) | Read Zustand, Redux, Pinia or TanStack Query |
+| [Snapshots](../../docs/semantic-snapshots.md) | Compare what the page shows before and after a change |
+| [Performance](../../docs/verification-performance.md) | See layout shifts, slow frames and loaded files around an action |
+| [Trusted browser](../../docs/trusted-browser.md) | Use real mouse and keyboard input, or leave the code of the app alone |
+| [Refund example](run-outcomes.md) | Compare what an agent says with what the app did |
+
+## Use it from a coding agent
+
+`runphantom setup` gives your coding agent these MCP tools:
+
+| Tool | What it does |
+| --- | --- |
+| `app_session` | Lists, creates or disconnects paired apps |
+| `app_observe` | Reads recent events and what is being watched |
+| `app_act` | Looks at the page, clicks, fills in or reads a store |
+| `app_assert` | Checks an outcome and saves a report |
+| `app_flow` | Lists, saves, replays or deletes flows |
+
+`app_assert` starts at the last click or fill. To start later, pass the `cursor`
+of an `app_act` answer as `since`. It has no **Business response contract**; use
+the page for that. `replay_run` is something else: it runs an agent again.
+
+## What is stored
+
+- **Recorded while connected:** address, method, status and duration of requests
+  made with `fetch` or `XMLHttpRequest`, console messages, uncaught errors,
+  route changes, signals and the stores that you register.
+- **Not recorded:** request bodies, headers, cookies and what is in form fields.
+  Response bodies only with **Capture response evidence**.
+- **Hidden:** passwords, keys and tokens that Run Phantom recognises, and the
+  text that you fill in from Run Phantom. If that text has fewer than 4
+  characters, it is hidden only where it stands alone. Other private text can
+  stay visible.
+- **Kept:** reports, flows and snapshots, in the database on this computer.
+  Events and tokens are only in memory. **Disconnect** deletes no report.
+- **Deleted:** with an agent run go its reports and snapshots. In **Settings**,
+  **Delete all runs…** also removes all reports, snapshots and flows.
+
+## Options of `connect`
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `url`, `sessionId`, `token` | Required | Come from **Copy setup** |
+| `businessResponses` | `false` | Keeps copies of [responses](../../docs/verification-business-evidence.md) |
+| `performanceEvidence` | Off | `{ enabled: true, metadata: "none" }` records [performance](../../docs/verification-performance.md) |
+| `semanticRefs` | `true` | Needed for **Find a live element** and **Review repair** |
+| `semanticSnapshots` | `true` | Needed for [snapshots](../../docs/semantic-snapshots.md) |
+| `causalReadings` | `true` | Needed for **Action transition** |
+| `sourceProvenance` | Off | `{ enabled: true, repoRoot: "/absolute/path/to/your/repo" }` adds the source file and line of a clicked React control to the report |
+
+`sourceProvenance` works by itself in development builds of React 18. React 19
+needs the [Vite adapter](./build/README.md). Files outside `repoRoot` are not
+shown, and the source never changes a result.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Paired apps | 16, each for one hour |
+| Events in memory | The last 60 seconds, at most 1,000 events or 1 MiB per app |
+| Waiting time | 5 seconds for an action or a check |
+| A selected element | 60 seconds, or until the list of elements changes |
+| Outcomes in one check | 10 on the page. 50, up to 6 levels deep, through MCP |
+| Saved flows | 100, with 20 steps each |
+| Reports | 1,000 with up to 30 events each, then the oldest go. The page shows the latest 100 |
+| A store value or signal | 4,096 characters of text with field names, 100 entries per list or object, 500 values, 8 levels |
+| Names of stores and signals | 128 letters, digits and `.` `_` `:` `-` |
+| CSS selector, filled text | 1,024 and 4,096 characters |
+| Filled texts per pairing | 64 different ones |
+| Fields that can be filled | Text, search, phone, address, e-mail, password and number fields, and text areas |
+
+## When something does not work
+
+| What you see | What to do |
+| --- | --- |
+| "origin must be a loopback HTTP(S) origin …" | Enter only the address and port of an app on this computer |
+| The app stays disconnected | Compare the address with the browser, close other tabs of the app, or pair again |
+| "A Run Phantom verification runtime is already connected on this page" | The code ran twice. Call `verification.disconnect()` first |
+| "Too many application sessions …" | **Disconnect** an app that you no longer need |
+| "Capture was incomplete …" | Repeat the action and check within a minute. If the page never gets quiet, pause what keeps sending requests or messages |
+| "The state read was truncated or redacted." | Check the name of the store, and return fewer and plain values |
+| "Application command timed out" | The page did not answer for 5 seconds. Reload the app |
+| "saved flows cannot …" | Steps with typed text, with selectors or paths named like a password, or with `\` in a selector are not saved |
+
+## Change the browser code
+
+The code that your app loads is built from `browser/`. After a change there, run
+`bun scripts/build-verification-sdk.ts`. With `--check` it only says whether the
+built file is up to date.
