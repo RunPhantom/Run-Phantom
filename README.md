@@ -336,6 +336,8 @@ Traces go to `http://127.0.0.1:5947/v1/traces`.
 
 <p align="center">
   <img src="./screenshots/install.gif" width="1000" alt="The installation in a terminal: git clone, cd, bun install and bun run dev, until it says Run Phantom is ready. In the browser, Load sample runs brings three runs into the list. The one with a tool error opens, and its header says that run_tests failed.">
+  <br>
+  <sub>This recording used the ports 5957 and 5958. You get 5947 and 5948.</sub>
 </p>
 
 <details>
