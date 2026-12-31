@@ -12,6 +12,7 @@ import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject, setActiveDaemonPort } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
+import { style } from "./terminal-style";
 import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon, type RecordedDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
@@ -50,14 +51,14 @@ function getConfiguredBindHost(): string {
 }
 
 function printRunPhantomAccess(port: number, opts: { pid?: number | null; logs?: boolean } = {}): void {
-  const style = (code: number, text: string) => process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
+  const dim = (text: string) => style(2, text, process.stdout.isTTY);
   console.log("");
-  console.log(`${style(36, "Run Phantom:")} ${style(4, `http://localhost:${port}`)}`);
-  if (opts.pid) console.log(style(2, `Stop: ${STOP_COMMAND}`));
-  if (opts.logs) console.log(style(2, `Logs: ${LOG_PATH}`));
+  console.log(`${style(36, "Run Phantom:", process.stdout.isTTY)} ${style(4, `http://localhost:${port}`, process.stdout.isTTY)}`);
+  if (opts.pid) console.log(dim(`Stop: ${STOP_COMMAND}`));
+  if (opts.logs) console.log(dim(`Logs: ${LOG_PATH}`));
   console.log("");
   console.log("env");
-  console.log("  " + style(2, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:${port}/v1/traces`));
+  console.log("  " + dim(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:${port}/v1/traces`));
   console.log("");
 }
 
