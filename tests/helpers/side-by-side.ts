@@ -24,7 +24,7 @@ const groups: Record<string, string[]> = {
   "short files 3": [
     "evaluation-agents-sdk", "qualification/assembly-validation", "evaluation-w3-c-gate", "otlp-tag-source", "evaluation-incomplete-latest", "prompt-comparison-migration",
     "evaluation-w3-g-comparison-checks", "evaluation-run-review-examples", "evaluation-w3-a-text-pattern", "claude-permission-prompt", "review-queue-intake", "evaluation-w3-c-history",
-    "evaluation-double-recording", "evaluation-run-review-table", "evaluation-w3-a-stored-results", "evaluation-monitor", "finding-reader", "evaluation-w3-d-newest-run", "team-store",
+    "evaluation-double-recording", "evaluation-run-review-table", "evaluation-run-review-rechecks", "evaluation-w3-a-stored-results", "evaluation-monitor", "finding-reader", "evaluation-w3-d-newest-run", "team-store",
     "evaluation-w3-d-dataset-routes",
   ],
   "short files with deadlines 1": [

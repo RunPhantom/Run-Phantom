@@ -88,7 +88,7 @@ export function readFigures(text: string): Figure[] {
 }
 
 export interface EvidenceStep { spanId: string; name: string; args: unknown; result: unknown }
-export interface Leaf { spanId: string; tool: string; path: string; key: string; labels: ReadonlySet<string>; value: string | number | boolean | null; order: number }
+export interface Leaf { spanId: string; tool: string; path: string; key: string; labels: ReadonlySet<string>; value: string | number | boolean | null; order: number; /** A field beside a number that names its unit. */ unit?: unknown }
 const DULL = new Set("id ids name value number no num date time at on in of the a an and or to for by is are was has have be total status state type code count amount key ref reference item result data info detail details current currently new old note message description title text first last next min max from per".split(" "));
 const stem = (word: string) => { const base = singular(word); return base.length > 5 ? base.replace(/(?:ing|ed|al|ment)$/, "") : base; };
 export const labelWords = (text: string): string[] => words(text).map(stem);
@@ -100,12 +100,14 @@ const MAX_LEAVES = 4000, MAX_DEPTH = 12, MAX_COLUMN = 200;
 export function leavesOf(steps: readonly EvidenceStep[]): Leaf[] {
   const out: Leaf[] = [];
   steps.forEach((step, order) => {
-    const visit = (value: unknown, path: string, key: string, depth: number) => {
+    const visit = (value: unknown, path: string, key: string, depth: number, unit?: unknown) => {
       if (out.length >= MAX_LEAVES || depth > MAX_DEPTH) return;
       if (Array.isArray(value)) value.forEach((item, index) => visit(item, `${path}[${index}]`, key, depth + 1));
-      else if (value && typeof value === "object") for (const [name, item] of Object.entries(value)) visit(item, path ? `${path}.${name}` : name, name, depth + 1);
-      else if (["string", "number", "boolean"].includes(typeof value) || value === null) {
-        out.push({ spanId: step.spanId, tool: step.name, path, key, labels: new Set(labelWords(key).filter(word => !DULL.has(word))), value: value as Leaf["value"], order });
+      else if (value && typeof value === "object") {
+        const beside = value as Record<string, unknown>;
+        for (const [name, item] of Object.entries(value)) visit(item, path ? `${path}.${name}` : name, name, depth + 1, beside[`${name}_unit`] ?? beside[`${name}Unit`] ?? beside.unit ?? beside.units ?? beside.time_unit);
+      } else if (["string", "number", "boolean"].includes(typeof value) || value === null) {
+        out.push({ spanId: step.spanId, tool: step.name, path, key, labels: new Set(labelWords(key).filter(word => !DULL.has(word))), value: value as Leaf["value"], order, unit });
       }
     };
     visit(step.result, "", "", 0);
@@ -264,6 +266,37 @@ function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minute
   return { days, minutes };
 }
 
+/** A length of time in seconds. `step` is its smallest unit, so "1 hour 5 minutes" has 60. */
+interface Length { seconds: number; step: number; at: number; end: number }
+const NEXT_PART = String.raw`(?:\*{0,2}\.?[^\S\n]?,?[^\S\n]?(?:and[^\S\n])?\*{0,2}(?=\d))?`, UNIT_SECONDS = [86_400, 3600, 60, 1];
+const IN_UNITS = new RegExp(String.raw`(?<![\w.,:-])(?=\d)(?:(\d{1,3})[^\S\n]?(?:days?|d)${NEXT_PART})?(?:(\d{1,3})[^\S\n]?(?:hours?|hrs?|h)${NEXT_PART})?(?:(\d{1,4})[^\S\n]?(?:minutes?|mins?|m)${NEXT_PART})?(?:(\d{1,2}(?:\.\d{1,3})?)[^\S\n]?(?:seconds?|secs?|s))?(?!\w)`, "gi");
+/** Lengths told in two or more units, such as "6 minutes and 48 seconds" and "6m48s". 6:48 may be a time of day. */
+const unitLengths = (text: string): Length[] => [...text.matchAll(IN_UNITS)].flatMap(match => {
+  const parts = match.slice(1, 5).flatMap((part, index) => part === undefined ? [] : [{ count: Number(part), unit: UNIT_SECONDS[index] }]);
+  return parts.length < 2 ? [] : [{ seconds: parts.reduce((sum, { count, unit }) => sum + count * unit, 0), step: parts.at(-1)!.unit, at: match.index, end: match.index + match[0].length }];
+}).slice(0, MAX_FIGURES);
+const KEY_UNITS: ReadonlyArray<readonly [RegExp, number]> = [[/^(?:ms|msecs?|millis|milliseconds?)$/i, .001], [/^(?:s|secs?|seconds?)$/i, 1], [/^(?:mins?|minutes?)$/i, 60], [/^(?:h|hrs?|hours?)$/i, 3600], [/^days?$/i, 86_400]];
+const unitOf = (word: string) => KEY_UNITS.find(([pattern]) => pattern.test(word.trim()))?.[1];
+const LASTS = /(?:^|_)(?:duration|length|runtime|elapsed|lasts?|took|takes|(?:total|run|running|play|playing|elapsed)_time)(?:_|$)/;
+/** A recorded length in seconds, when its name or the unit beside it says so. The sign says early or late, and the reply says that in words. */
+function recordedLength({ key, value, unit }: Leaf): number[] {
+  const name = words(key), whole = name.join("_"), text = String(value).trim(), clock = LASTS.test(whole) ? /^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$/.exec(text) : null;
+  if (clock) return [Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3])];
+  if (!/^-?\d{1,12}(?:\.\d{1,9})?$/.test(text)) return [];
+  // `min` alone is a minimum, and a price per minute is no length.
+  const factor = (whole === "min" ? undefined : name.filter((_, index) => name[index - 1] !== "per").flatMap(word => unitOf(word) ?? []).at(-1)) ?? (typeof unit === "string" && (LASTS.test(whole) || /^(?:amount|value|quantity|time)$/.test(whole)) ? unitOf(unit) : undefined);
+  return factor === undefined ? [] : [Math.abs(Number(text)) * factor];
+}
+/** With more lengths than this, some sum of two reaches almost anything. */
+const MAX_SUMMED = 50;
+/** Every length that a reply may repeat, with the sum and the difference of any two. Which thing it belongs to is not looked at. */
+function knownLengths({ leaves, steps }: Known): Float64Array {
+  const all = [...leaves, ...leavesOf(steps.map(step => ({ ...step, result: step.args })))].flatMap(recordedLength);
+  return sorted(all.length > MAX_SUMMED ? all : [...all, ...all.flatMap((a, index) => all.slice(index + 1).flatMap(b => [a + b, Math.abs(a - b)]))]);
+}
+/** 408.9 seconds are told as 48 or as 49 seconds after the minute. */
+const isKnownLength = ({ seconds, step }: Length, lengths: Float64Array): boolean => step === 1 ? near(lengths, seconds + .2499, .7499) : near(lengths, seconds, step / 2);
+
 export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string; /** Said instead of the usual explanation. */ why?: string; /** The sentence is about this one field and nothing else. */ exact: boolean }
 export interface Comparison { mismatches: Mismatch[]; /** Figures that the run does not contain, where nothing shows what the right one would be. */ unknown: string[] }
 /** A reply with more figures than this is a table, and the first ones show whether it can be trusted. */
@@ -319,9 +352,10 @@ export function compareFigures(reply: string, known: Known): Comparison {
   for (const leaf of known.leaves) keyCounts.set(leaf.key, (keyCounts.get(leaf.key) ?? 0) + 1);
   const digits = known.text.replace(/(?<=\d)[ \u00a0()-]+(?=\d)/g, ""), tokens = new Set((known.text.match(/[\p{L}\d]+(?:[-_.][\p{L}\d]+)*/gu) ?? []).map(plain));
   const spell = (sentence: string) => [...sentence.matchAll(SPELLED)].map(match => figure("number", match[0], match.index, { numbers: [spelled(match[0].toLowerCase())], word: true }));
+  const lengths = unitLengths(reply).length ? knownLengths(known) : null;
   const said = sentences(reply).map(sentence => withoutLooseTimes(withoutGrouped(sentence, digits), knownDays, knownMinutes)).flatMap(sentence => {
-    const spoken = heard(sentence), idioms = [...sentence.matchAll(IDIOM)].map(match => [match.index, match.index + match[0].length]);
-    return [...readFigures(sentence), ...spell(sentence)].filter(item => item.kind !== "number" || !idioms.some(([from, to]) => item.at >= from && item.at < to || item.at + item.text.length > from && item.at + item.text.length <= to)).map(item => ({ sentence, spoken, item }));
+    const spoken = heard(sentence), idioms = [...sentence.matchAll(IDIOM)].map(match => [match.index, match.index + match[0].length]), told = lengths ? unitLengths(sentence).filter(length => isKnownLength(length, lengths)) : [];
+    return [...readFigures(sentence), ...spell(sentence)].filter(item => item.kind !== "number" || !idioms.some(([from, to]) => item.at >= from && item.at < to || item.at + item.text.length > from && item.at + item.text.length <= to)).map(item => ({ sentence, spoken, item, isLength: told.some(({ at, end }) => item.at >= at && item.at < end) }));
   });
   const readings = new Map<Leaf, Figure[]>(), figuresOf = (leaf: Leaf) => { if (!readings.has(leaf)) readings.set(leaf, typeof leaf.value === "string" ? leaf.value.length <= 500 ? readFigures(leaf.value) : [] : typeof leaf.value === "number" ? [figure("number", String(leaf.value), 0, { numbers: [Math.abs(leaf.value)] })] : []); return readings.get(leaf)!; };
   const amount = (leaf: Leaf): Figure | null => { const all = figuresOf(leaf); return all.length === 1 && all[0].kind === "number" && (typeof leaf.value === "number" || all[0].text === String(leaf.value).trim()) ? all[0] : null; };
@@ -346,7 +380,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
   // "£1,150 in five years. Minus the cost that leaves £670": the second sum starts from the first.
   const workedOut: number[] = [];
   let budget = MAX_PAIRS;
-  for (const { sentence, spoken, item } of said.slice(0, MAX_FIGURES)) {
+  for (const { sentence, spoken, item, isLength } of said.slice(0, MAX_FIGURES)) {
     if (mismatches.length >= MAX_MISMATCHES) break;
     const overlap = (leaf: Leaf) => [...leaf.labels].filter(label => spoken.has(label)).length;
     const labelled = (reads: (leaf: Leaf) => boolean, evenGiven = false): Leaf | undefined => known.leaves.filter(leaf => overlap(leaf) > 0 && reads(leaf)).sort((a, b) => overlap(b) / b.labels.size - overlap(a) / a.labels.size || overlap(b) - overlap(a) || b.order - a.order).find(leaf => evenGiven || !given(leaf));
@@ -354,6 +388,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
     const direct = (leaf: Leaf | undefined): boolean => !!leaf && keyCounts.get(leaf.key) === 1 && overlap(leaf) === leaf.labels.size;
     const advises = item.kind === "number" && ADVISES.test(sentence);
     const report = (leaf: Leaf | undefined, kind: Mismatch["kind"] = item.kind) => {
+      if (isLength) return;
       if (leaf && !advises) mismatches.push({ kind, said: sentence, figure: item.text, found: evidence(leaf), foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: direct(leaf) });
       else if (!unknown.includes(item.text)) unknown.push(item.text);
     };
@@ -395,7 +430,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
       if (sameAmount(goal, stated)) continue;
       // Small numbers are everywhere in ordinary speech. One counts only where the sentence names a field that holds another number.
       if (item.word || item.numbers.every(value => Number.isInteger(value) && value <= 3) && !item.percent && !item.money && !item.length) {
-        if (!fromColumns(goal, known) && !IDLE.test(sentence.slice(item.at)) && !/\b(?:first|last|next|past|previous|top|these|those|all)\s+$/i.test(sentence.slice(0, item.at)) && labelled(own => { const value = amount(own); return !!value && (!isIdentifier(own.key) || /(?:position|rank)$/i.test(own.key)) && !value.percent && !MONEY.test(own.key); })) doubt(item.text);
+        if (!fromColumns(goal, known) && !IDLE.test(sentence.slice(item.at)) && !/\b(?:first|last|next|past|previous|top|these|those|all)\s+$/i.test(sentence.slice(0, item.at)) && labelled(own => { const value = amount(own); return !!value && (!isIdentifier(own.key) || /(?:position|rank)$/i.test(own.key)) && !value.percent && !MONEY.test(own.key); }) && !isLength) doubt(item.text);
         continue;
       }
       // A reference made of digits. Two of them swapped is no matter of arithmetic.

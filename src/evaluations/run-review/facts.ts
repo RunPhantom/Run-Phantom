@@ -10,7 +10,7 @@ import { stopsInside } from "../unfinished-text";
 import { holdsMask } from "../checks/masks";
 import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, onlySaysWhich, sentences, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
-import { CREATES, doneByAnother, isOneStep, maybeDone, sameFreeText } from "./work";
+import { CREATES, doneByAnother, isOneStep, maybeDone, onlyShowsAgain, sameFreeText } from "./work";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
 /** Captured text for the screen. Anything that looks like a credential is withheld whole. */
@@ -258,6 +258,10 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     const own = new Set(group), between = calls.filter(call => call.at > done[0].at && call.at < done.at(-1)!.at && !own.has(call)).map(call => effectOf(call.name, call.args));
     const same = new Set(found).size === 1 && !between.includes("write"), circles = done.length >= LOOP && !WAITING.test(found[0]);
     if (effect === "write") {
+      if (verb === "open" && givesNewReference(done)) {
+        const described = modelCalls.flatMap(call => call.exchange.tools).find(tool => tool.name === name && tool.description)?.description ?? "";
+        if (done.slice(1).every((call, index) => onlyShowsAgain(done[index], call, calls, described))) continue;
+      }
       const last = found.at(-1) ?? null;
       if (ALREADY.test(found.slice(1).join(" "))) draft("note", "The tool answered that this was already done.", last);
       else if (!givesNewReference(done) && (verb && SAME_WHEN_REPEATED.has(verb) || verb && GENERAL_VERBS.has(verb) && objects.some(word => MADE_TO_READ.has(word)))) draft("note", "Doing this again usually leaves things as they were, so the later calls added cost.", last);
