@@ -24,10 +24,16 @@ const post = (body: string) => new Promise<number>((resolve, reject) => {
 
 const hex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, "0")).join("");
-const value = (v: unknown) => (Number.isInteger(v) ? { intValue: String(v) } : { stringValue: String(v ?? "") });
+/** Objects become JSON, because Run Phantom can not read a tool result like "[object Object]". */
+function text(v: unknown): string {
+  if (typeof v === "string") return v;
+  try { return JSON.stringify(v) ?? ""; } catch { /* Circular data, or a BigInt. */ }
+  try { return String(v); } catch { return "(not readable)"; }
+}
+const value = (v: unknown) => (Number.isInteger(v) ? { intValue: String(v) } : { stringValue: text(v) });
 export function message(role: string, content: unknown): string {
-  const text = (content: unknown) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
-  try { return text(content); } catch { return text(String(content)); } // Circular data, or a BigInt.
+  const json = (content: unknown) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+  try { return json(content); } catch { return json(text(content)); }
 }
 
 /** Call it once for each run of your agent. All steps then appear in one run. */
@@ -104,14 +110,26 @@ if not re.match(r"http://(127\\.0\\.0\\.1|localhost|\\[::1\\]|host\\.docker\\.in
 # With HTTP_PROXY set, urlopen would hand your prompts to that proxy.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+def text(v):
+    """Objects become JSON, because Run Phantom can not read a tool result like "{'ok': False}"."""
+    if isinstance(v, str):
+        return v
+    try:
+        return json.dumps(v, default=str)
+    except Exception:  # Circular data.
+        try:
+            return str(v)
+        except Exception:
+            return "(not readable)"
+
 def value(v):
-    return {"intValue": str(v)} if type(v) is int else {"stringValue": str(v)}
+    return {"intValue": str(v)} if type(v) is int else {"stringValue": text(v)}
 
 def message(role, content):
     try:
-        return json.dumps([{"role": role, "parts": [{"type": "text", "content": content}]}])
-    except Exception:  # A date, bytes, an object, circular data.
-        return json.dumps([{"role": role, "parts": [{"type": "text", "content": str(content)}]}])
+        return json.dumps([{"role": role, "parts": [{"type": "text", "content": content}]}], default=str)
+    except Exception:
+        return json.dumps([{"role": role, "parts": [{"type": "text", "content": text(content)}]}])
 
 class Run:
     """One run of your agent. All its steps appear in one run."""

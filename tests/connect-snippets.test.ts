@@ -228,15 +228,17 @@ describe("one-paste setup", () => {
     ["TypeScript", process.execPath, "odd.ts", typescriptSnippet, `
 const circular: Record<string, unknown> = { many: 10n }; circular.self = circular;
 const odd = startRun("odd", "hi");
-await odd.step("odd step", { a: circular as never, b: undefined as never, c: 0.5, d: 10n as never }, Date.now(), new Error("model is down"));
-await odd.finish(circular, new Error("model is down"));
+await odd.step("odd step", { a: circular as never, b: undefined as never, c: 0.5, d: 10n as never, result: { ok: false, error: "card declined" } as never }, Date.now(), new Error("model is down"));
+await odd.finish(Object.assign(Object.create(null), { many: 10n }), new Error("model is down"));
 console.error("the agent goes on");`],
     ["Python", "python3", "odd.py", pythonSnippet, `
 import datetime
 circular = {"when": datetime.datetime.now()}; circular["self"] = circular
-for output in (circular, {"when": datetime.datetime.now()}, b"x", object(), None):
+class Unreadable:
+    def __str__(self): raise ValueError("no text")
+for output in (circular, Unreadable(), {"when": datetime.datetime.now()}, b"x", object(), None):
     odd = Run("odd", "hi")
-    odd.step("odd step", {"a": circular, "b": None, "c": 0.5, "d": True}, time.time_ns(), ConnectionError("model is down"))
+    odd.step("odd step", {"a": circular, "b": None, "c": 0.5, "d": True, "result": {"ok": False, "error": "card declined"}}, time.time_ns(), ConnectionError("model is down"))
     odd.finish(output, error=ConnectionError("model is down"))
 Run("odd", "hi").step("odd step", None, 1)
 print("the agent goes on", file=sys.stderr)`],
@@ -250,8 +252,9 @@ print("the agent goes on", file=sys.stderr)`],
       expect([status, stderr.trim().split("\n").at(-1), stderr.includes("refused"), stderr.includes("does not answer")]).toEqual([0, "the agent goes on", false, false]);
     }
     const spans = received.flatMap(({ body }) => parseOtlpRequest(body)).slice(2);
-    expect(spans.length).toBe(language === "Python" ? 10 : 2);
+    expect(spans.length).toBe(language === "Python" ? 12 : 2);
     for (const span of spans) expect(JSON.stringify(span)).toContain("model is down");
+    for (const step of spans.filter(span => span.name === "odd step")) expect(JSON.parse(step.attributes.result as string)).toEqual({ ok: false, error: "card declined" });
   }, 20_000);
 
   // Node 24 can send every request through the proxy of the environment. Bun can not, so only Node shows a missing own agent.
