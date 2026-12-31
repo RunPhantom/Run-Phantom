@@ -321,7 +321,7 @@ exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 | [Contributing](./CONTRIBUTING.md) | How to set up the repository and run its checks. Good first tasks are labelled [`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue). |
 | [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions) | Questions and ideas. |
 | [Security](./SECURITY.md) | How to report a security problem in private. |
-| [Credits](./CREDITS.md), [notices](./THIRD_PARTY_NOTICES.md), [research](./RESEARCH.md) | Licences and background. |
+| [Notices](./THIRD_PARTY_NOTICES.md) | Names and licences of the parts that Run Phantom ships or works with. |
 
 ## License
 

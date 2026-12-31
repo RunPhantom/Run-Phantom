@@ -250,10 +250,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **Saved runs table.** Saved runs are a table with status, model and cost,
   with bulk export and removal.
   ([#184](https://github.com/RunPhantom/Run-Phantom/pull/184))
-- **Credits and changelog.** `CREDITS.md` names the open-source projects whose
-  ideas shaped recent features, with their licences, and this changelog lists
-  unreleased changes.
-  ([#186](https://github.com/RunPhantom/Run-Phantom/pull/186))
 - **Overview and run list API.** `GET /api/overview` returns KPIs and time
   buckets. `GET /api/runs` adds per-run duration, tokens, cost, tool calls and
   errors, with filters, sorting and cursor pages. It also accepts an exact

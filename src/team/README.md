@@ -77,9 +77,8 @@ standard OTLP path.
 For short-lived agents, flush or shut down the producer's tracer provider before
 exit. An exporter-reported span end or `OK` status is evidence about telemetry
 lifecycle, not proof that the entire streamed answer or agent task completed.
-These SDK constraints come from the pinned source inspection in the
-[source audit](../../RESEARCH.md);
-they are not a claim that every SDK configuration was executed against this service.
+These limits come from reading the code of those SDKs. We did not run every SDK
+configuration against this service.
 
 Ingestion applies a fixed credential-redaction policy before persistence. It
 handles recognized credential fields and patterns, nested structures, URLs, and
