@@ -5,7 +5,7 @@ import type { CostAnalyticsReport, MetricPopulation } from "../../../../src/pric
 import { BarList, ChartFrame, Sparkline, StackedBars, compact, relativeTimeLabel, sparklineTrend, type StackSeries } from "../charts";
 import { fmtCost } from "../../utils/costs";
 import {
-  COST_WINDOW_COPY, COST_WINDOWS, ESTIMATE_SOURCE_LABELS, comparableTotal, costBucketTitle, costBuckets, coverage, formatShare, metricText, modelRows, partialTitle,
+  COST_WINDOW_COPY, COST_WINDOWS, ESTIMATE_SOURCE_LABELS, comparableTotal, costBucketTitle, costBuckets, emptyChartText, coverage, formatShare, metricText, modelRows, partialTitle,
   tokenCoverage, totalDelta, type CostBucket, type CostWindow, type EstimateSource, type ModelRow, type TileDelta,
 } from "./cost-model";
 
@@ -159,7 +159,7 @@ function DeltaLine({ delta, unavailable, window, empty }: { delta: TileDelta | n
 export function CostKpis({ report, previous, source, window }: { report: CostAnalyticsReport; previous: CostAnalyticsReport | null; source: EstimateSource; window: CostWindow }) {
   const tiles = costTiles({ report, previous, source });
   return (
-    <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-rp-line bg-rp-line xl:grid-cols-4" aria-label="Spend and tokens" data-cost-kpis>
+    <div className="rp-kpis"><ul className="grid gap-px overflow-hidden rounded-lg border border-rp-line bg-rp-line" aria-label="Spend and tokens" data-cost-kpis>
       {tiles.map(tile => {
         const word = sparklineTrend(tile.series, tile.partial, true);
         return (
@@ -170,16 +170,16 @@ export function CostKpis({ report, previous, source, window }: { report: CostAna
                 {tile.value}{tile.valueTitle && <span className="sr-only"> ({tile.valueTitle})</span>}
               </span>
               {tile.series.length > 0 && (
-                <Sparkline className="mb-1 w-[72px] shrink-0 max-sm:hidden 2xl:w-[96px]" values={tile.series} partial={tile.partial} cumulative
+                <Sparkline className="rp-kpi-spark mb-1 shrink-0" values={tile.series} partial={tile.partial} cumulative
                   label={`${tile.label} ${COST_WINDOW_COPY[window].phrase}: ${word ?? "not enough data for a trend"}`} />
               )}
             </span>
             <span className="mt-1 flex min-h-5 flex-wrap items-center gap-x-1 text-12"><DeltaLine delta={tile.delta} unavailable={tile.deltaUnavailable} window={window} empty={tile.value === "—"} /></span>
-            <span className="mt-0.5 text-12 leading-4 text-rp-ink-subtle xl:truncate" data-kpi-detail>{tile.detail}</span>
+            <span className="mt-0.5 text-12 leading-4 text-rp-ink-subtle" data-kpi-detail>{tile.detail}</span>
           </li>
         );
       })}
-    </ul>
+    </ul></div>
   );
 }
 
@@ -247,7 +247,7 @@ export function SpendOverTime({ report, source, window, view, onViewChange }: {
           format={view === "spend" ? moneyTick : compact}
           integer={view !== "spend"}
           axisLabels={index => index === buckets.length - 1 ? "now" : relativeTimeLabel(index === 0 ? report.window.from : (report.window.from + report.window.to) / 2, report.window.to)}
-          emptyLabel={`No model calls ${COST_WINDOW_COPY[window].phrase}`}
+          emptyLabel={view === "spend" ? emptyChartText([report[measure]], source === "reported" ? "reported cost" : "price in this view", COST_WINDOW_COPY[window].phrase) : emptyChartText([report.tokens.input, report.tokens.output], "token count", COST_WINDOW_COPY[window].phrase)}
         />
       </ChartFrame>
     </section>

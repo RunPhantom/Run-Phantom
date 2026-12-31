@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AnalyticsGroup, CostAnalyticsReport, MetricPopulation } from "../src/pricing/analytics";
 import { TOKEN_CATEGORIES } from "../src/pricing/protocol";
 import {
-  comparableTotal, costBucketTitle, costBuckets, coverage, formatShare, metricText, modelRows, partialTitle, populationSentences, ratePolicyLines, reasonLines, tokenCoverage,
+  comparableTotal, costBucketTitle, costBuckets, coverage, emptyChartText, formatShare, metricText, modelRows, partialTitle, populationSentences, ratePolicyLines, reasonLines, tokenCoverage,
   totalDelta,
 } from "../app/src/components/cost/cost-model";
 import { costTiles, moneyTick } from "../app/src/components/cost/CostPanels";
@@ -49,6 +49,12 @@ describe("cost buckets", () => {
 
   test("day buckets are titled by their UTC date", () => {
     expect(costBucketTitle({ start: Date.UTC(2026, 10, 24), end: Date.UTC(2026, 10, 25) }, "day")).toBe(`${new Date(Date.UTC(2026, 10, 24)).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })} (UTC)`);
+  });
+
+  test("an empty chart says how many calls lack a value, and never that there were no calls", () => {
+    expect(emptyChartText([metric([])], "price in this view", "in the last 24 hours")).toBe("No model calls in the last 24 hours");
+    expect(emptyChartText([metric([null, null])], "price in this view", "in the last 24 hours")).toBe("None of the 2 calls has a price in this view");
+    expect(emptyChartText([metric([null]), metric([null])], "token count", "in the last 24 hours")).toBe("The one call has no token count");
   });
 });
 

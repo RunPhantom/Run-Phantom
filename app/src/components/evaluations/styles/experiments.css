@@ -106,7 +106,7 @@
 .results-number { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .results-table .results-number > button { justify-content: flex-end; }
 .results-table :is(th, td)[data-break] { border-right: 2px solid var(--rp-line-strong); }
-.results-column-name { display: block; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+.results-column-name { display: block; min-width: 128px; max-width: 200px; white-space: normal; overflow-wrap: anywhere; }
 .results-table[data-view="repeats"] tbody th, .results-table[data-view="history"] tbody th { position: sticky; left: 0; background: var(--rp-surface); }
 .results-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--rp-wash-border); border-radius: var(--rp-radius-md); background: var(--rp-wash); font-size: 13px; }
 .evaluation-experiment-table .results-pick { width: 44px; min-width: 44px; padding: 0; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
@@ -113,6 +113,8 @@ export function SettingsPage() {
     debug: null,
   });
 
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [tab]);
   useEffect(() => {
     if (!hashTab(location.hash)) return;
     const frame = requestAnimationFrame(() => document.getElementById(`settings-${location.hash.slice(1)}`)?.scrollIntoView({ block: "start" }));
@@ -198,7 +200,7 @@ export function SettingsPage() {
         </nav>
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
+      <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
         <div className="w-full max-w-4xl pb-16">
           <SectionBlock
             key={tab}

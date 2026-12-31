@@ -707,6 +707,23 @@
   @media (hover: none) { .rp-row-menu { display: flex; } }
   @container (max-width: 130px) { .rp-runs-grid.rp-runs-grid [role="row"] .rp-run-short-id.rp-run-short-id { display: none; } }
   @container (max-width: 84px) { .rp-duration-bar { display: none; } }
+  /* The tiles follow the room beside the chat pane, and a small chart shows only where the number keeps its place. */
+  .rp-kpis, .rp-kpis li { container-type: inline-size; }
+  .rp-kpis ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-home-kpis] li:first-child { grid-column: span 2; }
+  @container (min-width: 560px) {
+    [data-home-kpis][data-home-kpis] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    [data-home-kpis] li { grid-column: span 2; }
+    [data-home-kpis] li:nth-child(n + 4) { grid-column: span 3; }
+  }
+  @container (min-width: 880px) {
+    [data-cost-kpis][data-cost-kpis] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    [data-home-kpis][data-home-kpis] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    [data-home-kpis][data-home-kpis] li { grid-column: auto; }
+  }
+  .rp-kpi-spark { display: none; width: 64px; }
+  @container (min-width: 190px) { .rp-kpi-spark { display: block; } }
+  @container (min-width: 250px) { .rp-kpi-spark { width: 88px; } }
 }
 
 @keyframes rp-enter {

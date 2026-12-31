@@ -125,6 +125,14 @@ export function coverage(metric: MetricPopulation, verb: string): string {
   return `${metric.knownCount.toLocaleString("en-US")} of ${plural(total, "call")} ${verb}`;
 }
 
+/** What an empty chart says. Calls without a price or a count are still calls. */
+export function emptyChartText(metrics: readonly MetricPopulation[], missing: string, period: string): string {
+  const calls = metrics[0].eligibleCount;
+  if (calls === 0) return `No model calls ${period}`;
+  if (metrics.every(metric => metric.knownCount === 0)) return calls === 1 ? `The one call has no ${missing}` : `None of the ${calls.toLocaleString("en-US")} calls has a ${missing}`;
+  return `The ${missing}s add up to zero`;
+}
+
 export function tokenCoverage(metric: MetricPopulation): string {
   if (metric.eligibleCount === 0) return "No model calls in this window";
   if (metric.unavailableCount === 0) return `From ${plural(metric.eligibleCount, "call")}`;
