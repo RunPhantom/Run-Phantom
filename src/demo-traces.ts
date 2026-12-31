@@ -305,7 +305,7 @@ const CODE_REVIEW: DemoFixture = {
       attributes: aiSdkToolAttrs({
         name: "read_file",
         args: { path: "src/auth/session.ts", range: "96-122" },
-        result: "function refresh(session) {\n  const renewed = renew(session.userId);\n  return { ...session, ...renewed };\n}\n// expiresAt remains unchanged",
+        result: "110  function refresh(session) {\n111    const renewed = renew(session.userId);\n112    return { ...session, ...renewed };\n113  }",
       }),
     },
     {
