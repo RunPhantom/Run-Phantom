@@ -7,7 +7,9 @@ import { thirdPartyLicenses } from "../scripts/third-party-licenses";
 const root = path.resolve(import.meta.dir, "..");
 
 test("every npm package inside the program has its licence text in the release", async () => {
-  const built = await Bun.build({ entrypoints: ["index.ts", "query-worker.ts"].map(name => path.join(root, "src", name)), target: "bun", metafile: true });
+  const built = await Bun.build({ entrypoints: ["index.ts", "query-worker.ts"].map(name => path.join(root, "src", name)), target: "bun", metafile: true,
+    // Packaging makes these two files. They hold the pages and skills of this repository, and a fresh checkout has neither.
+    plugins: [{ name: "files of a packaged program", setup: build => { build.onResolve({ filter: /(skills\.compiled|ui-bundle\.tgz)$/ }, file => ({ path: file.path, external: true })); } }] });
   const folders = new Set(Object.keys(built.metafile!.inputs).flatMap(file => /^.*node_modules\/(?:@[^/]+\/)?[^/]+/.exec(file.replaceAll("\\", "/"))?.[0] ?? []));
   expect(folders.size).toBeGreaterThan(50);
   const text = thirdPartyLicenses(root), lines = new Set(text.split("\n").map(line => line.replace(/ \([^()]*(\([^()]*\))?[^()]*\)$/, "")));
