@@ -47,6 +47,30 @@ test("deleting a run removes its text from the database files", async () => {
   expect(storedCopies("KEPT-CONTENT")).toBeGreaterThan(0);
 });
 
+test("deleting all runs erases them and keeps the work that is no run", async () => {
+  const send = async (method: string, route: string, body?: unknown) => {
+    const response = await fetch(`${base}${route}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const text = await response.text(); expect(response.ok, `${route}: ${text}`).toBe(true); return JSON.parse(text);
+  };
+  capture("bulk-run", "BULK-CONTENT"); capture("bulk-other", "BULK-CONTENT");
+  const client = getDrizzleDb().$client, rows = (table: string) => (client.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const rules = [{ kind: "output", operation: "contains", value: "refund" }], { datasetId } = await send("POST", "/api/evaluations/datasets", { name: "Refunds" });
+  const { cases: [refund] } = await send("PUT", `/api/evaluations/datasets/${datasetId}`, { expectedVersion: 1, cases: [{ name: "Refund", input: "Refund order 1", rules }] });
+  const experiment = await send("POST", "/api/evaluations/experiments", { datasetId, name: "First", assignments: [{ caseId: refund.id, runId: "bulk-run" }] });
+  const read = async () => await (await fetch(`${base}/api/evaluations/experiments/${experiment.id}`)).json();
+  for (let attempt = 0; attempt < 100 && ["queued", "running"].includes((await read()).status); attempt++) await Bun.sleep(20);
+  await send("POST", "/api/evaluations/scenarios", { format: "runphantom-scenario/v2", name: "Refund twice", turns: [{ user: "Refund order 1", rules }] });
+  await send("POST", "/api/evaluations/standing-checks", { name: "Answers", agent: null, rules, enabled: true });
+  await send("POST", "/api/prompts", { operationKey: crypto.randomUUID(), name: "Support", template: "Help {{name}}" });
+  await send("POST", "/api/annotations", { run_id: "bulk-run", kind: "note", source: "user", note: "Look here" });
+  const before = await read(), kept = ["evaluation_datasets", "evaluation_revisions", "evaluation_experiments", "evaluation_scenarios", "standing_checks", "prompt_revisions"].map(table => [table, rows(table)] as const);
+  expect((await fetch(`${base}/api/runs`, { method: "DELETE" })).status).toBe(200);
+  for (const table of ["runs", "spans", "live_events", "annotations"]) expect(rows(table), table).toBe(0);
+  for (const [table, count] of kept) { expect(count, table).toBeGreaterThan(0); expect(rows(table), table).toBe(count); }
+  expect(before.status).toBe("completed"); expect((await read()).results).toEqual(before.results);
+  expect(storedCopies("BULK-CONTENT")).toBe(0);
+});
+
 test("clearing the workspace removes captured text from the database files", async () => {
   capture("cleared-run", "CLEARED-CONTENT");
   expect(storedCopies("CLEARED-CONTENT")).toBeGreaterThan(0);

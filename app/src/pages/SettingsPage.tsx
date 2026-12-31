@@ -25,7 +25,7 @@ import {
   type SecretStatuses,
 } from "../api/secrets";
 import { downloadDatabaseBackup, getDataSummary, type DataSummary } from "../api/data";
-import { clearRuns } from "../api/runs";
+import { deleteAllRuns } from "../api/runs";
 import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/badge";
@@ -733,6 +733,7 @@ function DataAndDebugSection() {
   }, [load]);
 
   useRunPhantomEvent("clear", load);
+  useRunPhantomEvent("runs_deleted", load);
 
   const resetChatOnboarding = useCallback(() => {
     try {
@@ -756,10 +757,10 @@ function DataAndDebugSection() {
   };
 
   const deleteAll = async () => {
-    await clearRuns();
+    await deleteAllRuns();
     await queryClient.invalidateQueries();
     window.dispatchEvent(new CustomEvent("runphantom:run-removed", { detail: { runIds: [] } }));
-    setNotice("Deleted all runs and their results. Saved runs and settings were kept.");
+    setNotice("Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept.");
     await load();
   };
 
@@ -818,7 +819,7 @@ function DataAndDebugSection() {
           <div className="flex flex-col justify-between gap-3 rounded-lg border border-rp-danger-border bg-rp-surface p-4">
             <div>
               <p className="text-[14px] font-medium text-rp-ink">Delete all runs</p>
-              <p className="mt-1 text-[13px] leading-5 text-rp-ink-muted">Removes every captured run with its steps, notes, test sets, review queues and verification reports. Saved runs, prompts, keys and settings stay.</p>
+              <p className="mt-1 text-[13px] leading-5 text-rp-ink-muted">Removes every captured run with its steps, notes, review queue items and verification reports. Datasets, experiments, conversations, live checks, saved runs, prompts, keys and settings stay.</p>
             </div>
             <Button ref={deleteButton} type="button" variant="destructive-outline" className="self-start" disabled={!summary || summary.runs === 0} title={summary?.runs === 0 ? "There are no runs to delete" : undefined} onClick={() => { void load(); setConfirmOpen(true); }}>
               <Trash2 aria-hidden="true" />Delete all runs…
@@ -837,8 +838,8 @@ function DataAndDebugSection() {
           returnFocus={() => noticeRef.current ?? deleteButton.current}
         >
           <ul className="mt-4 space-y-1 rounded-sm border border-rp-line bg-rp-canvas p-3 text-[13px] text-rp-ink-soft">
-            <li><span className="font-medium text-rp-ink">Deleted:</span> {plural(summary?.runs ?? 0, "run")}, {plural(summary?.steps ?? 0, "step")}, notes, test sets, review queues, verification reports.</li>
-            <li><span className="font-medium text-rp-ink">Kept:</span> {plural(summary?.savedRuns ?? 0, "saved run")}, prompts, provider keys, agent endpoints.</li>
+            <li><span className="font-medium text-rp-ink">Deleted:</span> {plural(summary?.runs ?? 0, "run")}, {plural(summary?.steps ?? 0, "step")}, their notes, review queue items and verification reports.</li>
+            <li><span className="font-medium text-rp-ink">Kept:</span> {plural(summary?.savedRuns ?? 0, "saved run")}, datasets, experiments, conversations, live checks, prompts, provider keys, agent endpoints.</li>
           </ul>
         </ConfirmDialog>
       </section>

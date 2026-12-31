@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { and, asc, count, desc, eq, gte, inArray, isNull, like, ne, or, sql as drizzleSql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, ne, or, sql as drizzleSql, type SQL } from "drizzle-orm";
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import path from "path";
 import os from "os";
@@ -744,6 +744,20 @@ export function deleteRun(runId: string) {
     // reattach to whatever later run reuses the id.
     tx.delete(schema.annotations).where(eq(schema.annotations.run_id, runId)).run();
     tx.delete(schema.runs).where(eq(schema.runs.id, runId)).run();
+  });
+}
+
+/** What `deleteRun` does, for every run. Datasets, experiments, conversations and live checks stay, as they do there. */
+export function deleteAllRuns(): void {
+  const db = getDrizzleDb(), client = db.$client;
+  db.transaction((tx) => {
+    const checks = activeLocalEvidenceAttachmentIds(client, "check");
+    const ofRuns = tx.select({ id: schema.verification_reports.id }).from(schema.verification_reports).where(isNotNull(schema.verification_reports.run_id)).all();
+    if (activeLocalEvidenceAttachmentIds(client, "run").size || activeLocalEvidenceAttachmentIds(client, "inspection").size || ofRuns.some(check => checks.has(check.id))) throw new EvidenceError("Run deletion is blocked by an active evidence import; cancel it first", 409);
+    tx.delete(schema.spans).run();
+    tx.delete(schema.live_events).run();
+    tx.delete(schema.annotations).run();
+    tx.delete(schema.runs).run();
   });
 }
 

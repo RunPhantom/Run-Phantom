@@ -12,6 +12,7 @@ export function useRunListSync(): void {
   const [sync] = useState(() => createRunListSync(queryClient, { lookup: ids => lookupRunFacts(ids), isDeleting: isRunDeleting }));
 
   useRunPhantomEvent<{ runIds?: unknown } | undefined>("spans", data => sync.spans(data?.runIds));
+  useRunPhantomEvent("runs_deleted", () => sync.clear());
   useRunPhantomEvent("clear", () => { sync.clear(); clearStarts(); });
   useEffect(() => {
     window.addEventListener("runphantom:run-removed", sync.removed);

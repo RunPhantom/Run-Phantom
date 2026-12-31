@@ -351,6 +351,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
+  deleted them too and did not say so. `runphantom reset` still deletes everything, and
+  now names it before it asks.
 - Dates in the terminal and in release reports are the dates on your clock, as on the
   page. They were in UTC and could be a day off.
 - `runphantom eval` names the button that downloads the right dataset file when it gets

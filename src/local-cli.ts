@@ -365,7 +365,8 @@ This deletes local traces and saved data after confirmation.
     return 1;
   }
   // Asked before anything is stopped, so that a "no" changes nothing.
-  console.error("This will permanently delete the local Run Phantom database.");
+  console.error("This will permanently delete the local Run Phantom database: runs, datasets, experiments, conversations, live checks, prompts and saved runs.");
+  console.error("To delete only the runs, answer no and choose Delete all runs in Settings.");
   const answer = await askLine('Type "Y" to continue: ');
   if (answer?.trim().toLowerCase() !== "y") {
     console.error(answer === null ? "\nreset cancelled, because nobody answered. Nothing was deleted." : "reset cancelled");
@@ -701,7 +702,7 @@ DAEMON
     runphantom stop                  Stop the daemon.
     runphantom status                Show daemon health.
     runphantom serve                 Run in the foreground.
-    runphantom reset                 Delete local traces after confirmation.
+    runphantom reset                 Delete all local data, datasets too, after confirmation.
     runphantom mcp                   Serve MCP over stdio.
 
 RUNS

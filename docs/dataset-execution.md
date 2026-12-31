@@ -117,7 +117,7 @@ normal trace retention rules.
 The profile holds up to 200 saved executions (4 MiB each, 32 MiB total) and
 5,000 attempts. Retries that a completed run did not need are not counted. At a
 limit, the daemon rejects new work and names the limit. Delete a dataset that
-has saved executions, or clear all runs, to make room. Receipts do not count
+has saved executions to make room. Receipts do not count
 toward a limit. `/capabilities` reports current use as `retained`.
 
 The daemon reserves room for every check result before it sends a request, so
