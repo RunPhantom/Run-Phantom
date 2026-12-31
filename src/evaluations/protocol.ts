@@ -142,7 +142,7 @@ export interface SnapshotSpan {
   start_time_ms?: number | null; end_time_ms?: number | null; duration_ms?: number | null;
   model?: string | null; provider?: string | null; input_tokens?: number | null; output_tokens?: number | null;
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
-  /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
+  /** The whole text of a model step or an agent that is over the limit (long-attributes.ts). Of its attributes only the reply is kept. */
   whole?: { attributes: string | null; receipt: string | null };
   /** A long value was left out of `attributes` while they were read. */
   shortened?: true;

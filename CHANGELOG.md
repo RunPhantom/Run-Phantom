@@ -351,6 +351,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A long prompt no longer stops the checks. A run with a step of more than 64 KB could
+  not be checked for tokens, failed steps or its reply, and the reason said that the
+  tokens were not reported. The tokens of the Vercel AI SDK, which adds them up on a
+  step around its requests, now count once and can be limited too.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.
