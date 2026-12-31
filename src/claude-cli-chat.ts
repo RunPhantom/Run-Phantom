@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessByStdio } from "child_process";
 import type { Readable } from "stream";
 import {
+  agentAccess,
   agentAnnotationSource,
   resolveRunPhantomMcpCommand,
   runPhantomSidepanelPrompt,
@@ -17,6 +18,7 @@ export interface ClaudeCliChatInput {
   sessionId?: string | null;
   userMessageId?: string | null;
   resumeSessionId?: string | null;
+  allowChanges?: boolean;
   abortSignal?: AbortSignal;
 }
 
@@ -77,7 +79,7 @@ export function buildClaudeArgs(input: ClaudeCliChatInput): string[] {
     "--mcp-config",
     JSON.stringify(mcpConfig),
     "--permission-mode",
-    process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE ?? "bypassPermissions",
+    process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE || (agentAccess("claude", input.allowChanges === true).allowed ? "bypassPermissions" : "default"),
     "--allowedTools",
     allowedMcpTools,
     // Claude Code (checked 2.1.281-2.1.283) offers AskUserQuestion in print

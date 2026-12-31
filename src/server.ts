@@ -102,12 +102,15 @@ import { AcpMcpError, AcpVerificationGrants } from "./acp-mcp";
 import { runClaudeCliChat } from "./claude-cli-chat";
 import { runCodexCliChat } from "./codex-cli-chat";
 import {
+  agentAccess,
   agentAnnotationSource,
   agentProviderLabel,
   defaultAgentLoadout,
   getAgentProvider,
+  getAllowChanges,
   parseAgentProvider,
   setAgentProvider,
+  setAllowChanges,
   resolveRunPhantomMcpCommand,
   type AgentProviderId,
 } from "./agent-chat";
@@ -2249,6 +2252,25 @@ export async function createServer(port: number, options: { comparisons?: Compar
     } finally { if (!shutdownTask) acpTransitioning = false; }
   });
 
+  const currentAccess = () => ({
+    claude: agentAccess("claude", getAllowChanges("claude")),
+    codex: agentAccess("codex", getAllowChanges("codex")),
+  });
+
+  app.get("/api/agent/access", (_req, res) => {
+    res.json(currentAccess());
+  });
+
+  app.post("/api/agent/access", (req, res) => {
+    const { provider, allowed } = (req.body ?? {}) as Record<string, unknown>;
+    if ((provider !== "claude" && provider !== "codex") || typeof allowed !== "boolean") {
+      res.status(400).json({ error: "provider must be 'claude' or 'codex', and allowed must be true or false" });
+      return;
+    }
+    setAllowChanges(provider, allowed);
+    res.json(currentAccess());
+  });
+
   app.get("/api/agent/sessions", (req, res) => {
     const cwd = cwdFromRequestOrActive(req, res);
     if (!cwd) return;
@@ -2387,6 +2409,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
         cwd,
         runId: typeof run_id === "string" ? run_id : null,
         resumeSessionId: providerSessionId,
+        allowChanges: getAllowChanges(requestProvider),
       };
       let verificationMcp: import("./acp-sessions").AcpMcpServer[] = [];
       if (acpScope) {

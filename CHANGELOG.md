@@ -263,6 +263,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **The chat beside each page can only read until you allow more.** Claude Code and
+  Codex now start with their permission checks on. They can read your runs and the project,
+  and change files or run commands without asking only if you turn that on, when
+  you connect them or in **Settings**. `RUNPHANTOM_CODEX_BYPASS_PERMISSIONS` now
+  needs `1` or `true` to turn the checks off.
 - **`runphantom setup` changes less.** It adds skills and tools only to the coding
   agents on this computer, names each file, and starts at login only with
   `--start-at-login` or a yes.

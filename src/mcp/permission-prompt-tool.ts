@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { allowChangesHint } from "../agent-chat";
 
 export const PERMISSION_PROMPT_TOOL = "permission_prompt";
 export const PERMISSION_PROMPT_TOOL_ENV = "RUNPHANTOM_PERMISSION_PROMPT_TOOL";
@@ -37,7 +38,9 @@ export function callPermissionPromptTool(name: string, args: Record<string, unkn
   const toolName = typeof args.tool_name === "string" && args.tool_name ? args.tool_name : "this tool";
   const decision = {
     behavior: "deny",
-    message: `Run Phantom's side pane cannot show a permission prompt, so ${toolName} was denied. Explain in your reply what you wanted to do, or ask the user there.`,
+    message: toolName === "AskUserQuestion"
+      ? "Run Phantom's side pane could not show AskUserQuestion. Ask the user in your reply."
+      : `Run Phantom's side pane cannot show a permission prompt, so ${toolName} was denied. Say in your reply what you wanted to do and that ${allowChangesHint("claude")}.`,
   };
   return { content: [{ type: "text" as const, text: JSON.stringify(decision) }] };
 }

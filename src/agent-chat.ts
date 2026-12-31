@@ -38,6 +38,8 @@ export interface AgentCliChatInput {
   sessionId?: string | null;
   userMessageId?: string | null;
   resumeSessionId?: string | null;
+  /** The saved choice of the user. Missing means that permission checks stay on. */
+  allowChanges?: boolean;
   abortSignal?: AbortSignal;
 }
 
@@ -70,21 +72,69 @@ export const RUN_PHANTOM_MCP_TOOLS = [
 
 const STATE_PATH = path.join(os.homedir(), ".runphantom", "agent-provider.json");
 
-export function getAgentProvider(): AgentProviderId {
-  const envProvider = parseAgentProvider(process.env.RUNPHANTOM_AGENT_PROVIDER);
-  if (envProvider) return envProvider;
+interface AgentState { provider: AgentProviderId; allow_changes: Record<SwitchableProviderId, boolean> }
+
+function readState(): AgentState {
+  let saved: { provider?: unknown; allow_changes?: { claude?: unknown; codex?: unknown } | null } | null = null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_PATH, "utf8")) as { provider?: unknown };
-    return parseAgentProvider(parsed.provider) ?? "claude";
-  } catch {
-    return "claude";
-  }
+    saved = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
+  } catch {}
+  return {
+    provider: parseAgentProvider(saved?.provider) ?? "claude",
+    allow_changes: { claude: saved?.allow_changes?.claude === true, codex: saved?.allow_changes?.codex === true },
+  };
+}
+
+function writeState(state: AgentState): void {
+  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
+  fs.writeFileSync(STATE_PATH, JSON.stringify({ ...state, updated_at: new Date().toISOString() }, null, 2) + "\n");
+}
+
+export function getAgentProvider(): AgentProviderId {
+  return parseAgentProvider(process.env.RUNPHANTOM_AGENT_PROVIDER) ?? readState().provider;
 }
 
 export function setAgentProvider(provider: AgentProviderId): AgentProviderId {
-  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-  fs.writeFileSync(STATE_PATH, JSON.stringify({ provider, updated_at: new Date().toISOString() }, null, 2) + "\n");
+  writeState({ ...readState(), provider });
   return provider;
+}
+
+/** OpenCode has no switch: its permission requests are always denied (acp-sessions.ts). */
+export type SwitchableProviderId = Exclude<AgentProviderId, "opencode">;
+
+export interface AgentAccess {
+  allowed: boolean;
+  /** The environment variable that decides instead of the switch. */
+  variable: string | null;
+}
+
+export function getAllowChanges(provider: AgentProviderId): boolean {
+  return provider !== "opencode" && readState().allow_changes[provider];
+}
+
+export function setAllowChanges(provider: SwitchableProviderId, allowed: boolean): void {
+  const state = readState();
+  writeState({ ...state, allow_changes: { ...state.allow_changes, [provider]: allowed } });
+}
+
+const CLAUDE_MODES_WITH_CHECKS = ["default", "manual", "plan", "dontAsk"];
+
+export function agentAccess(provider: SwitchableProviderId, allowChanges: boolean): AgentAccess {
+  if (provider === "claude") {
+    const mode = process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE;
+    if (mode) return { allowed: !CLAUDE_MODES_WITH_CHECKS.includes(mode), variable: "RUNPHANTOM_CLAUDE_PERMISSION_MODE" };
+    return { allowed: allowChanges, variable: null };
+  }
+  const bypass = process.env.RUNPHANTOM_CODEX_BYPASS_PERMISSIONS;
+  const sandbox = process.env.RUNPHANTOM_CODEX_SANDBOX;
+  if (bypass === "1" || bypass === "true") return { allowed: true, variable: "RUNPHANTOM_CODEX_BYPASS_PERMISSIONS" };
+  if (sandbox) return { allowed: sandbox !== "read-only", variable: "RUNPHANTOM_CODEX_SANDBOX" };
+  if (bypass) return { allowed: false, variable: "RUNPHANTOM_CODEX_BYPASS_PERMISSIONS" };
+  return { allowed: allowChanges, variable: null };
+}
+
+export function allowChangesHint(provider: SwitchableProviderId): string {
+  return `the user can allow it in Run Phantom under Settings, Agent endpoints, with the switch "Let ${agentProviderLabel(provider)} change files and run commands without asking"`;
 }
 
 export function parseAgentProvider(value: unknown): AgentProviderId | null {
