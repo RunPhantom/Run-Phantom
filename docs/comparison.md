@@ -50,7 +50,7 @@ The two kinds of mistakes are not equally bad for you. A faulty run that is not 
 
 ## Out of the box
 
-This is what each tool ships for agent runs, set up as its own documentation says. Nobody typed in a rule for the two companies. LangWatch Scenario is missing here, because it ships no ready-made checks.
+These are ready-made checks for agent runs that we picked from what each tool ships, set up as its own documentation says. Nobody typed in a rule for the two companies. LangWatch Scenario is missing here, because it ships no ready-made checks.
 
 | Tool | Score | 95% interval | Faulty runs caught | Good runs passed | Coach line | IT desk | Compared with Run Phantom |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |

@@ -78,7 +78,7 @@
 <text x="76" y="559" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="start" class="m">0</text>
 <text x="472" y="559" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="end" class="m">100</text>
 <text x="528" y="173" font-size="19" font-weight="400" fill="#EBEEF6" text-anchor="start" class="d">Out of the box</text>
-<text x="528" y="195" font-size="13.5" font-weight="400" fill="#A2AABC" text-anchor="start">What each tool ships for agent runs.</text>
+<text x="528" y="195" font-size="13.5" font-weight="400" fill="#A2AABC" text-anchor="start">Ready-made checks that we picked for each tool.</text>
 <text x="528" y="230" font-size="12.5" font-weight="400" fill="#A2AABC" text-anchor="start" class="m">1</text>
 <text x="552" y="230" font-size="15.5" font-weight="500" fill="#EBEEF6" text-anchor="start">AgentEvals<tspan dx="8" font-size="12.5" font-weight="400" fill="#A2AABC">★ 0.8k</tspan></text>
 <rect x="552" y="239" width="396" height="8" rx="4" fill="#1C2232"/>
@@ -141,6 +141,6 @@
 <text x="888.66" y="559" font-size="12.5" font-weight="400" fill="#A2AABC" text-anchor="end">one plain model call, no tool: 83.5</text>
 <text x="552" y="559" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="start" class="m">0</text>
 <text x="948" y="559" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="end" class="m">100</text>
-<text x="32" y="611" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">Made and run by the makers of Run Phantom. The model gpt-6-luna decided for every tool. The thin line on each bar is the 95% interval.</text>
-<text x="32" y="631" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">A tool that calls every run faulty would score 50. GitHub stars on 1 January 2027.</text>
+<text x="32" y="611" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool.</text>
+<text x="32" y="631" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">The thin line on each bar is the 95% interval. A tool that calls every run faulty would score 50. GitHub stars on 1 January 2027.</text>
 </svg>

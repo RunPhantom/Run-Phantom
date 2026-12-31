@@ -4,7 +4,7 @@
 <rect x="32" y="37" width="9" height="9" rx="1" fill="#0021CC"/>
 <text x="50" y="46" font-size="12.5" font-weight="400" fill="#0021CC" text-anchor="start" class="m">RUN PHANTOM AGAINST 6 OPEN-SOURCE TOOLS</text>
 <text x="32" y="86" font-size="31" font-weight="400" fill="#12151E" text-anchor="start" class="d">Ahead in <tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="650">10</tspan> of <tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="650">11</tspan> comparisons.</text>
-<text x="32" y="115" font-size="15.5" font-weight="400" fill="#586075" text-anchor="start">How many points Run Phantom scored more than each tool on 200 recorded agent runs. 7 leads are clear.</text>
+<text x="32" y="115" font-size="15.5" font-weight="400" fill="#586075" text-anchor="start">Six tools, two tests, the same 200 runs: how many points Run Phantom scored more. 7 leads are clear.</text>
 <rect x="32" y="133" width="13" height="13" rx="3" fill="#0021CC"/>
 <text x="53" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Clear lead</text>
 <rect x="156.75" y="133.75" width="11.5" height="11.5" rx="3" fill="#D1D7F6" stroke="#0021CC" stroke-width="1.5"/>
@@ -51,7 +51,7 @@
 <text x="454.6" y="551" font-size="17" font-weight="650" fill="#12151E" text-anchor="start" class="n">+11.0</text>
 <rect x="666.75" y="534.75" width="67.3" height="20.5" rx="3" fill="#D1D7F6" stroke="#0021CC" stroke-width="1.5"/>
 <text x="744.8" y="551" font-size="17" font-weight="650" fill="#12151E" text-anchor="start" class="n">+8.0</text>
-<text x="32" y="613" font-size="13" font-weight="400" fill="#586075" text-anchor="start">Made and run by the makers of Run Phantom. The model gpt-6-luna decided for every tool. The score goes from 0 to 100.</text>
+<text x="32" y="613" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool. The score goes from 0 to 100.</text>
 <text x="32" y="633" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The other leads could be chance, and so could the one of AgentEvals. GitHub stars on 1 January 2027.</text>
-<text x="32" y="653" font-size="13" font-weight="400" fill="#586075" text-anchor="start">* With a pass mark that we chose, because Opik names none.</text>
+<text x="32" y="653" font-size="13" font-weight="400" fill="#586075" text-anchor="start">* With a pass mark of 0.5 that we chose, because Opik names none. With 0.8, Opik would be one point ahead.</text>
 </svg>
