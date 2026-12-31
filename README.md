@@ -273,15 +273,11 @@ You have to turn it on, and we raised its daily limits for the test.
 
 ### Check the scores yourself
 
-All [runs, labels, answers and setups](./benchmarks/support-agents/README.md) are in this
-repository. One command works out the scores again from the saved answers, in a few seconds
-and without a network. It does not run the tools again.
+Every answer of every tool, [the setups and the script](./benchmarks/support-agents/README.md)
+that works out the scores are in this repository. The 200 runs and their labels are not
+published yet, so nobody outside can repeat the calculation so far.
 
-```bash
-python3 benchmarks/support-agents/score.py
-```
-
-Does a label or a setup look wrong to you? Please
+Does a setup look wrong to you? Please
 [open an issue](https://github.com/RunPhantom/Run-Phantom/issues). The
 [full report](./docs/comparison.md) has every detail.
 

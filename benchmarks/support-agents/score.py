@@ -24,6 +24,8 @@ SCOPE = {
 
 
 def load():
+    if not (HERE / "labels.jsonl").exists():
+        sys.exit("labels.jsonl is not in this folder. The runs and their labels are not published yet, and the scores need them.")
     labels = [json.loads(x) for x in (HERE / "labels.jsonl").read_text(encoding="utf-8").splitlines()]
     with (HERE / "answers.csv").open(newline="", encoding="utf-8") as f:
         lines = list(csv.DictReader(f))
