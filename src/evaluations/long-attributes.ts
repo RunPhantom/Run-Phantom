@@ -35,7 +35,7 @@ export function readLongAttributes(db: Database, runId: string, spans: readonly 
     const span = byId.get(id)!;
     if (failed) span.status = "ERROR";
     if (span.span_type === "LLM_GENERATION") span.whole = { attributes, receipt };
-    else if (attributes !== null) { span.attributes = attributes; span.unavailable!.attributes = false; }
+    else if (attributes !== null) { span.attributes = attributes; span.unavailable!.attributes = false; span.shortened = true; }
   }
 }
 

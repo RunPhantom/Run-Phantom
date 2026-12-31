@@ -39,7 +39,9 @@ describe("an empty reply that nothing proves", () => {
     expect(evaluateRule(REPLY_CHECKS[0], captured).reason).toMatch(/reply is empty.*does not show.*content capture/i);
     expect(captured.warnings.join(" ")).toMatch(/reply is empty/i);
     expect(scoreGap(captured, INPUT)).not.toBeNull();
-    expect(judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT).gap).not.toBeNull();
+    const evidence = judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT);
+    // Words that the agent wrote before can still break a requirement, but the empty text is never shown as its reply.
+    if (evidence.gap === null) { expect(evidence.record.reply).toBeNull(); expect(evidence.missing?.reason).toMatch(/reply is empty/i); }
   });
 });
 

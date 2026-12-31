@@ -401,8 +401,8 @@ await run({
     assert.deepEqual([lostPlan.problem, lostPlan.checks[1].status], [null, "inconclusive"]);
     judge.answers = [["yes", "yes"]];
     assert.deepEqual(summary(await askJudge(lostOnce, 1, { judgeConsent: { maxCalls: 1, maxCostUsd: Math.ceil(lostPlan.judge.limit!.minimumUsd! * 10_000) / 10_000 } })), ["fixed", "Fixed 1 of 1"], "the lowest limit is enough for a short run");
-    // The same run without an experiment. Another check already shows the failure, so the judge need not read it.
-    judge.answers = [["yes", "yes"]];
+    // The same run without an experiment. The judge reads what was recorded of it, and that answer passes nothing. Another check already shows the failure.
+    judge.answers = [["yes", "yes"], ["yes", "yes"]];
     assert.deepEqual(summary(await askJudge(rules(loose, [ASKS, rubric]), 1, limit)), ["fixed", "Fixed 1 of 1"]);
     // Two judge checks for one run, at the lowest limit.
     const two = await graded(runId, [ASKS, rubric, { ...rubric, rubric: "Again" } as Rule]).catch(() => null);

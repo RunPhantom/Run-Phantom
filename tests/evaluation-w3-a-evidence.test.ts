@@ -207,7 +207,10 @@ describe("tool results", () => {
       expect(evidence.gap).toBeNull();
       expect(JSON.stringify(evidence)).toContain("The last line.");
     }
-    for (const over of [page(17_000), { page: page(17_000) }]) expect(asked(over).gap).toContain("result");
+    for (const over of [page(17_000), { page: page(17_000) }]) {
+      const evidence = asked(over); if (evidence.gap !== null) throw new Error(evidence.gap);
+      expect(JSON.stringify(evidence.record)).not.toContain("word word"); expect(evidence.missing?.reason).toStartWith("The results of issue_refund");
+    }
   });
   test("long tool inputs are left out as before, so they take no room from a short one", () => {
     const refunded: Rule = { kind: "toolArgument", name: "issue_refund", path: "order", equals: 4471, match: "any" };

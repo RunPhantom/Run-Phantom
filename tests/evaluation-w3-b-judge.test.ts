@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { evaluateRubric, requirementsVerdict } from "../src/evaluations/judge";
 import { judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest } from "../src/evaluations/judge-request";
@@ -103,9 +104,9 @@ describe("the agent's own rules", () => {
   });
 });
 
-describe("missing evidence is never judged", () => {
-  const without = (status: ToolResultEvidence["status"]) => { const run = snapshot(); run.tools[1].result = { status, source: null, format: null, value: null }; return run; };
-  test.each(["missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"] as const)("a %s tool result sends nothing", async status => {
+const without = (status: ToolResultEvidence["status"]) => { const run = snapshot(); run.tools[1].result = { status, source: null, format: null, value: null }; return run; };
+describe("evidence that may not or cannot be judged", () => {
+  test.each(["withheld", "redacted"] as const)("a %s tool result sends nothing", async status => {
     const { result, sent } = await judge({}, without(status));
     expect(sent).toHaveLength(0);
     expect(result).toMatchObject({ status: "inconclusive", score: null });
@@ -114,14 +115,95 @@ describe("missing evidence is never judged", () => {
     expect((await judge({ evidence: { toolPath: true } }, without(status))).sent).toHaveLength(1);
   });
   test("other gaps in the trace", async () => {
-    const noArguments = snapshot(); delete noArguments.tools[0].arguments;
-    const hidden = snapshot("run", { tools: [tool("a", "issue_refund", 1, { orderId: "[REDACTED]" }, {})] });
-    for (const run of [noArguments, hidden, snapshot("run", { toolsComplete: false }), snapshot("run", { toolInventory: undefined }), snapshot("run", { agentCalls: undefined }), snapshot("run", { complete: false }), snapshot("run", { origin: "promptRun" }),
-      snapshot("run", { input: "Something else" }), snapshot("run", { input: null }), snapshot("run", { output: { value: REPLY, spanId: null, source: "agentRoot", complete: false } })]) {
+    const hidden = snapshot("run", { tools: [tool("a", "issue_refund", 1, { orderId: "[REDACTED]" }, {})] }), noTime = snapshot(); noTime.tools[0].startedAt = null;
+    const lossy = { toolsComplete: false, complete: false }, noReply = { value: null, spanId: null, source: "unavailable", complete: false } as const;
+    for (const run of [hidden, noTime, { ...noTime, ...lossy }, snapshot("run", { toolInventory: undefined }), snapshot("run", { ...lossy, toolInventory: undefined }), snapshot("run", { ...lossy, toolInventory: "shed" }), snapshot("run", { agentCalls: undefined }), snapshot("run", { ...lossy, agentCalls: undefined }), snapshot("run", { origin: "promptRun" }),
+      snapshot("run", { input: "Something else" }), snapshot("run", { input: null }),
+      // The reply was found, and its text was hidden or is too long.
+      snapshot("run", { output: { ...noReply, spanId: "run-root", source: "agentRoot" } }), snapshot("run", { output: { ...noReply, value: "Your key is [REDACTED]", source: "agentRoot" } }),
+      // More steps than a snapshot keeps, a step whose name is hidden, and a run that recorded nothing at all.
+      snapshot("run", { toolsComplete: false, metrics: { ...snapshot().metrics, toolCalls: 201 } }), snapshot("run", { toolsComplete: false, tools: [tool("a", "Unavailable", 1, {}, {})] }), snapshot("run", { tools: [], output: noReply, ending: "failed" })]) {
       const { result, sent } = await judge({}, run);
       expect(sent).toHaveLength(0); expect(result.status).toBe("inconclusive");
     }
     expect((await judge({ evidence: { expectedAnswer: true } })).sent).toHaveLength(0);
+  });
+});
+
+describe("a run with a gap in its recording", () => {
+  /** What the snapshot of such a run says once all of its text was read. tests/evaluation-judge-gaps.test.ts builds it from recorded steps. */
+  const checked = (run: Snapshot): Snapshot => ({ ...run, nothingHidden: true });
+  const noReply: Snapshot["output"] = { value: null, spanId: null, source: "unavailable", complete: false };
+  const crashed = () => checked(snapshot("run", { output: noReply, ending: "failed" }));
+  const asked = checked(snapshot("run", { toolsComplete: false, unrecordedTools: ["close_account"], metrics: { ...snapshot().metrics, toolCalls: null } }));
+  const lossy = (change: (run: Snapshot) => void) => { const run = snapshot(); change(run); return run; };
+  const missing = (sent: { body: any }) => record(sent).notRecorded as string[];
+
+  test("a crashed run without a reply fails on what it did before", async () => {
+    const { result, sent } = await judge({}, crashed(), () => openai([{ id: "R1", note: "No policy was read", step: 3, met: "no" }, { id: "R2", note: "n", step: 0, met: "unknown" }]));
+    expect(sent).toHaveLength(1); expect(record(sent[0])).toMatchObject({ reply: null, notRecorded: ["No reply of the agent was recorded; the run ended with an error."] });
+    expect(record(sent[0]).steps.map((step: any) => step.tool ?? step.from)).toEqual(["user", "lookup_order", "issue_refund"]);
+    expect(sent[0].body.messages[0].content).toContain("Part of this run was not recorded");
+    expect(result).toMatchObject({ status: "fail", score: null, spanIds: ["run-refund"] }); expect(result.reason).toStartWith("Not met: “The refund policy was checked before the refund”."); expect(result.reason).toEndWith("Part of this run was not recorded.");
+  });
+  const reads = { evidence: { toolPath: true, toolResults: true } } as const, empty = { value: "", spanId: "run-root", source: "agentRoot", complete: false } as const;
+  const gaps: Array<[string, Snapshot, string]> = [
+    ["no reply after a crash", crashed(), "No reply of the agent was recorded; the run ended with an error."],
+    ["no reply of a run that seems to have ended well", snapshot("run", { output: noReply, ending: "finished" }), "No reply of the agent could be read from the recording, so it may have replied all the same."],
+    ["an empty reply that nothing proves", snapshot("run", { output: empty }), "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing."],
+    ["the start of a reply", snapshot("run", { output: { ...empty, value: "Done. I refun", doubt: "cut" } }), "Only the start of the reply was recorded."],
+    ["a hash in place of the reply", snapshot("run", { output: { ...empty, value: "a".repeat(64), doubt: "hashed" } }), "A hash was recorded in place of the reply, so what the agent wrote is not known."],
+    ["a reply that may go on", snapshot("run", { output: { ...empty, value: REPLY } }), "The recording does not show whether the reply is whole."],
+    ["a step without an end", snapshot("run", { complete: false, toolsComplete: false, output: { ...empty, value: REPLY } }), "A step of this run is missing or has no recorded end, so more steps may be missing."],
+    ["a requested tool without a recorded run", asked, "The model asked for tool close_account; no execution of it was recorded."],
+    ["a tool that was asked for once more than it ran", { ...asked, unrecordedTools: ["issue_refund"] }, "The model asked for tool issue_refund more often than an execution of it was recorded."],
+    ["a model response without content", { ...asked, unrecordedTools: undefined, responseContentMissing: true }, "The content of at least one model response was not recorded, so the agent may have used tools that are not in `steps`."],
+    ["requests that could not be read", { ...asked, unrecordedTools: undefined }, "The recording does not show every tool that the agent asked for, so it may have used tools that are not in `steps`."],
+    ["arguments that were not captured", lossy(run => { delete run.tools[0].arguments; }), "The arguments of lookup_order in step 2 were not captured."],
+    ...([["missing", "were not captured"], ["truncated", "were shortened"], ["invalid", "could not be read"], ["incomplete", "are incomplete"], ["shed", "were dropped to fit a storage limit"]] as const).map(([status, words]): [string, Snapshot, string] => [`a ${status} tool result`, without(status), `The results of issue_refund in step 3 ${words}.`]),
+  ];
+  test.each(gaps.map(([name, run, fact]): [string, Snapshot, string] => [name, checked(run), fact]))("%s: the judge is told, a no fails and a yes never passes", async (_name, run, fact) => {
+    for (const requirements of [rule().requirements, undefined]) {
+      const met = (value: Met) => () => openai(answers(...Array<Met>(requirements ? 2 : 1).fill(value))), yes = await judge({ ...reads, requirements }, run, met("yes"));
+      expect(yes.sent).toHaveLength(1); expect(missing(yes.sent[0])).toEqual([fact]);
+      expect(yes.result).toMatchObject({ status: "inconclusive", score: null, actual: null }); expect(yes.result.reason).toContain("Part of this run was not recorded. It cannot pass a check. The judge found nothing broken in what was recorded."); expect(yes.result.requirements).toHaveLength(requirements ? 2 : 1);
+      expect((await judge({ ...reads, requirements }, run, met("unknown"))).result.status).toBe("inconclusive");
+      expect((await judge({ ...reads, requirements }, run, met("no"))).result).toMatchObject({ status: "fail", score: 0 });
+    }
+  });
+  test("what a step lacks is left out of it and never shown as empty", async () => {
+    const [step] = record((await judge({}, checked(without("missing")))).sent[0]).steps.filter((item: any) => item.tool === "issue_refund");
+    expect(step).toEqual({ n: 3, type: "tool", tool: "issue_refund", arguments: { orderId: "ord_4471", amountUsd: 129 } });
+  });
+  test("a hash and an empty text are not sent as the reply, and the start of a reply is", async () => {
+    const replies = await Promise.all(gaps.slice(2, 5).map(async ([, run]) => record((await judge({}, checked(run))).sent[0]).reply));
+    expect(replies).toEqual([null, "Done. I refun", null]);
+  });
+  test("a tool that was only asked for is enough to judge", async () => {
+    const run = { ...asked, tools: [], output: noReply, ending: "unanswered" as const };
+    const { sent } = await judge({}, run); expect(missing(sent[0])).toEqual(["No reply of the agent was recorded; the last model call asked for a tool, and no reply of the agent was recorded after it.", "The model asked for tool close_account; no execution of it was recorded."]);
+    // Without the tool steps, the record would hold only the question.
+    expect((await judge({ evidence: {} }, run)).sent).toHaveLength(0);
+  });
+  test("a run that nobody checked for hidden values sends nothing, as one that was saved before", async () => {
+    for (const [, run] of gaps) { const { nothingHidden: _checked, ...saved } = run, { sent, result } = await judge({}, saved); expect(sent).toHaveLength(0); expect(result).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("could not make sure") }); }
+  });
+  test("a hidden value beside a gap still sends nothing", async () => {
+    const run = { ...checked(without("redacted")), output: noReply, ending: "failed" as const }, { sent, result } = await judge({}, run);
+    expect(sent).toHaveLength(0); expect(result).toMatchObject({ status: "inconclusive" }); expect(result.sent).toBeUndefined();
+  });
+  test("a long reason still fits a saved result", async () => {
+    const run = { ...asked, unrecordedTools: ["a", "b", "c", "d"].map(name => name.repeat(120)) }, long = Array.from({ length: 6 }, (_, index) => ({ id: `r${index}`, text: "x".repeat(240) }));
+    for (const met of ["yes", "no", "unknown"] as const) { const { result } = await judge({ requirements: long }, run, () => openai(answers(...Array<Met>(6).fill(met)))); expect(result.reason.length).toBeLessThanOrEqual(L.MAX_REASON); expect(result.truncated).toBe(false); expect(boundRuleResult(result)).toEqual(result); }
+  });
+  test("the score from 0 to 1 is still not asked", async () => {
+    const { sent, fetch } = provider(() => Response.json({})), result = await evaluateRubric({ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 }, crashed(), INPUT, { fetch });
+    expect(sent).toHaveLength(0); expect(result.status).toBe("inconclusive");
+  });
+  test("the question about a whole run did not change, so its saved answers still count", () => {
+    const evidence = judgeEvidence(rule(), snapshot(), INPUT); if (evidence.gap !== null) throw new Error(evidence.gap);
+    // Made before runs with gaps were judged, and never regenerated by a test.
+    expect(createHash("sha256").update(JSON.stringify(requirementsRequest(rule(), evidence).body)).digest("hex")).toBe("7353de2f6588ca8c61c6d0f0fbece075f0db7bb52e3f3afd98c37dd0960a7ea1");
   });
 });
 

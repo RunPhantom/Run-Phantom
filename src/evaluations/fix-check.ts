@@ -7,6 +7,7 @@
  */
 import type { CaseResult, Rule, Status } from "./protocol";
 import { caseVerdict, MAX_PASSES } from "./batch-fold";
+import { onlyCountsAgainst } from "./judge-request";
 import { compareCode, type CodeVersion } from "./code-change";
 import { HIDDEN, type FailureSignature } from "./failure-signature";
 import type { FixCheck, SameFailure } from "./fix-loop-protocol";
@@ -79,7 +80,8 @@ function compareFailures(original: Repeat & { result: CaseResult }, next: Repeat
     const wanted = original.result.checks[index].requirements, answered = next.result.checks[index].requirements;
     if (wanted && answered) {
       const met = new Map(answered.map(item => [item.id, item.met])), broken = wanted.filter(item => item.met === "no").map(item => met.get(item.id));
-      return [broken.includes("no") ? "same" : broken.every(item => item === "yes") ? "different" : "unclear"];
+      const { case: item, snapshot } = next.result, rule = item.rules[index];
+      return [broken.includes("no") ? "same" : broken.every(item => item === "yes") && !(rule.kind === "rubric" && onlyCountsAgainst(rule, snapshot, item.input, item.expectedAnswer)) ? "different" : "unclear"];
     }
     const before = blamedStep(original.result, index), after = blamedStep(next.result, index);
     if (!before && !after) return ["same"];

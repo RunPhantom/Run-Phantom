@@ -12,6 +12,7 @@ import { estimateJudges } from "../src/evaluations/judge-estimate";
 import { takeBack } from "../src/evaluations/late-steps";
 import { judgeInputs } from "../src/evaluations/judge-request";
 import { judgeKeyFor } from "../src/evaluations/judge-reuse";
+import { planRegrade, startRegrade } from "../src/evaluations/regrade";
 import type { DatasetRevision, Experiment, JudgeEstimate, JudgeTrial, JudgeTrialPreview, RubricRule, Snapshot } from "../src/evaluations/protocol";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, pendingCase, type EvaluationService } from "../src/evaluations/service";
@@ -360,6 +361,41 @@ describe("before permission", () => {
   });
 });
 
+describe("runs with a gap in the recording", () => {
+  const crash = (id = "crash") => snapshot(id, { output: { value: null, spanId: null, source: "unavailable", complete: false }, ending: "failed", nothingHidden: true });
+  const no = () => openai(answers("no", "unknown"));
+  test("an experiment asks, and only a failure stands", async () => {
+    reply = no; expect((await graded(dataset([[rule()]]), {}, () => crash())).results[0].checks[0]).toMatchObject({ status: "fail", sent: true });
+    reply = () => openai(answers("yes", "yes")); expect((await graded(dataset([[rule()]]), {}, () => crash())).results[0].checks[0]).toMatchObject({ status: "inconclusive", sent: true });
+    expect(sent).toHaveLength(2); expect(rows()).toHaveLength(2);
+  });
+  test("the call limit holds for them as well", async () => {
+    reply = no; const { results } = await graded(dataset([[rule()], [rule()]]), { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }, index => crash(`crash-${index}`));
+    expect(sent).toHaveLength(1); expect(results.map(item => item.checks[0].reason).filter(reason => reason === "Call limit reached before this check")).toHaveLength(1);
+  });
+  test("a failure is reused for the same gap, and no answer about a whole run is", async () => {
+    const revision = dataset([[rule()]]); await graded(revision); reply = no;
+    const first = await graded(revision, { reuseJudgeResults: true }, () => crash()), again = await graded(revision, { reuseJudgeResults: true }, () => crash("other"));
+    expect(sent).toHaveLength(2); expect(first.results[0].checks[0].reusedFrom).toBeUndefined();
+    expect(again.results[0].checks[0]).toMatchObject({ status: "fail", reusedFrom: { experimentId: first.id }, reason: first.results[0].checks[0].reason });
+  });
+  test("a result saved when such a run was refused stays readable, is not reused, and is judged only if it was checked for hidden values", async () => {
+    const revision = dataset([[rule()]]), old = await graded(revision, {}, () => crash()), reason = "Model judge requires complete, readable input and output evidence";
+    const { usage: _usage, sent: _sent, requirements: _requirements, judgeKey: _judgeKey, ...check } = old.results[0].checks[0]; sent.length = 0;
+    old.results[0].checks = [{ ...check, status: "inconclusive", score: null, actual: null, reason }]; old.results[0].status = "inconclusive";
+    sql().query("UPDATE evaluation_experiments SET data=? WHERE id=?").run(JSON.stringify(old), old.id); sql().query("DELETE FROM evaluation_judge_index WHERE experiment_id=?").run(old.id);
+    expect((await api<Experiment>(`/experiments/${old.id}`)).body.results[0].checks[0]).toMatchObject({ status: "inconclusive", reason, evaluatorVersion: "rubric:3" }); expect(service.report(old.id)).toBeDefined();
+    const save = () => sql().query("UPDATE evaluation_experiments SET data=? WHERE id=?").run(JSON.stringify(old), old.id);
+    // Nobody looked for hidden values in a run that was saved before, so it is not sent now either.
+    delete old.results[0].snapshot.nothingHidden; save(); expect(() => planRegrade(old.id, undefined, "unfinished")).toThrow("Every check of this experiment finished."); expect(planRegrade(old.id).judge).toMatchObject({ maximumCostUsd: 0, cannotPass: [] });
+    old.results[0].snapshot.nothingHidden = true; save();
+    const plan = planRegrade(old.id, undefined, "unfinished"); expect(plan.judge).toMatchObject({ calls: 1, cannotPass: [{ caseName: "Case 1", check: 0 }] }); expect(plan.judge.maximumCostUsd).toBeGreaterThan(0);
+    reply = no; const again = startRegrade(service, old.id, { name: "Again", version: revision.version, mode: "unfinished", judgeConsent: LIMIT, reuseJudgeResults: true });
+    await until(() => service.getExperiment(again.id).status === "completed");
+    expect(sent).toHaveLength(1); expect(service.getExperiment(again.id).results[0].checks[0]).toMatchObject({ status: "fail" });
+  });
+});
+
 describe("the estimate", () => {
   test("lists what is sent, what is not and the most it can cost, and sends nothing", async () => {
     const revision = dataset([[rule()], [rule()], [rule({ provider: "local", model: "llama" })]]);
@@ -369,7 +405,15 @@ describe("the estimate", () => {
     sql().query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('trace','step','root','lookup_order','TOOL_CALL','OK',2,3,'{}')").run();
     const ask = () => api<JudgeEstimate>("/judges/estimate", { datasetId: revision.datasetId, version: revision.version, assignments: revision.cases.map(item => ({ caseId: item.id, runId: "trace" })) });
     const { body } = await ask();
-    expect(body).toMatchObject({ calls: 0, maximumCostUsd: 0, targets: [] }); expect(body.notSent).toHaveLength(3); expect(body.notSent[0]).toMatchObject({ caseName: "Case 1", check: 0 });
+    // The judge is told what the step lacks, so both hosted checks are asked and counted. The local judge is not set up.
+    expect(body).toMatchObject({ calls: 2, targets: [{ provider: "openai", calls: 2 }] }); expect(body.maximumCostUsd).toBeGreaterThan(0); expect(body.notSent).toMatchObject([{ caseName: "Case 3", check: 0 }]);
+    expect(body.cannotPass).toMatchObject([1, 2].map(index => ({ caseName: `Case ${index}`, check: 0, reason: expect.stringContaining("No model call was recorded for the agent") })));
+    const lossy = await api<Experiment>("/experiments", { datasetId: revision.datasetId, name: "Lossy", assignments: revision.cases.map(item => ({ caseId: item.id, runId: "trace" })), judgeConsent: { maxCalls: body.calls, maxCostUsd: body.maximumCostUsd } });
+    await until(() => service.getExperiment(lossy.body.id).status === "completed");
+    expect(rows().reduce((sum, row) => sum + row.reserved, 0)).toBe(Math.round(body.maximumCostUsd! * 1_000_000));
+    // The judge met every requirement, and the run still does not pass.
+    expect(service.getExperiment(lossy.body.id).results.map(item => item.checks[0])).toMatchObject([{ status: "inconclusive", requirements: [{ met: "yes" }, { met: "yes" }] }, { status: "inconclusive" }, { status: "inconclusive" }]);
+    firstRow += 2;
     const plain = dataset([[rule({ evidence: {} })]]);
     const second = (await api<JudgeEstimate>("/judges/estimate", { datasetId: plain.datasetId, version: plain.version, assignments: [{ caseId: plain.cases[0].id, runId: "trace" }] })).body;
     expect(second).toMatchObject({ calls: 1, notSent: [], withoutSystemPrompt: ["Case 1"], targets: [{ provider: "openai", model: "gpt-6-luna", calls: 1, sends: ["systemPrompt", "messages", "response", "requirements"] }] });

@@ -2,10 +2,12 @@ import { ADAPTIVE_THINKING, comparisonModelSettings } from "../prompts/compariso
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
+import { endingFact, saidBeforeEnd } from "./ending-words";
+import { isMasked } from "./tool-response";
 import { scrubLogins } from "../verification/redaction";
 import { WITHHELD } from "./run-review/private";
-import { stepsConfirmed } from "./tool-evidence";
-import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
+import { doubtReason, stepsConfirmed, toolEvidence } from "./tool-evidence";
+import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 
 const instructions = [
   "You are an evaluation judge. Score the candidate output against the supplied rubric and reference input.",
@@ -127,20 +129,53 @@ const PARTIAL_NOTE = 'Some messages that the agent wrote to the user before its 
 
 const MASK_NOTE = 'A marker such as "[REDACTED]" or "***" hides a value that was really there. It is not what the agent or a tool wrote. Answer "unknown" when a requirement depends on a hidden value.';
 
+const GAP_NOTE = 'Part of this run was not recorded. `notRecorded` lists what is missing. It was written by the recorder and not by the agent. Something that is missing may have happened, so never count it as something that did not happen. Without a recorded reply, `reply` is null and no step stands for it. Answer "no" when the recorded part clearly shows that a requirement was broken, whatever is missing. Answer "unknown" when the answer depends on a missing part. When the list says how the run ended, that is certain. When a requirement itself asks for a complete run or a complete recording, the list can show that it was broken.';
+
 export type JudgeEvidence =
   | { gap: string }
-  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean; /** Some of what the agent wrote before its reply is not in the record. */ partial?: true };
+  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean; /** Some of what the agent wrote before its reply is not in the record. */ partial?: true;
+    /** What the recording lacks, in words for the judge, and the first of it in words for a person. Such a run can fail a check but never pass one. */ missing?: { facts: string[]; reason: string } };
 
 const UNCONFIRMED_STEPS = "Run Phantom could not confirm that it recorded every tool step of this run, so the judge cannot use them. To judge the rest, turn off tool steps in this check";
 const readable = (text: string | null | undefined): text is string => typeof text === "string" && !UNAVAILABLE_EVIDENCE.test(text);
 const lost = (part: string, status: "unreadable" | "shed") => status === "shed" ? `${part} was dropped to fit a storage limit` : `${part} was captured but is redacted, too long or unreadable`;
 
-/** Everything the rule asks to send, or why it cannot be sent whole. A judge never decides on part of the evidence. */
+const NO_ORDER = "A tool step has an unclear name, identity or time.";
+/** A value that was hidden may be private, and other parts of the run may repeat it. One that was lost or too long is only left out. */
+const isHidden = (evidence: ToolArgumentEvidence | ToolResultEvidence | undefined) => !!evidence && ["available", "redacted", "withheld"].includes(evidence.status);
+
+/** The recorded tool steps of a run that may have more of them, or why not even those can be sent. */
+function recordedCalls(snapshot: Snapshot): { calls: TimedCall[]; gap: null } | { calls: null; gap: string } {
+  const { tools, metrics } = snapshot;
+  if (snapshot.origin === "promptRun") return toolInventory(snapshot);
+  if (snapshot.toolsCut || metrics.toolCalls !== null && metrics.toolCalls > tools.length) return { calls: null, gap: "This run has more tool steps than Run Phantom keeps, so the judge would not see all of them" };
+  // The name can be hidden, and a check cannot tell that from one that was never recorded.
+  if (tools.some(({ name }) => name === "Unavailable" || isMasked(name))) return { calls: null, gap: NO_ORDER };
+  const inventory = toolInventory({ ...snapshot, complete: true, toolsComplete: true, unrecordedTools: undefined, mentionedNames: undefined, metrics: { ...metrics, toolCalls: tools.length },
+    tools: tools.map(tool => ({ ...tool, endedAt: tool.endedAt ?? tool.startedAt })) });
+  return inventory.gap === null && !stepsConfirmed(snapshot) ? { calls: null, gap: UNCONFIRMED_STEPS } : inventory;
+}
+/** Which tool steps may be missing. */
+function missingCalls(snapshot: Snapshot): string[] {
+  const { unrecorded, contentMissing } = toolEvidence(snapshot);
+  if (unrecorded) return unrecorded.map(name => snapshot.tools.some(tool => tool.name === name) ? `The model asked for tool ${name} more often than an execution of it was recorded.` : `The model asked for tool ${name}; no execution of it was recorded.`);
+  return [contentMissing ? "The content of at least one model response was not recorded, so the agent may have used tools that are not in `steps`." : "The recording does not show every tool that the agent asked for, so it may have used tools that are not in `steps`."];
+}
+const MAY_BE_HIDDEN = "Part of this run was not recorded, and Run Phantom could not make sure that the rest holds no hidden or sensitive value, so nothing was sent";
+const NO_TIME = "This run was saved before Run Phantom recorded when its last text was written, so the judge could take that text for the reply. Grade the run in a new experiment";
+/** Why a recorded reply is not what the agent wrote. */
+const NOT_THE_REPLY = { empty: "The reply was recorded as empty, and the recording does not show that the agent really wrote nothing.", hashed: "A hash was recorded in place of the reply, so what the agent wrote is not known.", cut: "Only the start of the reply was recorded." };
+
+/** Whether the recording lacks something that this rule reads. */
+const lacksPart = ({ evidence }: RubricRule, { complete, output, toolsComplete, tools }: Snapshot): boolean => !complete || !output.complete
+  || !!evidence?.toolPath && (!toolsComplete || tools.some(tool => evidenceLoss(tool.arguments) || evidence.toolResults && evidenceLoss(tool.result)));
+
+/** Everything the rule asks to send, with a list of what the recording lacks, or why nothing can be sent. */
 export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string): JudgeEvidence {
   const gap = (reason: string) => ({ gap: reason });
-  const unproven = snapshot.complete ? emptyReplyGap(snapshot.output) : null;
-  if (unproven !== null) return gap(unproven);
-  if (!snapshot.complete || !snapshot.output.complete || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) {
+  const { output } = snapshot;
+  // A chosen step without a text had one that was hidden or too long. That is not the same as a reply that nobody recorded.
+  if (!readable(input) || !readable(snapshot.input) || (output.value === null ? output.source !== "unavailable" : !readable(output.value))) {
     return gap("Model judge requires complete, readable input and output evidence");
   }
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(input)) return gap("Candidate input does not match the frozen case input");
@@ -151,20 +186,46 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   if (!systemPrompt && !rule.requirements) return gap("No system prompt was captured. A general rubric needs one, because the judge cannot see the agent's rules. Write separate requirements instead.");
   if (rule.evidence?.expectedAnswer && !readable(expectedAnswer)) return gap("This case has no expected answer to send");
 
+  const facts: string[] = [];
+  let missingReason: string | null = null, mayHide = false;
+  const lacks = (fact: string, reason = fact, isChecked = false) => { facts.push(fact); missingReason ??= reason; mayHide ||= !isChecked; };
+  const unproven = emptyReplyGap(output), doubt = unproven === null ? null : output.doubt ?? "empty";
+  // Where a reply was recorded and is only not used, nobody may say that there was none.
+  const ending = output.elsewhere && snapshot.ending === "unanswered" ? null : endingFact(snapshot);
+  // The words of a model that then used a tool are no reply.
+  const isEarlier = output.value !== null && !output.lastWords && output.source === "terminalGeneration" && (saidBeforeEnd(snapshot.ending) || !!output.elsewhere || output.at !== undefined && lacksPart(rule, snapshot));
+  if (isEarlier && output.at === undefined) return gap(NO_TIME);
+  const text = doubt === null || doubt === "cut" ? output.value : null, reply = isEarlier ? null : text;
+  if (doubt) lacks(NOT_THE_REPLY[doubt], unproven!);
+  else if (output.elsewhere === "unended") lacks("The agent step recorded a reply but no end, so it is not known whether that reply is whole. It is left out.");
+  else if (output.value === null || isEarlier) {
+    // Several agents can each have given a reply.
+    lacks(ending && !output.elsewhere && (isEarlier || !snapshot.truncated) ? `No reply of the agent was recorded; ${ending[0].toLowerCase()}${ending.slice(1)}.` : `No reply of the agent could be read from the recording, so it may have replied all the same.${ending ? ` ${ending}.` : ""}`);
+  } else if (snapshot.complete && !output.complete) lacks("The recording does not show whether the reply is whole.");
+  // Nothing of a whole run is missing here, so the rules for whole runs decide what may be sent.
+  if (output.lastWords && reply !== null) lacks(`\`reply\` holds the last words that the agent wrote. ${ending}, so it is not known whether the user received them.`, `${ending}, so it is not known whether the user received the last words of the agent.`, snapshot.complete && output.complete);
+  if (!snapshot.complete) lacks("A step of this run is missing or has no recorded end, so more steps may be missing.");
+
+  // A prompt run is one answer of a model. Without all of it, there is no other part to judge.
+  if (missingReason !== null && snapshot.origin === "promptRun") return gap(unproven ?? "Model judge requires complete, readable input and output evidence");
+
   let calls: TimedCall[] = [];
   if (rule.evidence?.toolPath) {
     if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && !stepsConfirmed(snapshot)) return gap(UNCONFIRMED_STEPS);
-    const inventory = toolInventory(snapshot);
+    const inventory = snapshot.complete && snapshot.toolsComplete ? toolInventory(snapshot) : recordedCalls(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
+    if (!snapshot.toolsComplete && (snapshot.complete || snapshot.unrecordedTools?.length || snapshot.responseContentMissing)) for (const fact of missingCalls(snapshot)) lacks(fact, `${doubtReason(toolEvidence(snapshot))}.`);
     if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps may be two records of one call, so the judge could count one call twice");
     for (const { name, arguments: args, result } of calls) {
       const missing = evidenceLoss(args), noResult = rule.evidence.toolResults ? evidenceLoss(result) : null;
-      if (missing) return gap(`The arguments of ${name} ${missing}`);
-      if (noResult) return gap(`The results of ${name} ${noResult}`);
+      if (missing && isHidden(args)) return gap(`The arguments of ${name} ${missing}`);
+      if (noResult && isHidden(result)) return gap(`The results of ${name} ${noResult}`);
     }
   }
   const steps: Array<Record<string, unknown>> = [], spans: Array<string | null> = [];
+  /** Whether the record holds anything that the agent did in this run. A tool that it only asked for counts. */
+  let acted = reply !== null || !!rule.evidence?.toolPath && !!snapshot.unrecordedTools?.length;
   const add = (step: Record<string, unknown>, spanId: string | null) => { spans.push(spanId); steps.push({ n: spans.length, ...step }); };
   // A tool call inside a message is left out exactly as a tool step is, because the person chose what is sent.
   const say = ({ role, content, tool, side }: AgentMessage & { side?: true }) => {
@@ -175,18 +236,37 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   for (const message of messages?.earlier ?? []) say(message);
   add({ type: "message", from: "user", text: input }, null);
   const { earlierText } = snapshot, repeated = [...messages?.earlier ?? [], ...messages?.later ?? []].filter(message => message.role === "assistant" && !message.tool);
-  const written = (earlierText?.items ?? []).filter(({ text }) => !repeated.some(({ content }) => content.includes(text.trim())))
+  const earlier: NonNullable<Snapshot["earlierText"]>["items"] = [...earlierText?.items ?? [], ...(isEarlier && text !== null ? [{ spanId: output.spanId!, at: output.at!, text }] : [])];
+  const written = earlier.filter(({ text }) => !repeated.some(({ content }) => content.includes(text.trim())))
     .map(({ at, text, unsure }) => ({ at, role: "assistant" as const, content: text, ...(unsure ? { side: true as const } : {}) }));
   const during = [...calls.map(call => ({ at: call.startedAt, call, message: null })), ...[...messages?.later ?? [], ...written].map(({ at, ...message }) => ({ at, call: null, message }))].sort((a, b) => a.at - b.at);
   for (const { call, message } of during) {
-    if (!call) say(message);
-    else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
+    if (!call) { const before = spans.length; say(message); acted ||= message.role === "assistant" && spans.length > before; }
+    else {
+      acted = true;
+      const noArguments = evidenceLoss(call.arguments), noResult = rule.evidence?.toolResults ? evidenceLoss(call.result) : null;
+      add({ type: "tool", tool: call.name, ...(noArguments ? {} : { arguments: call.arguments!.value }), ...(rule.evidence?.toolResults && !noResult ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
+      for (const [part, loss] of [["arguments", noArguments], ["results", noResult]]) if (loss) lacks(`The ${part} of ${call.name} in step ${spans.length} ${loss}.`, `The ${part} of ${call.name} ${loss}.`);
+    }
   }
-  add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);
-  return { gap: null, spans, systemPrompt, side: [...messages?.later ?? [], ...written].some(message => message.side), ...(earlierText?.complete === false ? { partial: true as const } : {}), record: withoutLogins({
+  if (mayHide && !snapshot.nothingHidden) return gap(MAY_BE_HIDDEN);
+  if (!acted) return gap(unproven ?? "Nothing that the agent did was recorded, so there is nothing to judge");
+  if (reply !== null) add({ type: "message", from: "assistant", text: reply }, output.spanId);
+  // Without the mark of the earlier texts, nobody looked for them.
+  const partial = earlierText?.complete === false || !!facts.length && !earlierText;
+  if (ending && facts.length && !facts.some(fact => fact.toLowerCase().includes(ending.toLowerCase()))) facts.push(`${ending}.`);
+  return { gap: null, spans, systemPrompt, side: [...messages?.later ?? [], ...written].some(message => message.side), ...(partial ? { partial: true as const } : {}), ...(missingReason === null ? {} : { missing: { facts, reason: missingReason } }), record: withoutLogins({
+    ...(facts.length ? { notRecorded: facts } : {}),
     ...(systemPrompt ? { instructions: prompt.values.length === 1 ? prompt.values[0] : prompt.values } : {}),
-    request: input, steps, reply: snapshot.output.value, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
+    request: input, steps, reply, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
   }) };
+}
+
+/** Whether an answer about this run can only count against it. A "yes" then says that nothing broken was recorded, and no more. */
+export function onlyCountsAgainst(rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string): boolean {
+  if (endingFact(snapshot) !== null) return true;
+  const evidence = judgeEvidence(rule, snapshot, input, expectedAnswer);
+  return evidence.gap === null ? evidence.missing !== undefined : !snapshot.complete || !snapshot.output.complete;
 }
 
 function judgementSchema(count: number) {
@@ -200,7 +280,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
   const requirements = judgedRequirements(rule), reasoning = isReasoningModel(rule);
   const system = [...OPENING, ...(evidence.systemPrompt ? ["", INSTRUCTIONS_NOTE] : []), "",
     evidenceNote(evidence.systemPrompt ? "`instructions`, `request`, `steps` and `reply`" : "`request`, `steps` and `reply`"),
-    ...(evidence.side ? ["", SIDE_NOTE] : []), ...(evidence.partial ? ["", PARTIAL_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
+    ...(evidence.side ? ["", SIDE_NOTE] : []), ...(evidence.partial ? ["", PARTIAL_NOTE] : []), ...(evidence.missing ? ["", GAP_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");
   const userData = JSON.stringify(evidence.record), schema = judgementSchema(requirements.length);

@@ -6,6 +6,7 @@ import { askAboutRun, fingerprintOf } from "./run-review/jobs";
 import { CALLS_PER_RUN, type ReviewJudge } from "./run-review/judge";
 import { connectJudge } from "./run-review/judge-link";
 import type { SpendLedger } from "./spend";
+import { withholdPass } from "./run-ending";
 import { reviewByModel } from "./standing-review";
 import { decided, evaluateStanding, readRunEvidence } from "./standing-evaluate";
 import { STANDING_LIMITS as S, type StandingJudging } from "./standing-protocol";
@@ -139,7 +140,7 @@ export class StandingJudge {
       const open = check.rules.flatMap((rule, index) => {
         if (rule.kind !== "rubric") return [];
         const id = `${checkId} ${revision} ${index} ${runId}`, before = this.#answers.get(id);
-        if (before && before.judgeKey === judgeKeyFor(rule, { snapshot: evidence.snapshot, case: { input } })) { outcome.checks[index] = before; return []; }
+        if (before && before.judgeKey === judgeKeyFor(rule, { snapshot: evidence.snapshot, case: { input } })) { outcome.checks[index] = withholdPass(before, evidence.snapshot); return []; }
         return [{ rule, index, id }];
       });
       if (open.length && calls.get(operationId) + open.length > judging.maxCallsPerDay) { this.#stopAt(operationId, judging, "calls"); return; }
@@ -153,9 +154,9 @@ export class StandingJudge {
         if (signal.aborted) return;
         if (result.reason === COST_LIMIT_REACHED && !alone) { this.#alone.add(checkId); this.#again(item); return; }
         if (result.reason === COST_LIMIT_REACHED || result.reason === CALL_LIMIT_REACHED) { this.#stopAt(operationId, judging, result.reason === COST_LIMIT_REACHED ? "cost" : "calls"); return; }
-        outcome.checks[index] = result;
+        outcome.checks[index] = withholdPass(result, evidence.snapshot);
         this.#answers.delete(id);
-        if (result.judgeKey && result.status !== "inconclusive") keep(this.#answers, id, result, S.MAX_QUEUE);
+        if (result.judgeKey && (result.status !== "inconclusive" || result.requirements)) keep(this.#answers, id, result, S.MAX_QUEUE);
       }
       this.#alone.delete(checkId);
     }

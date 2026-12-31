@@ -23,6 +23,8 @@ export const connectJudge = ({ spend, database }: Pick<ExtensionContext, "spend"
   plan(rule, view) {
     const snapshot = withTools(view), evidence = judgeEvidence(rule, snapshot, snapshot.input);
     if (evidence.gap !== null) return evidence;
+    // A review counts every "yes" as something that is in order, so it needs the whole run.
+    if (evidence.missing) return { gap: evidence.missing.reason };
     const { promptBytes, maxOutputTokens, system, userData } = requirementsRequest(rule, evidence), ceiling = callCeiling(rule, promptBytes, maxOutputTokens);
     return { gap: null, ceilingUsd: ceiling === null ? null : ceiling / 1_000_000, seesInstructions: seesInstructions(view), text: `${system}\n\n${JSON.stringify(JSON.parse(userData), null, 2)}` };
   },

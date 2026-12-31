@@ -28,7 +28,7 @@ export function CheckDetail({ check, result, index, before = null, shared = fals
       <span className="case-check-verdict">{before && before !== check.status && <><Outcome status={before} /><span aria-hidden="true">→</span><span className="sr-only">then</span></>}<Outcome status={check.status} /></span>
     </div>
     <p className="text-rp-ink-muted [overflow-wrap:anywhere]">{check.reason}</p>
-    {check.source === "llm" && <><p aria-label="Model judge score">Score: {measurement(check.score)}</p><JudgeResult check={check} rule={rule?.kind === "rubric" ? rule : undefined} runId={result.runId} running={check.reason === "Pending evaluation"} /></>}
+    {check.source === "llm" && <><p aria-label="Model judge score">Score: {measurement(check.score)}</p><JudgeResult check={check} rule={rule?.kind === "rubric" ? rule : undefined} result={result} running={check.reason === "Pending evaluation"} /></>}
     {(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted ? "Sensitive values were redacted. " : ""}{check.truncated ? "Some expected or actual text was cut short." : ""}</p>}
     {!hidden && <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
       <div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.expected)}</dd></div>

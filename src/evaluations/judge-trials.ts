@@ -126,7 +126,7 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
       const obj = object(body); fields(obj, ["rule", "experimentIds"]);
       const selection = parseSelection(obj);
       const { cases, skipped } = selectCases(selection), estimate = estimateJudges(cases);
-      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd, selectionTag: tagOf(cases), blocked: missingKey(selection.rule), withoutSystemPrompt: estimate.withoutSystemPrompt };
+      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd, selectionTag: tagOf(cases), blocked: missingKey(selection.rule), cannotPass: estimate.cannotPass, withoutSystemPrompt: estimate.withoutSystemPrompt };
     },
     start(body) {
       if (!open) throw new EvaluationError("The workspace is being cleared", 409);
