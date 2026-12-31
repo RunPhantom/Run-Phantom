@@ -12,6 +12,8 @@ import { useCoarsePointer } from "../hooks/use-mobile";
 // Half the width of a typical axis label at 12px mono. A label
 // whose centre falls within this of the right edge is right-aligned instead.
 const LABEL_EDGE_GUARD_PX = 30;
+/** One 11px Geist Mono character, the padding and border around a label, and the warning sign before it. Half a duration such as "720m" reads as another unit. */
+const BAR_CHAR_PX = 6.6, BAR_LABEL_PAD = 8, BAR_WARNING_W = 13;
 const EMPTY_AGENTS: SubAgent[] = [];
 
 function timingLabel(span: Span): string {
@@ -534,6 +536,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
             const w = Math.min(chartW - left, Math.max((entry.width / 100) * chartW, MIN_BAR_W));
             const isErr = span.status === "ERROR";
             const isLLM = span.span_type?.includes("LLM");
+            const duration = timingLabel(span), durationFits = w >= duration.length * BAR_CHAR_PX + BAR_LABEL_PAD + (isErr ? BAR_WARNING_W : 0);
             const bar = isErr ? BAR_STYLE.error : isLLM ? BAR_STYLE.llm : BAR_STYLE.action;
             const focusBarTool = () => {
               setSelected({ key: entry.key, id: span.id });
@@ -600,7 +603,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
                         <text x="7" y="11" textAnchor="middle" fill="var(--rp-danger)" fontSize="9" fontWeight="900" fontFamily="ui-sans-serif, system-ui, sans-serif">!</text>
                       </svg>
                     )}
-                    {timingLabel(span)}
+                    {durationFits && duration}
                   </span>
                 )}
               </button>

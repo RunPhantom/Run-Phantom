@@ -216,7 +216,7 @@ function InlineEdit({ value, onConfirm, className, style, inputStyle }: {
   return (
     <button type="button" aria-label={`Rename ${value}`} title={value} className={`group/edit inline-flex min-w-0 max-w-full items-center gap-1 cursor-pointer bg-transparent text-left ${className ?? ""}`} style={style}
       onClick={() => setEditing(true)}>
-      <span className="min-w-0 truncate">{value}</span>
+      <span className="min-w-0 truncate max-md:whitespace-normal max-md:[overflow-wrap:anywhere]">{value}</span>
       <Pencil aria-hidden="true" className="size-3 shrink-0 text-rp-ink-muted opacity-0 transition-opacity duration-250 ease-standard group-hover/edit:opacity-100" />
     </button>
   );
@@ -548,7 +548,7 @@ function ViewHeader({
       ) : (
         <>
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2">
+            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2 max-md:w-full max-md:flex-wrap max-md:gap-y-1">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
               <span data-run-heading tabIndex={-1} className="flex min-w-[3rem]">
                 {onFork && !active ? (
@@ -557,7 +557,7 @@ function ViewHeader({
                     className="truncate font-display text-22 font-semibold leading-7 tracking-[-0.02em] text-rp-ink"
                     inputStyle={{ fontSize: 22, fontWeight: 600 }} />
                 ) : (
-                  <h2 title={displayTitle} className="min-w-0 truncate font-display text-22 font-semibold leading-7 tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
+                  <h2 title={displayTitle} className="min-w-0 truncate max-md:whitespace-normal max-md:[overflow-wrap:anywhere] font-display text-22 font-semibold leading-7 tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
                 )}
               </span>
               <span
