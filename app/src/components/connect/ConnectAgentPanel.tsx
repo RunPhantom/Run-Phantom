@@ -62,7 +62,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
       return (
         <Step title="Paste this into your coding agent">
           <Hint>Open the project of your agent in Claude Code, Codex, Cursor or another coding agent, and paste the text. It asks you before it changes your code and before it runs your agent. You can paste it twice.</Hint>
-          <CodeBlock code={setupPrompt(cli)} label="Copy setup text" caption="Text for your coding agent" maxHeight={compact ? 260 : 560} unavailable={unavailable} data-connect-prompt />
+          <CodeBlock code={setupPrompt(cli)} prose label="Copy setup text" caption="Text for your coding agent" maxHeight={compact ? 260 : 560} unavailable={unavailable} data-connect-prompt />
         </Step>
       );
     case "typescript": {

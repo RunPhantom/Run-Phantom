@@ -62,7 +62,7 @@ describe("connect commands", () => {
   test("a source checkout names its own folder in every command, and a non-default port", () => {
     expect(cliCommand({ port: 5947, runtime: "source" }, "setup --global")).toBe('bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
     expect(cliCommand({ port: 6540, runtime: "source" }, "setup --global")).toBe('RUNPHANTOM_PORT=6540 bun --cwd="/path/to/Run-Phantom" src/index.ts setup --global');
-    expect(cliCommand({ port: 5947, runtime: "source", folder: "/home/me/Run-Phantom" }, "status")).toBe('bun --cwd="/home/me/Run-Phantom" src/index.ts status');
+    expect(cliCommand({ port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }, "status")).toBe('bun --cwd="/opt/Run-Phantom" src/index.ts status');
     expect(cliCommand({ port: 5947, runtime: "binary" }, "setup --global")).toBe("runphantom setup --global");
     expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global --cwd /path/to/your/project");
   });
@@ -255,6 +255,6 @@ describe("local service", () => {
     expect(await readLocalService(fake({ ok: true, service: "runphantom", port: 6540, runtime: "binary" })))
       .toEqual({ port: 6540, endpoint: "http://127.0.0.1:6540/v1/traces", runtime: "binary" });
     expect((await readLocalService(fake({ ok: true, service: "runphantom", port: 5947 }))).runtime).toBe("source");
-    expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "source", folder: "/home/me/Run-Phantom" }))).folder).toBe("/home/me/Run-Phantom");
+    expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }))).folder).toBe("/opt/Run-Phantom");
   });
 });

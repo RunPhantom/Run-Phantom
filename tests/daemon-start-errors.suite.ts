@@ -108,10 +108,10 @@ test("the printed commands start Run Phantom from a project with the same file n
   const project = path.join(profile, "their project"), port = await freePort();
   mkdirSync(path.join(project, "src"), { recursive: true });
   writeFileSync(path.join(project, "src/index.ts"), 'console.log("THEIR PROGRAM RAN");');
-  writeFileSync(path.join(project, ".env"), "ANTHROPIC_API_KEY=sk-ant-from-the-project\n");
+  writeFileSync(path.join(project, ".env"), "ANTHROPIC_API_KEY=of-the-project\n");
   const inProject = async (args: string[]) => {
     const child = Bun.spawn([process.execPath, `--cwd=${path.resolve(import.meta.dir, "..")}`, "src/index.ts", ...args], { cwd: project, stdin: "ignore", stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: "", RUNPHANTOM_PORT: String(port), OPENAI_API_KEY: "sk-from-the-shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9", NO_PROXY: "", no_proxy: "" } });
+      env: { ...process.env, HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: "", RUNPHANTOM_PORT: String(port), OPENAI_API_KEY: "of-the-shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9", NO_PROXY: "", no_proxy: "" } });
     const [status, out, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { status, out: out + error };
   };

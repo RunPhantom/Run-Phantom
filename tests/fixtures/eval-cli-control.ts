@@ -54,7 +54,7 @@ await play({
     await expectCode(2, [...GO, "--url", "http://127.0.0.1:1"], /twice/);
     assert.equal(calls.length, 0);
     const down = Bun.spawnSync([...command, "eval", ...GO, "--url", "http://127.0.0.1:1"], { cwd: directory, env: { HOME: os.homedir(), PATH: process.env.PATH! } });
-    assert.equal(down.exitCode, 2); assert.match(down.stderr.toString(), /runphantom start/);
+    assert.equal(down.exitCode, 2); assert.match(down.stderr.toString(), /Start it with: .* start\n/);
 
     const good = await expectCode(0, GO, /Passed\. All 3 cases passed/);
     assert.match(good.err, /policy [a-f0-9]{64}/); assert.match(good.err, /3 agent calls/);

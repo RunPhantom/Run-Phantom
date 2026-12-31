@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "../ui/button";
 import { copyText } from "../run-detail/CopyButton";
 
 type CopyState = "idle" | "copied" | "failed";
@@ -28,20 +29,22 @@ function CopyStatus({ state }: { state: CopyState }) {
  * A labelled, copyable command or file. `label` names the copy button ("Copy curl command").
  * `inline` renders one line with an icon button, for a value rather than a program.
  * `copyValue` is what lands on the clipboard when it should differ from what is shown.
+ * `prose` is for a text that people read: it wraps, and copying it is the main action.
  * `unavailable` disables copying and says why, for text that still holds a placeholder.
  */
-export function CodeBlock({ code, copyValue, label, caption, maxHeight, inline = false, unavailable, className, ...data }: {
+export function CodeBlock({ code, copyValue, label, caption, maxHeight, inline = false, prose = false, unavailable, className, ...data }: {
   code: string;
   copyValue?: string;
   label: string;
   caption?: string;
   maxHeight?: number;
   inline?: boolean;
+  prose?: boolean;
   unavailable?: string;
   className?: string;
 } & { [key: `data-${string}`]: string | boolean | undefined }) {
   const { state, copy } = useCopy(copyValue ?? code);
-  const icon = state === "copied" ? <Check aria-hidden="true" className="size-3.5 text-rp-success" /> : <Copy aria-hidden="true" className="size-3.5" />;
+  const icon = state === "copied" ? <Check aria-hidden="true" className={cn("size-3.5", !prose && "text-rp-success")} /> : <Copy aria-hidden="true" className="size-3.5" />;
 
   if (inline) {
     return (
@@ -61,14 +64,14 @@ export function CodeBlock({ code, copyValue, label, caption, maxHeight, inline =
       <figcaption className="flex min-h-9 items-center justify-between gap-2 border-b border-rp-line-muted pl-3">
         <span className="rp-type-eyebrow truncate text-rp-ink-subtle">{caption ?? "Shell"}</span>
         <button type="button" onClick={() => void copy()} disabled={!!unavailable} aria-label={unavailable ? `${label}: ${unavailable}` : label} title={unavailable}
-          className={cn(copyButton, "h-11 px-3 disabled:pointer-events-none [@media(pointer:fine)]:h-9", state === "copied" && "text-rp-success hover:text-rp-success", state === "failed" && "text-rp-danger hover:text-rp-danger")}>
-          {unavailable ? <span className="font-sans">{unavailable}</span> : <>{icon}{state === "copied" ? "Copied" : state === "failed" ? "Copy blocked" : "Copy"}</>}
+          className={cn(prose ? [buttonVariants({ size: "lg" }), "rounded-none"] : [copyButton, "h-11 px-3 disabled:pointer-events-none [@media(pointer:fine)]:h-9", state === "copied" && "text-rp-success hover:text-rp-success", state === "failed" && "text-rp-danger hover:text-rp-danger"])}>
+          {unavailable ? <span className="font-sans">{unavailable}</span> : <>{icon}{state === "copied" ? "Copied" : state === "failed" ? "Copy blocked" : prose ? "Copy text" : "Copy"}</>}
         </button>
       </figcaption>
       <pre
         tabIndex={0}
         aria-label={caption ?? label}
-        className="overflow-auto whitespace-pre px-3 py-2.5 font-mono text-12 leading-5 text-rp-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]"
+        className={cn("overflow-auto px-3 py-2.5 font-mono text-12 leading-5 text-rp-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]", prose ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}
         style={maxHeight ? { maxHeight } : undefined}
         {...data}
       ><code>{code}</code></pre>
