@@ -551,7 +551,8 @@ await run({
     assert.match(text, /Check 1 of 1 failed/);
     assert.match(text, new RegExp(`runphantom eval prove --experiment ${failed.id} --case ${caseId}`));
     assert.ok(text.includes(`http://localhost:${daemon.port}/runs/`));
-    assert.ok(!text.includes("4471") && !text.includes("refunded it"), "no text of the run");
+    // Random IDs and the port can hold the digits 4471 by chance.
+    assert.ok(!/\b4471\b/.test(text.replaceAll(/[0-9a-f]{8}-[0-9a-f-]{27}|localhost:\d+/g, "")) && !text.includes("refunded it"), "no text of the run");
     assert.deepEqual(await callFixBriefTool("get_fix_brief", { experimentId: failed.id, caseId }, `http://127.0.0.1:${daemon.port}`), { content: [{ type: "text", text }] });
     await request(`/api/evaluations/experiments/${passed.id}/cases/${caseId}/fix-brief`, 409);
     await request(`/api/evaluations/experiments/${failed.id}/cases/nothing/fix-brief`, 404);

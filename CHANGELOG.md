@@ -2,7 +2,7 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
-## Unreleased
+## 0.1.1
 
 ### Changed
 
@@ -16,6 +16,14 @@ Notable changes to Run Phantom. Entries link to the pull request that made them.
   the tests, and when a later output counts a failed test. The usual commands and tools
   for this are recognised, and not every one. A failing test that an edit took out of its
   file can go unnoticed. Reading a file no longer counts as an answer to tests that failed.
+- **Search** leaves more room for the model on a laptop.
+
+### Fixed
+
+- If approving or reopening an item in **Review queues** is refused, the page goes to
+  the message.
+- On a phone, the trajectory of a run leaves out a duration that is partly scrolled out
+  instead of cutting it, and a long step keeps its duration in the visible part.
 
 ## 0.1.0
 
@@ -438,12 +446,11 @@ The first release. It holds everything below.
   and "Loading", or showed 0, "none" or "Not set" for something nobody had read.
 - **Review queues** has an **Open run** link and names the failed step beside the item.
   If you approve without an answer, the message stands at the field and the cursor
-  goes there. If approving or reopening is refused, the page goes to the message.
+  goes there.
 - Every page has its own title in the browser tab, with the name of the run, dataset or
   experiment that is open.
 - On a phone, a run shows its whole name, its model, model calls and tokens. The
-  trajectory leaves out a duration that does not fit or is partly scrolled out, instead
-  of cutting it, and a long step keeps its duration in the visible part.
+  trajectory leaves out a duration that does not fit instead of cutting it.
 - Dates and times follow the language of your browser on every screen.
 - A check has the same name in the results as in the case editor. Links to steps of the
   same tool say which one they open, such as **Open issue_refund (step 3)**.
@@ -453,8 +460,7 @@ The first release. It holds everything below.
 - **Compare models** shows only what it needs, and leads to the settings when a key is
   missing. A new tab in **Settings** starts at its top. The numbers on **Home** and
   **Cost & usage** stay whole beside the chat, the columns in **Search** no longer
-  overlap and leave more room for the model on a laptop, and an empty cost chart says
-  how many calls have no price.
+  overlap, and an empty cost chart says how many calls have no price.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.
