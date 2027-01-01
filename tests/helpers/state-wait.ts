@@ -17,5 +17,5 @@ export function childWaitMs(milliseconds: number): number {
   return process.platform === "win32" ? milliseconds + 60_000 : milliseconds;
 }
 
-/** The limit for a test around such a wait that sets none of its own. Other systems keep the runner's default. */
-export const CHILD_TEST_MS = process.platform === "win32" ? childWaitMs(20_000) : undefined;
+/** The limit for a test around such a wait that sets none of its own. Two processes did not fit into the runner's default of 5 s on a busy CI machine. */
+export const CHILD_TEST_MS = childWaitMs(20_000);

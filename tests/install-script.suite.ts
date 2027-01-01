@@ -116,7 +116,7 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     expect(hidden).toContain(`Your PATH finds another runphantom first: ${path.join(root, "stubs/runphantom")}\n`);
     expect(hidden).toEndWith(`\n\n  "${program()}"\n`);
     expect(written()).toEqual([".local/bin/runphantom"]);
-  });
+  }, 30_000);
 
   test("removes what an installation left that was killed long ago, and not that of one at work", async () => {
     release(archive); older();
