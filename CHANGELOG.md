@@ -2,6 +2,10 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
+## Unreleased
+
+- **A model judge reads harmless card records.** A record such as `credit_card_12` with only a brand and the last four digits no longer stops the judge. Card numbers and codes still do.
+
 ## 0.1.0
 
 The first release. It holds everything below.
