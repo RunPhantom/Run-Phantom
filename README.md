@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-<h3 align="center">Run Phantom scored higher than Langfuse (39.3k stars, YC W23), MLflow (30.9k), promptfoo (29.1k) and Opik (23.7k) in both parts of the benchmark</h3>
+<h3 align="center">Run Phantom scored higher than Langfuse (39.3k stars, YC W23), MLflow (30.9k), promptfoo (29.1k) and Opik (23.7k) in both parts of a 200-run support-agent benchmark</h3>
 
 <table align="center">
   <tr>
@@ -194,7 +194,8 @@ which runs are good and which are faulty.
 - **The score** is the average of faulty runs caught and good runs passed. The model
   `gpt-6-luna` decided for every tool, each tool judged every run three times, and the
   majority counts.
-- **The details:** the method, every setup and the limits are in the
+- **The details:** the method, every setup, the limits and a
+  [second test on public runs](./docs/comparison.md#a-second-test-on-public-runs) are in the
   [full report](./docs/comparison.md).
 
 ### The same question: first of seven, with the fewest mistakes

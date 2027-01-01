@@ -227,6 +227,28 @@ They used other runs. Run Phantom was changed after each of them, and the other 
 - **Second, 31 December 2026.** Run Phantom was first out of the box, with no clear difference to AgentEvals, and fifth of seven with the same question.
 - **Third, 31 December 2026 and 1 January 2027.** The one on this page.
 
+## A second test on public runs
+
+On 1 January 2027 the same tools judged 200 public runs of [tau2-bench](https://github.com/sierra-research/tau2-bench) (MIT licence, commit `9826b62b`): airline and retail agents, 100 runs with full reward and 100 with none. The labels come from the code of that benchmark. The method was fixed before the first answer, and the set was scored once.
+
+**Run Phantom came last with the same question.**
+
+| Tool | Same question | Out of the box |
+| --- | ---: | ---: |
+| LangWatch Scenario | 63.5 | none |
+| promptfoo | 58.0 | 57.0 |
+| AgentEvals | 58.0 | 56.0 |
+| No tool, one plain model call | 56.5 | 56.0 |
+| MLflow | 55.0 | 64.0 |
+| Opik | 55.0 | 72.0 |
+| Run Phantom | 26.0 | 56.0 |
+
+Calling every run faulty scores 50. With the same question each tool judged every run three times, out of the box once. Langfuse was not run.
+
+- **The main cause is a fault in Run Phantom.** It refused 106 of the 200 runs, 105 of them because its secret filter hides fields with names such as `credit_card_5683823`, although they hold only a brand and four digits. A refused run counts as wrong. On the 94 runs that it did judge, it scored 58.8 and the other judges 54.1 to 57.9. That view was made after the scoring and does not replace the result.
+- **With the same question**, every other tool was clearly better than Run Phantom, and no difference among the others is clear.
+- **Out of the box**, only Opik was clearly better than Run Phantom.
+
 ## Where we departed from the plan
 
 - **The test ran on two days, and we looked at the scores in between.** The plan was one day, because the provider could change the model behind its name without a trace. We stopped on 31 December after 32 of 44 rounds. At that point AgentEvals was ahead out of the box, 91.2 to our 90.8, and LangWatch Scenario with the same question, 93.2 to our 91.0. These are averages of single rounds. All rounds of Run Phantom were done by then. The other 12 rounds followed about 11 hours later from the same frozen files, and nothing was changed in between.
