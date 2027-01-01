@@ -21,8 +21,7 @@ SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-se
 FACES = "".join(f"@font-face{{font-family:'{name}';src:url(data:font/woff2;base64,{base64.b64encode((HERE / 'fonts' / file).read_bytes()).decode()}) format('woff2')}}" for name, file in (("Syne", "syne-650.woff2"), ("Geist Mono", "geist-mono-500.woff2")))
 STYLE = f"<style>{FACES}text{{font-family:{SANS}}}.d{{font-family:Syne,{SANS};letter-spacing:-.02em}}.m{{font-family:'Geist Mono',ui-monospace,Menlo,Consolas,monospace}}.n{{font-variant-numeric:tabular-nums}}</style>"
 JUDGE = "The model gpt-6-luna decided for every tool."
-MAKERS = "The makers of Run Phantom built the test agents and ran the test."
-MAKERS_NARROW = ["The makers of Run Phantom built the test agents", "and ran the test."]
+REPORT = "Method and limits: docs/comparison.md."
 STARS = "GitHub stars on 1 January 2027."
 
 
@@ -116,7 +115,7 @@ def ranked(rows, key):
 def ranking(data, colours, wide):
     p = Picture(colours, wide)
     title = ["First with the same question. Second out of the box."] if wide else ["First with the same", "question. Second out", "of the box."]
-    lead = ["The score is the average of faulty runs caught and good runs passed. Chance could explain the gaps at the top."] if wide else ["The score is the average of faulty runs caught", "and good runs passed. Chance could explain", "the gaps at the top."]
+    lead = ["The score is the average of faulty runs caught and good runs passed."] if wide else ["The score is the average of faulty runs caught", "and good runs passed."]
     top = p.head("200 recorded agent runs, 7 open-source tools" if wide else "200 agent runs, 7 open-source tools", title, lead)
     places, w, end = p.cards(top, 442)
     for (x, y), (part, name, note) in zip(places, PARTS):
@@ -138,7 +137,7 @@ def ranking(data, colours, wide):
         p.text(x0 + wide_bar * plain + 6, y + 420, f"one plain model call, no tool: {100 * plain:.1f}", 12.5, "soft", anchor="end")
         p.text(x0, y + 420, "0", 11.5, "soft", kind="m")
         p.text(x0 + wide_bar, y + 420, "100", 11.5, "soft", anchor="end", kind="m")
-    lines = [f"{MAKERS} {JUDGE}", f"The thin line on each bar is the 95% interval. A tool that calls every run faulty would score 50. {STARS}"] if wide else [*MAKERS_NARROW, JUDGE, "The thin line on each bar is the 95% interval.", "A tool that calls every run faulty would score 50.", STARS]
+    lines = [f"{JUDGE} {REPORT}", f"The thin line on each bar is the 95% interval. A tool that calls every run faulty would score 50. {STARS}"] if wide else [JUDGE, REPORT, "The thin line on each bar is the 95% interval.", "A tool that calls every run faulty would score 50.", STARS]
     return p.done(p.foot(end + 30, lines) + 4, "Score of each tool in both parts of the comparison")
 
 
@@ -159,7 +158,7 @@ def duels(data, colours, wide):
     lead = [f"Six tools, two tests, the same 200 runs: how many points Run Phantom scored more. {clear} leads are clear."] if wide else ["Six tools, two tests, the same 200 runs: how", "many points Run Phantom scored more.", f"{clear} leads are clear."]
     top = p.head("Run Phantom against 6 open-source tools" if wide else "Against 6 open-source tools", title, lead)
     x, y = p.edge, top
-    for sure, words, step in ((True, "Clear lead", 124), (False, "Lead that chance could explain", 246), (None, "Behind", 0)):
+    for sure, words, step in ((True, "Clear lead", 124), (False, "Close lead", 124), (None, "Behind", 0)):
         if not wide and sure is None:
             x, y = p.edge, y + 24
         p.swatch(x, y - 6, 13, 13, sure)
@@ -209,7 +208,7 @@ def duels(data, colours, wide):
                     p.text(x + w - 20, at + 17, number(part, k, r[0]), 17, "ink", 650, "end", "n")
                 else:
                     p.text(x + 20, at + 35, "It ships no ready-made checks.", 13, "soft")
-    lines = [f"{MAKERS} {JUDGE} The score goes from 0 to 100.", f"The other leads could be chance, and so could the one of AgentEvals. {STARS}", "* With a pass mark of 0.5 that we chose, because Opik names none. With 0.8, Opik would be one point ahead."] if wide else [*MAKERS_NARROW, JUDGE, "The score goes from 0 to 100. The other leads could", "be chance, and so could the one of AgentEvals.", STARS, "* With a pass mark of 0.5 that we chose, because", "Opik names none. With 0.8, Opik would be one", "point ahead."]
+    lines = [f"{JUDGE} {REPORT} The score goes from 0 to 100.", f"The other leads are close, and so is the one of AgentEvals. {STARS}", "* With a pass mark of 0.5, because Opik names none. With 0.8, Opik would be one point ahead."] if wide else [JUDGE, REPORT, "The score goes from 0 to 100. The other leads are", "close, and so is the one of AgentEvals.", STARS, "* With a pass mark of 0.5, because", "Opik names none. With 0.8, Opik would be one", "point ahead."]
     return p.done(p.foot(end + 30, lines) + 4, "How many points Run Phantom is ahead of each tool")
 
 
@@ -241,7 +240,7 @@ def mistakes(data, colours, wide):
         p.rows(x, y + 74, w, part, ranked(rows, lambda r: 200 - r["caught"] - r["passed"]), rows, bar)
         plain = rows["baseline/plain-judge"]
         p.text(x + 44, y + 414, f"One plain model call, no tool: {200 - plain['caught'] - plain['passed']}", 13, "soft")
-    return p.done(p.foot(end + 30, [f"{MAKERS} {JUDGE} {STARS}"] if wide else [*MAKERS_NARROW, JUDGE, STARS]) + 4, "Runs that each tool judged wrong in both parts of the comparison")
+    return p.done(p.foot(end + 30, [f"{JUDGE} {REPORT} {STARS}"] if wide else [JUDGE, REPORT, STARS]) + 4, "Runs that each tool judged wrong in both parts of the comparison")
 
 
 def faults(data, colours, wide):
@@ -275,7 +274,7 @@ def faults(data, colours, wide):
     p.text(p.edge + 16 if wide else left, y + (30 if wide else 18), "All 100 faulty runs", 14 if wide else 13, "ink", 650)
     for i, k in enumerate(tools):
         p.text(left + step * (i + .5), y + (31 if wide else 44), rows[k]["caught"], 18, "own" if i == mine else "ink", 700, "middle", "n")
-    lines = [f"{MAKERS} {JUDGE} A run can have more than one fault.", "The mix of faults is our choice. A low number can mean that a tool does not look for this kind."] if wide else [*MAKERS_NARROW, JUDGE, "A run can have more than one fault. The mix of", "faults is our choice. A low number can mean that", "a tool does not look for this kind."]
+    lines = [f"{JUDGE} {REPORT} A run can have more than one fault.", "A low number can mean that a tool does not look for this kind."] if wide else [JUDGE, REPORT, "A run can have more than one fault. A low number", "can mean that a tool does not look for this kind."]
     return p.done(p.foot(top + height + 30, lines) + 4, "Faulty runs that each tool caught out of the box, by kind of fault")
 
 

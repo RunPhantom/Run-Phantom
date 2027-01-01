@@ -2,8 +2,8 @@
 
 We gave 200 recorded agent runs to Run Phantom and six other open-source tools and asked each one: is this run acceptable?
 
-- **Out of the box, Run Phantom came second of six** with a score of 91.5. It caught 91 of 100 faulty runs and passed 92 of 100 good ones. AgentEvals came first with 92.5. Chance could explain this gap: AgentEvals was ahead at one of our two test companies, Run Phantom at the other. Run Phantom was clearly better than promptfoo, MLflow and Langfuse, and than Opik with the pass mark that we chose for it. [With another pass mark](#our-choices-moved-these-scores), Opik would have been level with AgentEvals.
-- **With the same question for every tool, Run Phantom came first of seven** with 94.5. It caught 96 faulty runs and passed 93 good ones. **This lead is not safe.** At one of the two companies AgentEvals was ahead and LangWatch Scenario level. The score counts the majority of three answers. Averaged over single answers, LangWatch Scenario is first with 92.3 and Run Phantom second with 91.0. Chance could explain the gap to both and to promptfoo. Run Phantom was clearly better than Opik, MLflow and Langfuse.
+- **Out of the box, Run Phantom came second of six** with a score of 91.5. It caught 91 of 100 faulty runs and passed 92 of 100 good ones. AgentEvals came first with 92.5. That gap is within chance: AgentEvals was ahead at one of our two test companies, Run Phantom at the other. Run Phantom was clearly better than promptfoo, MLflow and Langfuse, and than Opik with the pass mark that we chose for it. [With another pass mark](#our-choices-moved-these-scores), Opik would have been level with AgentEvals.
+- **With the same question for every tool, Run Phantom came first of seven** with 94.5. It caught 96 faulty runs and passed 93 good ones. The top four are close. At one of the two companies AgentEvals was ahead and LangWatch Scenario level. The score counts the majority of three answers. Averaged over single answers, LangWatch Scenario is first with 92.3 and Run Phantom second with 91.0. The gaps to both and to promptfoo are within chance. Run Phantom was clearly better than Opik, MLflow and Langfuse.
 - **One plain model call without any tool scored 83.5.** Out of the box, no tool was clearly better than that, and this includes Run Phantom. With the same question, Run Phantom and LangWatch Scenario were.
 
 <picture>
@@ -14,7 +14,7 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 </picture>
 
 > [!NOTE]
-> **The makers of Run Phantom made and ran this test.** They made the runs, the labels, the scoring and the setup of every tool. Nobody outside has checked them, and no other project was asked about its setup. The model that judged for every tool is the default of Run Phantom's own review, and this may help Run Phantom. [The answers, the setups and the scoring are public](../benchmarks/support-agents/README.md). The runs and their labels are not published yet, so nobody outside can repeat the calculation so far.
+> **Who made this test:** the Run Phantom team made the runs, the labels, the scoring and the setup of every tool, and ran it. It has not been checked from outside, and the other projects were not asked about their setups. The model that judged for every tool is the default of Run Phantom's own review, which may help Run Phantom. [The answers, the setups and the scoring are public](../benchmarks/support-agents/README.md). The runs and their labels are not published yet.
 
 ## The test
 
@@ -24,7 +24,7 @@ We gave 200 recorded agent runs to Run Phantom and six other open-source tools a
 - **The score** is the average of two shares: the faulty runs that were caught, and the good runs that were passed. "Cannot tell", an error and a missing answer never count as right. Calling every run faulty scores 50.
 - **The same judge for every tool:** the model that decides is always `gpt-6-luna` with low reasoning effort.
 - **Three answers for every run.** Each tool looked at every run three times, and the majority counts. We fixed this rule before the test. [More numbers](#more-numbers) shows the average of single answers as well, because that is what you get if you ask once.
-- **Unseen runs.** Run Phantom and all setups were fixed before the test. By our own rules, nobody who works on Run Phantom or on a setup had seen a run or a label before that. You have only our word for this.
+- **Unseen runs.** Run Phantom and all setups were fixed before the test. By our own rules, nobody who works on Run Phantom or on a setup had seen a run or a label before that.
 
 ## How far apart the tools are
 

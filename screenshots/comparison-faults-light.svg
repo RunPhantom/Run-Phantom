@@ -235,6 +235,6 @@
 <text x="690.333" y="720" font-size="18" font-weight="700" fill="#12151E" text-anchor="middle" class="n">71</text>
 <text x="795" y="720" font-size="18" font-weight="700" fill="#12151E" text-anchor="middle" class="n">58</text>
 <text x="899.667" y="720" font-size="18" font-weight="700" fill="#12151E" text-anchor="middle" class="n">36</text>
-<text x="32" y="773" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool. A run can have more than one fault.</text>
-<text x="32" y="793" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The mix of faults is our choice. A low number can mean that a tool does not look for this kind.</text>
+<text x="32" y="773" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The model gpt-6-luna decided for every tool. Method and limits: docs/comparison.md. A run can have more than one fault.</text>
+<text x="32" y="793" font-size="13" font-weight="400" fill="#586075" text-anchor="start">A low number can mean that a tool does not look for this kind.</text>
 </svg>

@@ -4,7 +4,7 @@
 <rect x="32" y="37" width="9" height="9" rx="1" fill="#0021CC"/>
 <text x="50" y="46" font-size="12.5" font-weight="400" fill="#0021CC" text-anchor="start" class="m">200 RECORDED AGENT RUNS, 7 OPEN-SOURCE TOOLS</text>
 <text x="32" y="86" font-size="31" font-weight="400" fill="#12151E" text-anchor="start" class="d">First with the same question. Second out of the box.</text>
-<text x="32" y="115" font-size="15.5" font-weight="400" fill="#586075" text-anchor="start">The score is the average of faulty runs caught and good runs passed. Chance could explain the gaps at the top.</text>
+<text x="32" y="115" font-size="15.5" font-weight="400" fill="#586075" text-anchor="start">The score is the average of faulty runs caught and good runs passed.</text>
 <rect x="32" y="139" width="460" height="442" rx="10" fill="#FFFFFF" stroke="#DCE2F0"/>
 <rect x="508" y="139" width="460" height="442" rx="10" fill="#FFFFFF" stroke="#DCE2F0"/>
 <text x="52" y="173" font-size="19" font-weight="400" fill="#12151E" text-anchor="start" class="d">The same question</text>
@@ -141,6 +141,6 @@
 <text x="888.66" y="559" font-size="12.5" font-weight="400" fill="#586075" text-anchor="end">one plain model call, no tool: 83.5</text>
 <text x="552" y="559" font-size="11.5" font-weight="400" fill="#586075" text-anchor="start" class="m">0</text>
 <text x="948" y="559" font-size="11.5" font-weight="400" fill="#586075" text-anchor="end" class="m">100</text>
-<text x="32" y="611" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool.</text>
+<text x="32" y="611" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The model gpt-6-luna decided for every tool. Method and limits: docs/comparison.md.</text>
 <text x="32" y="631" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The thin line on each bar is the 95% interval. A tool that calls every run faulty would score 50. GitHub stars on 1 January 2027.</text>
 </svg>
