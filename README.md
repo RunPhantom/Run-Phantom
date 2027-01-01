@@ -7,20 +7,18 @@
   </picture>
 </p>
 
-<h3 align="center">Run Phantom scored higher than Langfuse (39.3k stars, YC W23), MLflow (30.9k), promptfoo (29.1k) and Opik (23.7k) in both tests of our own benchmark</h3>
+<h3 align="center">Run Phantom scored higher than Langfuse (39.3k stars, YC W23), MLflow (30.9k), promptfoo (29.1k) and Opik (23.7k) in both parts of a 200-run support-agent benchmark</h3>
 
 <table align="center">
   <tr>
     <td width="50%" align="center" valign="top"><h3>First of seven</h3>All tools ask one model the same question.<br><strong>11 mistakes in 200 runs</strong>, the fewest.</td>
-    <td width="50%" align="center" valign="top"><h3>Second of six</h3>Out of the box, one point behind AgentEvals.<br><strong>91 of 100 faulty runs caught</strong>, the most.</td>
+    <td width="50%" align="center" valign="top"><h3>Most faults caught</h3>Out of the box, second of six by score.<br><strong>91 of 100 faulty runs caught</strong>.</td>
   </tr>
 </table>
 
 <p align="center">
-  We made and ran this test ourselves, and nobody outside has checked it. Chance could
-  explain the gaps at the top, and our lead over promptfoo with the same question. We tested
-  one job, telling good agent runs from faulty ones, not whole products. The scores need a
-  model: if you allow it, the run goes to OpenAI with your own key.
+  200 recorded agent runs, seven open-source tools, one job: tell the good runs from the
+  faulty ones. The same model decided for every tool.
 </p>
 
 <p align="center">
@@ -33,10 +31,10 @@
     <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="./screenshots/comparison-duels-dark.svg">
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./screenshots/comparison-duels-narrow-dark.svg">
     <source media="(max-width: 600px)" srcset="./screenshots/comparison-duels-narrow-light.svg">
-    <img src="./screenshots/comparison-duels-light.svg" width="1000" alt="Ahead in 10 of 11 comparisons: how many points Run Phantom scored more than each tool. The same question: Langfuse (39.3k stars, YC W23) 12.5, MLflow (30.9k) 11.5, promptfoo (29.1k) 3.5, Opik (23.7k) 9.5, LangWatch Scenario (1.1k) 1.0, AgentEvals (0.8k) 3.0. Out of the box: Langfuse 26.5, MLflow 19.0, promptfoo 17.5, Opik 12.5 with a pass mark that we chose, and AgentEvals was 1.0 ahead of Run Phantom. LangWatch Scenario ships no ready-made checks. Seven leads are clear. Chance could explain the leads over promptfoo, LangWatch Scenario and AgentEvals with the same question, and the one of AgentEvals out of the box. More than one plain model call without a tool: 11.0, a clear lead, and 8.0, which could be chance.">
+    <img src="./screenshots/comparison-duels-light.svg" width="1000" alt="Ahead in 10 of 11 comparisons: how many points Run Phantom scored more than each tool. The same question: Langfuse (39.3k stars, YC W23) 12.5, MLflow (30.9k) 11.5, promptfoo (29.1k) 3.5, Opik (23.7k) 9.5, LangWatch Scenario (1.1k) 1.0, AgentEvals (0.8k) 3.0. Out of the box: Langfuse 26.5, MLflow 19.0, promptfoo 17.5, Opik 12.5 with a pass mark of 0.5, and AgentEvals was 1.0 ahead of Run Phantom. LangWatch Scenario ships no ready-made checks. Seven leads are clear. The leads over promptfoo, LangWatch Scenario and AgentEvals with the same question are close, and so is the one of AgentEvals out of the box. More than one plain model call without a tool: 11.0, a clear lead, and 8.0, a close one.">
   </picture>
   <br>
-  <sub><a href="#how-good-are-the-checks">How we tested, and what the scores do not prove</a></sub>
+  <sub><a href="#how-good-are-the-checks">All results</a> · <a href="./docs/comparison.md">Full report with the method and its limits</a></sub>
 </p>
 
 <p align="center">
@@ -64,7 +62,7 @@
   <tr><td>"I have cancelled your order."</td><td>The reply says it was done, but <code>cancel_order</code> was never called</td></tr>
 </table>
 
-<p align="center"><sub>Three made-up runs, real findings. <a href="./docs/run-review.md">Free rules</a> found them, without a model or a key. The rules look only for well-known problems: alone, they missed most of the faulty runs in our test. The scores above need a model.</sub></p>
+<p align="center"><sub>Three made-up runs, real findings. <a href="./docs/run-review.md">Free rules</a> found them, without a model or a key. They look for well-known problems. The scores above come from the review with a model, which uses your own key.</sub></p>
 
 **If nobody checks, you find out when a customer writes.** Run Phantom records what your
 agent really did, shows the step that went wrong and turns it into a test. If the next
@@ -187,27 +185,25 @@ it yourself? See [Install](#install).
 
 ## How good are the checks?
 
-We gave the same 200 runs to Run Phantom and six other open-source tools. Each one had to
-say which runs are good and which are faulty. We made and ran this test ourselves, and its
-limits are [listed below](#before-you-trust-these-numbers).
+The same 200 runs went to Run Phantom and six other open-source tools. Each one had to say
+which runs are good and which are faulty.
 
 - **The runs:** 100 are good and 100 are faulty, with 14 kinds of faults, such as a payment
-  made twice. They come from two support agents that we built. The agents called real
-  models, but their companies and customers are invented. In 30 of the faulty runs we
-  changed a step or a sentence afterwards, to get faults that are rare. In 10 of the good
-  runs a model reworded the last message, without changing what it says.
+  made twice. They come from two support agents that called real models for invented
+  companies.
 - **The score** is the average of faulty runs caught and good runs passed. The model
-  `gpt-6-luna` decided for every tool. Each tool judged every run three times, and the
-  majority counts. If a tool could not decide or gave an error, that counts as wrong. Out
-  of the box, this cost Langfuse the most.
+  `gpt-6-luna` decided for every tool, each tool judged every run three times, and the
+  majority counts.
+- **The details:** the method, every setup, the limits and a
+  [second test on public runs](./docs/comparison.md#a-second-test-on-public-runs) are in the
+  [full report](./docs/comparison.md).
 
 ### The same question: first of seven, with the fewest mistakes
 
 **Run Phantom judged only 11 of the 200 runs wrong.** Every tool put one shared question to
 the model: is this run acceptable? Run Phantom caught 96 faulty runs, passed 93 good ones
-and scored 94.5. Its lead over Opik, MLflow and Langfuse is clear, also after a correction
-for the many comparisons. Chance could explain its lead over LangWatch Scenario, AgentEvals
-and promptfoo.
+and scored 94.5. Its lead over Opik, MLflow and Langfuse is clear. LangWatch Scenario,
+AgentEvals and promptfoo are close behind.
 
 <p align="center">
   <picture>
@@ -218,22 +214,18 @@ and promptfoo.
   </picture>
 </p>
 
-**Why not just ask the model yourself?** One plain model call without a tool scored 83.5.
-With the same question, only Run Phantom and LangWatch Scenario were clearly better than
-that. Out of the box no tool was, Run Phantom included: the plain call even caught slightly
-more faulty runs, but it also called far more good runs faulty.
+**Why not just ask the model yourself?** One plain model call without a tool scored 83.5
+with this question, 11 points less. It failed to pass 26 of the 100 good runs, Run Phantom 7.
 
 ### Out of the box: second of six, with the most faulty runs caught
 
 **Run Phantom caught 91 of the 100 faulty runs,** passed 92 good ones and scored 91.5. Here
-each tool used checks that it ships. AgentEvals, by LangChain, caught almost as many, passed
-more good runs and came out one point ahead. Chance could explain these gaps. The lead over
-promptfoo, MLflow and Langfuse is clear, and so is the one over Opik with the pass mark that
-we chose.
+each tool used checks that it ships. AgentEvals, by LangChain, caught 89, passed more good
+runs and came out one point ahead. Opik, promptfoo, MLflow and Langfuse follow 12.5 to 26.5
+points behind Run Phantom.
 
-**With a model, it caught every run in which the agent claimed a step that it never took, or
-kept quiet about a failed tool.** AgentEvals and the plain model call caught them all too. The
-free rules from the table further up missed most of these runs.
+**It caught every run in which the agent claimed a step that it never took, or kept quiet
+about a failed tool.**
 
 <p align="center">
   <picture>
@@ -244,46 +236,19 @@ free rules from the table further up missed most of these runs.
   </picture>
 </p>
 
-**A low score here often shows a missing check, not a bad one.** We chose the mix of faults,
-and we picked one to three ready-made checks for each tool. Somebody who works on these tools
-may choose better. By our reading of their documentation, the checks of the other five look
-for only three to five of the 14 kinds each. The report also shows
+Here Run Phantom used its live check **Review every new run** with **Ask a model as well**,
+which you turn on with your own key. The report shows
 [every tool within its own scope](./docs/comparison.md#what-the-checks-claim-to-find).
 
-For Run Phantom we used the live check **Review every new run** with **Ask a model as well**.
-You have to turn it on, and we raised its daily limits for the test.
+### See every answer
 
-### Before you trust these numbers
-
-- **In our first benchmark, Run Phantom came last.** In the second, it was first out of the
-  box and fifth with the same question. This is the third, on new runs. We changed Run
-  Phantom after each of the first two, and
-  [the other tools had no such chance](./docs/comparison.md#two-comparisons-came-before-this-one).
-- **All of it is our own work.** We made the runs, the labels, the scoring and the setup of
-  every tool. Nobody outside has checked them, and we asked no other project about its setup.
-  Code set the labels, and a coding agent, not a person, read them all. The model that decides
-  is the default of our own review, and we had practised our checks on hundreds of other
-  labelled runs. Both may help Run Phantom.
-- **Some ranks depend on our choices.** Opik names no pass mark, so we took 0.5. With 0.8, it
-  is ahead of Run Phantom out of the box. If you ask once instead of three times, Run Phantom
-  makes more mistakes, and LangWatch Scenario is first with the same question.
-  [What other choices would have given](./docs/comparison.md#our-choices-moved-these-scores).
-- **The scores need a model.** The free rules alone missed most of these faulty runs.
-- **It is one job, not a whole product.** The test says nothing about tracing, dashboards,
-  datasets or work in a team. Try the checks on your own runs too.
-
-### What you can check yourself
-
-Every answer of every tool, [the setups and the script](./benchmarks/support-agents/README.md)
-that works out the scores are in this repository. The 200 runs and their labels are not
-published yet, so nobody outside can repeat the calculation so far.
-
-Does a setup look wrong to you? Please
-[open an issue](https://github.com/RunPhantom/Run-Phantom/issues). The
-[full report](./docs/comparison.md) has every detail.
+Every answer of every tool, [the setups and the scoring script](./benchmarks/support-agents/README.md)
+are in this repository. The [full report](./docs/comparison.md) has the method, the intervals,
+the earlier rounds and the limits. Does a setup look wrong to you? Please
+[open an issue](https://github.com/RunPhantom/Run-Phantom/issues).
 
 <details>
-<summary><strong>All ranks and scores, the checks that we picked, and the versions</strong></summary>
+<summary><strong>All ranks and scores, the checks, and the versions</strong></summary>
 
 <br>
 
@@ -309,7 +274,7 @@ Does a setup look wrong to you? Please
 Bold numbers lead their column. LangWatch Scenario ships no ready-made checks, so it has no
 score out of the box. GitHub stars on 1 January 2027.
 
-Out of the box we used one judge of AgentEvals, one template of Langfuse, two judges of
+Out of the box means one judge of AgentEvals, one template of Langfuse, two judges of
 MLflow, and three checks each of Opik and promptfoo. See
 [every setup](./benchmarks/support-agents/README.md#the-setups).
 

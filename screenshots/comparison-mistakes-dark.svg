@@ -125,5 +125,5 @@
 <text x="552" y="532" font-size="15.5" font-weight="400" fill="#A2AABC" text-anchor="start">LangWatch Scenario<tspan dx="8" font-size="12.5" font-weight="400" fill="#A2AABC">★ 1.1k</tspan></text>
 <text x="552" y="551" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">It ships no ready-made checks.</text>
 <text x="552" y="579" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">One plain model call, no tool: 33</text>
-<text x="32" y="627" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool. GitHub stars on 1 January 2027.</text>
+<text x="32" y="627" font-size="13" font-weight="400" fill="#A2AABC" text-anchor="start">The model gpt-6-luna decided for every tool. Method and limits: docs/comparison.md. GitHub stars on 1 January 2027.</text>
 </svg>

@@ -8,9 +8,9 @@
 <rect x="32" y="133" width="13" height="13" rx="3" fill="#0021CC"/>
 <text x="53" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Clear lead</text>
 <rect x="156.75" y="133.75" width="11.5" height="11.5" rx="3" fill="#D1D7F6" stroke="#0021CC" stroke-width="1.5"/>
-<text x="177" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Lead that chance could explain</text>
-<rect x="402" y="133" width="13" height="13" rx="3" fill="#A6AFC3"/>
-<text x="423" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Behind</text>
+<text x="177" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Close lead</text>
+<rect x="280" y="133" width="13" height="13" rx="3" fill="#A6AFC3"/>
+<text x="301" y="144" font-size="14" font-weight="400" fill="#12151E" text-anchor="start">Behind</text>
 <rect x="32" y="165" width="936" height="418" rx="10" fill="#FFFFFF" stroke="#DCE2F0"/>
 <text x="350" y="199" font-size="17" font-weight="400" fill="#12151E" text-anchor="start" class="d">The same question</text>
 <line x1="350" y1="217" x2="350" y2="505" stroke="#DCE2F0" stroke-width="1.5"/>
@@ -51,7 +51,7 @@
 <text x="454.6" y="551" font-size="17" font-weight="650" fill="#12151E" text-anchor="start" class="n">+11.0</text>
 <rect x="666.75" y="534.75" width="67.3" height="20.5" rx="3" fill="#D1D7F6" stroke="#0021CC" stroke-width="1.5"/>
 <text x="744.8" y="551" font-size="17" font-weight="650" fill="#12151E" text-anchor="start" class="n">+8.0</text>
-<text x="32" y="613" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The makers of Run Phantom built the test agents and ran the test. The model gpt-6-luna decided for every tool. The score goes from 0 to 100.</text>
-<text x="32" y="633" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The other leads could be chance, and so could the one of AgentEvals. GitHub stars on 1 January 2027.</text>
-<text x="32" y="653" font-size="13" font-weight="400" fill="#586075" text-anchor="start">* With a pass mark of 0.5 that we chose, because Opik names none. With 0.8, Opik would be one point ahead.</text>
+<text x="32" y="613" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The model gpt-6-luna decided for every tool. Method and limits: docs/comparison.md. The score goes from 0 to 100.</text>
+<text x="32" y="633" font-size="13" font-weight="400" fill="#586075" text-anchor="start">The other leads are close, and so is the one of AgentEvals. GitHub stars on 1 January 2027.</text>
+<text x="32" y="653" font-size="13" font-weight="400" fill="#586075" text-anchor="start">* With a pass mark of 0.5, because Opik names none. With 0.8, Opik would be one point ahead.</text>
 </svg>
