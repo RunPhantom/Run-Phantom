@@ -52,18 +52,18 @@ run, ask the captured agent, act in an app or a browser, and work with datasets,
 evaluations and reviews. Text inside a recorded run
 could then also tell them to do something.
 
-```bash
-runphantom              # Start in the background and open the page
-runphantom --help       # All commands and settings
-runphantom serve        # Run in the foreground
-runphantom status       # Is it running?
-runphantom stop         # Stop it
-runphantom setup        # Add skills, MCP tools and hooks to the coding agents on this computer
-runphantom connect --file=/path/to/agent/.env   # Write the trace address to a file
-runphantom runs         # List, read, review and compare captured runs
-runphantom eval --help  # Datasets, fixes and the release gate
-runphantom mcp          # MCP server over standard input and output
-```
+| Command | What it does |
+| --- | --- |
+| `runphantom` | Start in the background and open the page. |
+| `runphantom --help` | All commands and settings. |
+| `runphantom serve` | Run in the foreground. |
+| `runphantom status` | Is it running? |
+| `runphantom stop` | Stop it. |
+| `runphantom setup` | Add skills, MCP tools and hooks to the coding agents on this computer. |
+| `runphantom connect --file=/path/to/agent/.env` | Write the trace address to a file. |
+| `runphantom runs` | List, read, review and compare captured runs. |
+| `runphantom eval --help` | Datasets, fixes and the release gate. |
+| `runphantom mcp` | MCP server over standard input and output. |
 
 `runphantom` is the installed command. Without it, run `bun run build` once in
 the Run Phantom folder, then write `bun /path/to/Run-Phantom/src/index.ts`
