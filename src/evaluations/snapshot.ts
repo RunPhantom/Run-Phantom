@@ -27,9 +27,10 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { recordedEnd } from "../step-time";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
+import { isCardRecord, keepForJudge } from "./card-records";
 import { holdsNothingHidden } from "./hidden-values";
-import { addLongResults, addSnapshotExtras, withoutLongResults, type CapturedSpan } from "./snapshot-extras";
-import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+import { addLongResults, addSnapshotExtras, readCardsForJudge, withoutLongResults, type CapturedSpan } from "./snapshot-extras";
+import { bytes, clipped, sanitizeJudgeText, sanitizeSnapshotText } from "./snapshot-text";
 import { earlierText, type WordSpan } from "./agent-words";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 import { isPromptRun, markPromptRun } from "./prompt-run-evidence";
@@ -63,14 +64,14 @@ interface SpanView {
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
 }
-function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => ReturnType<typeof askedCalls>): ToolArgumentEvidence {
+function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => ReturnType<typeof askedCalls>, forJudge = false): ToolArgumentEvidence {
   const unavailable = (status: ToolArgumentEvidence["status"]): ToolArgumentEvidence => ({ status, source: view.inputSource, value: null });
   if (!view.complete) return unavailable("incomplete");
   if (!identityAvailable || view.row.unavailable?.input) return unavailable("withheld");
   if (view.input === null) return unavailable(view.row.input_payload !== null ? "truncated" : "missing");
   if (typeof view.input !== "string") return unavailable("invalid");
   if (bytes(view.input) > L.MAX_TOOL_ARGUMENT_BYTES) return unavailable("truncated");
-  const safe = sanitizeSnapshotText(view.input);
+  const safe = forJudge ? sanitizeJudgeText(view.input) : sanitizeSnapshotText(view.input);
   if (safe.redacted) return unavailable("redacted");
   if (safe.truncated || safe.value === null) return unavailable("truncated");
   try {
@@ -79,7 +80,7 @@ function toolArguments(view: SpanView, identityAvailable: boolean, asked: () => 
     const framed = framedInput(view.attrs, safe.value, parsed, asked);
     if (framed === "unreadable") return unavailable("invalid");
     if (!framed && !parsed) throw fault;
-    const bounded = sanitizeWithReport((framed ?? parsed)!.value);
+    const bounded = sanitizeWithReport((framed ?? parsed)!.value, forJudge ? { isHarmless: isCardRecord } : {});
     if (bounded.redacted) return unavailable("redacted");
     if (bounded.truncation) return unavailable("truncated");
     return { status: "available", source: view.inputSource, value: bounded.value };
@@ -443,7 +444,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   const costUsd = sum([...costs.values()]), costEstimated = costUsd !== null && [...calls.values()].some(({ costSource }) => costSource === "estimated");
   const toolRows = views.filter((view) => view.row.span_type === "TOOL_CALL");
   let toolsComplete = complete;
-  let argumentBytes = 0, askedBefore: ReturnType<typeof askedCalls> | undefined;
+  let argumentBytes = 0, judgeBytes = 0, askedBefore: ReturnType<typeof askedCalls> | undefined;
   const asked = () => askedBefore ??= generations.flatMap((view) => askedCalls(view.attrs));
   // The SDK allows another name for the tool than the one it derives, so only a request that the same agent made before proves it.
   const agentOf = (view: SpanView) => ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT");
@@ -474,6 +475,10 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
       } else argumentBytes += size;
     }
     redacted ||= argumentsEvidence.status === "redacted";
+    if (argumentsEvidence.status === "redacted") {
+      const read = toolArguments(view, name !== null, asked, true), size = bytes(JSON.stringify(read.value));
+      if (read.status === "available" && argumentBytes + judgeBytes + size <= L.MAX_TOOL_ARGUMENT_TOTAL_BYTES) { keepForJudge(argumentsEvidence, read); judgeBytes += size; }
+    }
     truncated ||= argumentsEvidence.status === "truncated" || argumentsEvidence.status === "withheld";
     if (argumentsEvidence.status !== "available") warn("Some captured tool arguments are unavailable; argument checks may be inconclusive.");
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
@@ -633,6 +638,7 @@ export function snapshotRun(run: SnapshotRun, captured: SnapshotSpan[], outputSp
   }
   addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
   addLongResults(snapshot, steps, sanitizeSnapshotText);
+  readCardsForJudge(snapshot, steps, sanitizeJudgeText);
   const isWhole = snapshot.complete && snapshot.toolsComplete && snapshot.output.complete && snapshot.output.at === undefined && snapshot.tools.every((tool) => tool.arguments?.status === "available" && tool.result?.status === "available");
   if (!isWhole && holdsNothingHidden(captured, selected?.row.id ?? null)) {
     snapshot.nothingHidden = true;

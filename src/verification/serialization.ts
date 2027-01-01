@@ -51,6 +51,7 @@ interface SanitizeState {
   truncatedValues: number;
   redacted: boolean;
   scrubString?: (text: string) => string;
+  isHarmless?: SerializationOptions["isHarmless"];
 }
 
 export interface SerializationOptions {
@@ -58,6 +59,8 @@ export interface SerializationOptions {
   scrubString?: (text: string) => string;
   /** For a value that does not cross to the browser and whose size the caller has already bounded. */
   limits?: SerializationLimits;
+  /** Whether the value of a field with the name of a credential was looked into and holds none. */
+  isHarmless?: (key: string, value: unknown) => boolean;
 }
 
 function scrubInput(value: string, state: SanitizeState): string {
@@ -86,7 +89,7 @@ function boundedString(value: string, state: SanitizeState, max: number): string
 }
 
 function sanitize(value: unknown, state: SanitizeState, depth: number, key?: string): unknown {
-  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw")) {
+  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw") && !state.isHarmless?.(key, value)) {
     state.redacted = true;
     return REDACTED_VALUE;
   }
@@ -378,6 +381,7 @@ export function sanitizeWithReport(value: unknown, options: SerializationOptions
     truncatedValues: 0,
     redacted: false,
     scrubString: options.scrubString,
+    isHarmless: options.isHarmless,
   };
   let sanitized: unknown;
   try {

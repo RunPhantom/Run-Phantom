@@ -24,6 +24,9 @@ Notable changes to Run Phantom. Entries link to the pull request that made them.
   the message.
 - On a phone, the trajectory of a run leaves out a duration that is partly scrolled out
   instead of cutting it, and a long step keeps its duration in the visible part.
+- **A model judge reads harmless card records.** A record such as `credit_card_12` that
+  holds only a brand and the last four digits no longer stops the judge in a new
+  experiment. Card numbers and codes still do. Grading a saved run again still refuses it.
 
 ## 0.1.0
 

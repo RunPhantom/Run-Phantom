@@ -237,7 +237,7 @@ function boundedString(value, state, max) {
   return truncated;
 }
 function sanitize(value, state, depth, key) {
-  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw")) {
+  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw") && !state.isHarmless?.(key, value)) {
     state.redacted = true;
     return REDACTED_VALUE;
   }
@@ -454,7 +454,8 @@ function sanitizeWithReport(value, options = {}) {
     droppedItems: 0,
     truncatedValues: 0,
     redacted: false,
-    scrubString: options.scrubString
+    scrubString: options.scrubString,
+    isHarmless: options.isHarmless
   };
   let sanitized;
   try {

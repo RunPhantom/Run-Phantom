@@ -1,4 +1,5 @@
 import { ADAPTIVE_THINKING, comparisonModelSettings } from "../prompts/comparison-types";
+import { readForJudge } from "./card-records";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
@@ -227,7 +228,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && !stepsConfirmed(snapshot)) return gap(UNCONFIRMED_STEPS);
     const inventory = snapshot.complete && snapshot.toolsComplete ? toolInventory(snapshot) : recordedCalls(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
-    calls = inventory.calls;
+    calls = inventory.calls.map(call => ({ ...call, arguments: readForJudge(call.arguments), result: readForJudge(call.result) }));
     if (!snapshot.toolsComplete && (snapshot.complete || snapshot.unrecordedTools?.length || snapshot.responseContentMissing)) for (const fact of missingCalls(snapshot)) lacks(fact, `${doubtReason(toolEvidence(snapshot))}.`);
     if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps may be two records of one call, so the judge could count one call twice");
     for (const { name, arguments: args, result } of calls) {
