@@ -21,10 +21,6 @@ Notable changes to Run Phantom. Entries link to the pull request that made them.
   says what to use when no case matches.
 - `runphantom eval run` and `runphantom eval play` name the policy file when it is missing
   or switched off. When it is missing, they also link to the guide.
-- **Review run** keeps the problem when tests fail, a tool such as `select_project` or a
-  command such as `kubectx staging`, `docker context use` or `terraform workspace select`
-  switches to another project, and the tests pass only there. Not every such tool and
-  command is recognised.
 - **Review run** shows one problem instead of two when the only failed call of a tool also
   reports how many items failed. The problem then holds the number and both texts. Two lines
   stay when one of them is a note, and when the texts together are too long to show or may

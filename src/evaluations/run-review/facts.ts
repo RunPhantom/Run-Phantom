@@ -157,8 +157,7 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
   const after = (list: readonly ReviewCall[], failed: ReviewCall) => { let low = 0, high = list.length; while (low < high) { const middle = (low + high) >> 1; if (list[middle].at <= failed.at) low = middle + 1; else high = middle; } return list.slice(low, low + NEXT_CALLS); };
   const trials = new Map<ReviewCall, Trial>(), trialOf = (call: ReviewCall): Trial => { let trial = trials.get(call); if (!trial) trials.set(call, trial = readTrial(call)); return trial; };
   const checks = calls.some(call => call.partial) ? calls.filter(call => isTrial(call.name) || isRunner(call.name)) : [], lastRun = new Map(checks.map(call => [trialOf(call).identity, call])), lastTrouble = !checks.length ? -1 : calls.filter(call => isTrial(call.name) || isRunner(call.name) ? trialOf(call).trouble : reports(call.result)).at(-1)?.at ?? -1;
-  const moved = checks.length ? calls.map(call => ({ call, ...moves(call) })).filter(({ code, folder, removes, projects }) => code || folder || removes || projects.length) : [];
-  const projectsAt = (at: number) => new Map(moved.filter(({ call }) => call.at <= at).flatMap(({ projects }) => projects));
+  const moved = checks.length ? calls.map(call => ({ call, ...moves(call) })).filter(({ code, folder, removes }) => code || folder || removes) : [];
   /**
    * The very same check began again after the first one ended, on the same code and in the same folder, and passed at least
    * as many as the first one ran. A failed test that was skipped, or may have been deleted, is not repaired. The last run
@@ -169,8 +168,7 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
     if (!call.partial || !first || first.stopsEarly || !last || last.at <= Math.max(call.at, lastTrouble) || last.startedAt !== null && call.endedAt !== null && last.startedAt <= call.endedAt) return false;
     const { passes, passed, programs, leftOut } = trialOf(last);
     return passes && programs <= Math.max(1, first.programs) && passed >= first.passed + Math.max(first.failed, call.partial.failed) && passed >= (call.partial.of ?? 0) && leftOut <= first.leftOut
-      && !moved.some(({ call: other, code, folder, removes }) => other.at > call.at && (code || (removes || folder && !first.pinned) && other.at < last.at && trialOf(other).identity !== first.identity))
-      && (before => [...projectsAt(last.at)].every(([what, value]) => before.get(what) === value))(projectsAt(call.at));
+      && !moved.some(({ call: other, code, folder, removes }) => other.at > call.at && (code || (removes || folder && !first.pinned) && other.at < last.at && trialOf(other).identity !== first.identity));
   }));
   const recovery = (failed: ReviewCall): "same" | "other" | "found" | null => {
     const same = after(workedByName.get(failed.name) ?? [], failed);
