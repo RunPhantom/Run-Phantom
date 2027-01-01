@@ -2,6 +2,32 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
+## 0.1.1
+
+### Changed
+
+- **Review run** says when failed tests were repaired. If the same test, build or lint
+  command fails and passes later in the run, the review shows the note "bash failed for 1
+  of several items and then worked" instead of a problem, with the same output. The problem
+  stays when the later run has fewer tests, when the run shows that a test was
+  skipped, that the first try stopped early or a file was deleted in between, that the
+  second try began before the first one ended, or that it belongs to another subagent,
+  branch, project or folder. It also stays when the last output ends with more than the counts of
+  the tests, and when a later output counts a failed test. The usual commands and tools
+  for this are recognised, and not every one. A failing test that an edit took out of its
+  file can go unnoticed. Reading a file no longer counts as an answer to tests that failed.
+- **Search** leaves more room for the model on a laptop.
+
+### Fixed
+
+- If approving or reopening an item in **Review queues** is refused, the page goes to
+  the message.
+- On a phone, the trajectory of a run leaves out a duration that is partly scrolled out
+  instead of cutting it, and a long step keeps its duration in the visible part.
+- **A model judge reads harmless card records.** A record such as `credit_card_12` that
+  holds only a brand and the last four digits no longer stops the judge in a new
+  experiment. Card numbers and codes still do. Grading a saved run again still refuses it.
+
 ## 0.1.0
 
 The first release. It holds everything below.

@@ -60,8 +60,10 @@ export interface RunsTableProps {
   /** A second line under each row spanning every column, such as why a search result matched. */
   renderDetail?: (row: RunListRow) => ReactNode;
   detailHeight?: number;
-  /** Grid tracks that differ from COLUMN_META for this table. */
-  tracks?: Partial<Record<RunsTableColumn, string>>;
+  /** Grid tracks that differ for this table, from the measured widths of Status and Model. Keep the function stable. */
+  tracks?: (widths: ContentWidths | null) => Partial<Record<RunsTableColumn, string>>;
+  /** Columns to leave out before all others when the window is too narrow. */
+  dropFirst?: readonly RunsTableColumn[];
   /** Opens the row's actions, or closes them when they are open. */
   onRowMenu?: (row: RunListRow) => void;
   /** Chosen columns left out because the window is too narrow for all of them. */
@@ -80,7 +82,7 @@ function Cell({ cell, className, mono = true }: { cell: CellText; className?: st
 
 export function RunsTable(props: RunsTableProps) {
   const { rows, total, columns: chosenColumns, density, filters, shortIds, selected, activeIndex, flashIds, hasMore, loadingMore, loadMoreError, scrollRef, gridRef } = props;
-  const { label = "Runs", selectable = true, sortable = true, inputWithName = false, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, onNarrowHiddenChange, onRowMenu } = props;
+  const { label = "Runs", selectable = true, sortable = true, inputWithName = false, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, dropFirst, onNarrowHiddenChange, onRowMenu } = props;
   const lineHeight = ROW_HEIGHT[density];
   const rowHeight = lineHeight + (renderDetail ? detailHeight : 0);
   const [viewport, setViewport] = useState({ top: 0, height: 800, width: 0 });
@@ -94,11 +96,11 @@ export function RunsTable(props: RunsTableProps) {
     grown.current = { key: filtersKey, widths };
     return widths;
   }, [filtersKey, rows]);
-  const tracks = useMemo(() => ({ ...contentTracksFor(measured), ...tableTracks }), [measured, tableTracks]);
+  const tracks = useMemo(() => ({ ...contentTracksFor(measured), ...tableTracks?.(measured) }), [measured, tableTracks]);
   const checkboxWidth = selectable ? 0 : CHECKBOX_TRACK_PX, menuWidth = onRowMenu ? MENU_TRACK_PX : 0;
   const columns = useMemo(
-    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks, sortable ? filters.sort : undefined) : [...chosenColumns],
-    [checkboxWidth, chosenColumns, filters.sort, menuWidth, sortable, tracks, viewport.width],
+    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks, sortable ? filters.sort : undefined, dropFirst) : [...chosenColumns],
+    [checkboxWidth, chosenColumns, dropFirst, filters.sort, menuWidth, sortable, tracks, viewport.width],
   );
   const hiddenKey = chosenColumns.filter(column => !columns.includes(column)).join(",");
   useEffect(() => { onNarrowHiddenChange?.(hiddenKey ? hiddenKey.split(",") as RunsTableColumn[] : []); }, [hiddenKey, onNarrowHiddenChange]);
@@ -323,7 +325,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
       aria-selected={selectable ? selected : undefined}
       data-run-id={row.id}
       data-active={active || undefined}
-      data-input-shown={!!row.input_preview && columns.includes("input") || undefined}
+      data-input-shown={!!row.input_preview && (inputWithName || columns.includes("input")) || undefined}
       onClick={onClick}
       style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: `${lineHeight}px${detail ? " minmax(0, 1fr)" : ""}` }}
       className={cn(

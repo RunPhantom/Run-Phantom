@@ -9,6 +9,16 @@ const refund: SpanInput[] = [
   { id: "refund", parent: "root", name: "issue_refund", kind: "tool", at: 900, ms: 720, error: "Payment service returned 503." },
 ];
 
+async function reviewItem(url: string): Promise<{ queue: string; item: string }> {
+  const post = async (path: string, body: unknown) => {
+    const response = await fetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect(response.ok, await response.clone().text()).toBe(true);
+    return await response.json() as { id: string };
+  };
+  const queue = (await post("/api/review-queues", { name: "Refunds" })).id;
+  return { queue, item: (await post(`/api/review-queues/${queue}/items`, { runId: RUN })).id };
+}
+
 test("every page names itself in the browser tab, and a run, dataset and experiment say which one is open", async ({ page, request, runPhantom: { url } }) => {
   await seedEvaluationRuns(request, url);
   const dataset = await createEvaluationDataset(request, url, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
@@ -40,10 +50,8 @@ test("a list that cannot be read stays unavailable, and nothing is called empty"
 
 test("a reviewer opens the run and its failed step, and a missing answer is named at its field", async ({ page, runPhantom: { url } }) => {
   await sendRun(url, RUN, MINUTE, refund);
-  const post = async (path: string, body: unknown) => { const response = await fetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); expect(response.ok, await response.clone().text()).toBe(true); return await response.json(); };
-  const queue = await post("/api/review-queues", { name: "Refunds" }) as { id: string };
-  const item = await post(`/api/review-queues/${queue.id}/items`, { runId: RUN }) as { id: string };
-  await page.goto(`${url}/review-queues?queueId=${queue.id}&itemId=${item.id}`);
+  const { queue, item } = await reviewItem(url);
+  await page.goto(`${url}/review-queues?queueId=${queue}&itemId=${item}`);
   const captured = page.getByRole("region", { name: "Captured run" });
   await expect(captured).toContainText("Payment service returned 503.");
   await expect(captured.getByRole("link", { name: "Open run" })).toHaveAttribute("href", new RegExp(`/runs/${RUN}`));
@@ -54,6 +62,43 @@ test("a reviewer opens the run and its failed step, and a missing answer is name
   await expect(answer).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("alert")).toHaveText(["Fill in “Expected output” before you approve."]);
 });
+
+for (const [screen, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
+  for (const status of [409, 500]) {
+    test(`a refused approval (${status}) brings its message into view on a ${screen}`, async ({ page, runPhantom: { url } }) => {
+      await page.setViewportSize({ width, height });
+      await sendRun(url, RUN, MINUTE, refund);
+      const { queue, item } = await reviewItem(url);
+      await page.route(`**/api/review-queues/${queue}/items/${item}/approve`, route => route.fulfill({ status, contentType: "application/json", body: '{"error":"Review request failed","code":"refused"}' }));
+      await page.goto(`${url}/review-queues?queueId=${queue}&itemId=${item}`);
+      await page.getByLabel("Expected output (required)").fill("The refund failed.");
+      await expect(page.getByRole("status").filter({ hasText: "All changes saved" })).toBeAttached();
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      const alert = page.getByRole("alert").filter({ hasText: "Review request failed" });
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(alert).toBeFocused();
+      const again = page.getByRole("button", { name: status === 409 ? "Reapply to latest revision" : "Retry save" });
+      await expect(again).toBeInViewport({ ratio: 1 });
+      if (status === 409) return;
+      await again.click();
+      await expect(alert, "refused once more").toBeFocused();
+      await expect(alert).toBeInViewport({ ratio: 1 });
+    });
+  }
+  test(`a refused reopening brings its message into view on a ${screen}`, async ({ page, runPhantom: { url } }) => {
+    await page.setViewportSize({ width, height });
+    await sendRun(url, RUN, MINUTE, refund);
+    const { queue, item } = await reviewItem(url);
+    await page.route(`**/api/review-queues/${queue}/items/${item}/reopen`, route => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"Review request failed","code":"refused"}' }));
+    await page.goto(`${url}/review-queues?queueId=${queue}&itemId=${item}`);
+    await page.getByLabel("Expected output (required)").fill("The refund failed.");
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByRole("button", { name: "Reopen review" }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "Review request failed" });
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(alert).toBeFocused();
+  });
+}
 
 test("a new settings tab starts at its top", async ({ page, runPhantom: { url } }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
@@ -68,7 +113,7 @@ test("a new settings tab starts at its top", async ({ page, runPhantom: { url } 
 });
 
 test("on a phone a run shows its whole name, its model, calls and tokens, and no half duration", async ({ page, runPhantom: { url } }) => {
-  await sendRun(url, RUN, MINUTE, refund);
+  await sendRun(url, RUN, MINUTE, [...refund, { id: "retry", parent: "root", name: "issue_refund", kind: "tool", at: 2652, ms: 358, error: "Payment service returned 503." }]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/runs/${RUN}`);
   const name = page.locator("[data-run-heading]");
@@ -77,9 +122,50 @@ test("on a phone a run shows its whole name, its model, calls and tokens, and no
   for (const fact of ["[data-run-models]", "[data-run-llm-calls]"]) await expect(page.locator(fact).first()).toBeVisible();
   await expect(page.locator(".rp-meta-metrics").getByText("tokens", { exact: true })).toBeVisible();
   await expect(page.locator(".timeline-bar").first()).toBeVisible();
+  const failed = page.locator(`[data-timeline-span-id="${spanId("retry")}"]`);
+  await expect(failed).toHaveAttribute("aria-label", /358ms, error/);
+  expect((await failed.boundingBox())!.width, "too narrow for its warning sign and 358ms").toBeCloseTo(43, 0);
   const labels = await page.locator(".timeline-bar > span").evaluateAll(spans => spans.map(span => ({ text: span.textContent, cut: span.scrollWidth > span.clientWidth + 1 })));
   expect(labels.filter(label => label.text && label.cut)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});
+
+test("on a phone no duration or time mark is read in half while the trajectory is scrolled", async ({ page, runPhantom: { url } }) => {
+  await sendRun(url, RUN, MINUTE, [
+    { id: "root", name: "support_agent_for_refunds_and_returns", kind: "agent", at: 0, ms: 4200, messages: [textMessage("user", "Refund order 4471")], output: "Done." },
+    { id: "model", parent: "root", name: "chat", kind: "model", at: 0, ms: 720, messages: [textMessage("user", "Refund order 4471")], output: "Done." },
+    { id: "long", parent: "root", name: "chat", kind: "model", at: 800, ms: 2600, messages: [textMessage("user", "Refund order 4471")], output: "Done." },
+    { id: "refund", parent: "root", name: "issue_refund", kind: "tool", at: 3500, ms: 640, error: "Payment service returned 503." },
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/runs/${RUN}`);
+  const axis = page.getByRole("region", { name: "Trace time axis" });
+  await expect(axis.locator(".timeline-bar").first()).toBeVisible();
+  const read = () => axis.evaluate(element => {
+    const { left, right } = element.getBoundingClientRect(), cut: string[] = [];
+    const before = element.scrollLeft > 1 ? 24 : 0, after = element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 24 : 0;
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const range = document.createRange(), text = texts.currentNode;
+      range.selectNodeContents(text);
+      const box = range.getBoundingClientRect();
+      if (!/^[\d.]+m?s$/.test(text.textContent ?? "") || getComputedStyle(text.parentElement!).visibility === "hidden" || box.right <= left || box.left >= right) continue;
+      if (box.left < left + before - 1 || box.right > right - after + 1) cut.push(text.textContent!);
+    }
+    return cut;
+  });
+  const end = await axis.evaluate(element => element.scrollWidth - element.clientWidth);
+  expect(await axis.evaluate(element => element.scrollLeft), "the failed step is scrolled into view").toBeGreaterThan(0);
+  await expect.poll(read, { message: "as it opens" }).toEqual([]);
+  for (let left = 0; left <= end; left += 10) {
+    await axis.evaluate((element, to) => { element.scrollLeft = to; }, left);
+    await expect.poll(read, { message: `scrolled by ${left} px` }).toEqual([]);
+    await expect(axis.getByText("2.6s", { exact: true }), "a long step keeps its duration in the visible part").toBeVisible();
+    if (left === 0) await expect(axis.getByText("720ms", { exact: true })).toBeVisible();
+  }
+  await axis.evaluate((element, to) => { element.scrollLeft = to; }, end);
+  await expect(axis.getByText("720ms", { exact: true })).toBeHidden();
+  await expect(axis.getByText("640ms", { exact: true })).toBeVisible();
 });
 
 test.describe("in a German browser", () => {

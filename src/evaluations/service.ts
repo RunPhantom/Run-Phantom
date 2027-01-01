@@ -10,6 +10,7 @@ import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { shedUnreadContext } from "./agent-context";
 import { evaluateRubric, isNeverAsked } from "./judge";
 import { COST_LIMIT_REACHED } from "./judge-consent";
+import { carryForJudge } from "./card-records";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
@@ -93,7 +94,7 @@ function finishUnstarted(experiment: Experiment, reason: string, cancelled: bool
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
 export type Judge = typeof evaluateRubric;
-interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string>; finishedChecks?: PreparedExperiment["finishedChecks"] }
+interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; carried: Array<(saved: Snapshot) => void>; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string>; finishedChecks?: PreparedExperiment["finishedChecks"] }
 export interface EvaluationHooks {
   /** Called before anything is stored. The passes of one batch share an operation, because the limits cover all of them. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
   consent?(consent: JudgeConsent, operationId: string, rules: readonly RubricRule[]): Judge;
@@ -301,7 +302,7 @@ export class EvaluationService {
       results, summary: { total: results.length + missing.length, pass: 0, fail: 0, inconclusive: results.length + missing.length, passRate: 0 }, error: null,
       ...origin, ...(missing.length ? { partial: { missing } } : {}), ...(gate ? { gate } : {}), ...(judgeConsent ? { judgeConsent } : {}) };
     const token = randomUUID(); store.insertExperiment(experiment, token);
-    const job: Job = { token, generation: this.generation, abort: new AbortController(), judge, reuse: reuseJudgeResults === true };
+    const job: Job = { token, generation: this.generation, abort: new AbortController(), judge, reuse: reuseJudgeResults === true, carried: results.map(({ snapshot }) => carryForJudge(snapshot)) };
     this.jobs.set(experiment.id, job);
     return { experiment, job };
   }
@@ -313,6 +314,7 @@ export class EvaluationService {
     let completedChecks = 0;
     try {
       const experiment = store.getExperiment(id); experiment.status = "running";
+      experiment.results.forEach(({ snapshot }, index) => job.carried[index]?.(snapshot));
       if (!store.updateExperiment(experiment, job.token, completedChecks)) return;
       const waiting = experiment.results.flatMap(result => result.case.rules.map((rule, i) => ({ result, rule, i }))), asking = new Set<Promise<RuleResult>>();
       const work = async (): Promise<void> => { for (let next = waiting.shift(); next; next = waiting.shift()) {

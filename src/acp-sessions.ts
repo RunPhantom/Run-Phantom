@@ -274,7 +274,7 @@ async function initialize(connection: AcpConnection): Promise<{ version?: string
   const result = object(await connection.request("initialize", {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: "runphantom", title: "Run Phantom", version: "0.1.0" },
+    clientInfo: { name: "runphantom", title: "Run Phantom", version: "0.1.1" },
   }, 15_000));
   connection.assertHealthy();
   if (result.protocolVersion !== 1) throw new AcpSessionError("unsupported_protocol");

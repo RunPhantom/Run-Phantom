@@ -6,6 +6,7 @@ import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } 
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import type { SchemaVerdict } from "./json-schema";
 import { forbidsText } from "./checks/absent-text";
+import { isCardRecord, keepForJudge } from "./card-records";
 import { holdsMask } from "./checks/masks";
 import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "../pricing/repeated-calls";
@@ -99,6 +100,18 @@ export function addLongResults(snapshot: Snapshot, spans: readonly CapturedSpan[
     tool.result = result; total += bytes; room -= more;
   }
   return snapshot;
+}
+/** Reads results again that were hidden only for a record about a card. Runs last, and changes nothing in the snapshot. */
+export function readCardsForJudge(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText): void {
+  const byId = new Map(spans.map(span => [span.row.id, span]));
+  let total = snapshot.tools.reduce((sum, { result }) => sum + (result?.status === "available" ? size(result.value) : 0), 0);
+  for (const { spanId, result } of snapshot.tools) {
+    const span = byId.get(spanId);
+    if (result?.status !== "redacted" || !span) continue;
+    const read = readResult(span, clean, LONG, isCardRecord), bytes = size(read.value);
+    if (read.status !== "available" || total + bytes > L.MAX_TOOL_RESULT_TOTAL_BYTES) continue;
+    keepForJudge(result, read); total += bytes;
+  }
 }
 /** The same run as it was before `addLongResults`, also when it was saved in between. */
 export function withoutLongResults(snapshot: Snapshot): Snapshot {
@@ -214,7 +227,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText, limits: ResultLimits): ToolResultEvidence {
+function readResult({ row, complete, output, outputSource: source, attributes }: CapturedSpan, clean: CleanText, limits: ResultLimits, isHarmless?: typeof isCardRecord): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
   if (row.unavailable?.output || row.unavailable?.attributes) return unavailable("withheld");
@@ -230,7 +243,7 @@ function readResult({ row, complete, output, outputSource: source, attributes }:
         const inner = clean(framed.content);
         return inner.redacted ? unavailable("redacted") : inner.value === null || inner.truncated ? unavailable("truncated") : read(inner.value, true);
       }
-      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed, { limits: limits.inside });
+      const { value, redacted, truncation } = sanitizeWithReport(framed ? framed.content : parsed, { limits: limits.inside, isHarmless });
       return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
     } catch (error) {
       if (error instanceof LossyJsonNumberError) return unavailable("truncated");

@@ -1,6 +1,6 @@
 {
   "name": "@runphantom/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Run Phantom, a debugger and evaluation tool for AI agents that runs on your own computer.",
   "license": "MIT",

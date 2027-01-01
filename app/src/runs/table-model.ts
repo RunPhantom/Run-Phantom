@@ -118,9 +118,9 @@ const INPUT_ROOM_PX = 120;
  * The chosen columns that fit `available` px. When too little can be left out (phones), every chosen column stays and the
  * table scrolls sideways.
  */
-export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>, sort?: RunsViewSort): RunsTableColumn[] {
+export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>, sort?: RunsViewSort, dropFirst: readonly RunsTableColumn[] = []): RunsTableColumn[] {
   let fitted = [...columns];
-  for (const column of NARROW_DROP_ORDER) {
+  for (const column of new Set([...dropFirst, ...NARROW_DROP_ORDER])) {
     // Without the column it is sorted by, the order of the list looks random.
     if (sort && COLUMN_META[column].sort === sort) continue;
     const room = column === "agent" && fitted.includes("agent") && fitted.includes("input") ? INPUT_ROOM_PX : 0;

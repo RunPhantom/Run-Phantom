@@ -20,13 +20,14 @@ import { Input, Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Eyebrow } from "@/components/ui/typography";
 import { useScrollRestoration } from "../hooks/use-scroll-restoration";
-import { safeDecodeParam } from "../utils/helpers";
+import { runStatus, safeDecodeParam } from "../utils/helpers";
 import { tracePath } from "../utils/navigation";
 import { STATUS_FILTER_OPTIONS, safeSearchHistory, saveSearchHistory } from "../utils/search-state";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useMounted } from "../hooks/use-mounted";
 import { useRegisterShortcuts } from "../shell/commands";
 import { RunsTable } from "../runs/RunsTable";
+import { rowStatusText, type ContentWidths } from "../runs/table-model";
 import type { RunsTableColumn } from "../../../src/saved-views-protocol";
 
 const PAGE_SIZE = 50;
@@ -35,8 +36,16 @@ const SNIPPET_HEIGHT = 16;
 const BROWSE_COLUMNS: readonly RunsTableColumn[] = ["status", "run", "model", "duration", "tokens", "cost", "errors", "started"];
 const MATCH_COLUMNS: readonly RunsTableColumn[] = ["status", "run", "model", "tokens", "cost", "errors", "started"];
 const NO_IDS: ReadonlySet<string> = new Set();
-const SEARCH_TRACKS: Partial<Record<RunsTableColumn, string>> = {
-  run: "minmax(280px, 3fr)",
+/** The filters take 280px, so Model gives way on a laptop: 150px still holds "claude-sonnet-4-5". */
+const searchTracks = (widths: ContentWidths | null): Partial<Record<RunsTableColumn, string>> => ({
+  run: "minmax(208px, 1fr)",
+  ...(widths && { model: `minmax(${Math.min(widths.model, 150)}px, ${widths.model}px)` }),
+});
+/** Status keeps its whole width, so Errors can go before Model when Status names them. "Run failed" stands for a single error. */
+const DROP_FIRST: readonly RunsTableColumn[] = ["errors"];
+const errorsAreSaid = (run: RunListRow) => {
+  const status = runStatus(run);
+  return !run.error_count || rowStatusText(run, status).includes("error") || (status.status === "failed" && run.error_count === 1);
 };
 const noop = () => undefined;
 const matchSnippet = (row: SearchResultRow) => row.match ? <RunMatchSnippet match={row.match} matchedSpans={row.matched_span_count} inline /> : null;
@@ -484,7 +493,8 @@ export function SearchPage() {
           total={null}
           columns={query.trim() ? MATCH_COLUMNS : BROWSE_COLUMNS}
           density={query.trim() ? "compact" : "comfortable"}
-          tracks={SEARCH_TRACKS}
+          tracks={searchTracks}
+          dropFirst={runs.every(errorsAreSaid) ? DROP_FIRST : undefined}
           filters={{}}
           shortIds={shortRunIds}
           selected={NO_IDS}

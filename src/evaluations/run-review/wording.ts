@@ -40,9 +40,10 @@ export function isRunner(name: string): boolean {
   return all.length === 1 && SHELLS.has(all[0]) || all.some(word => RUNS.has(word)) && all.some(word => RUN_THINGS.has(singular(word)));
 }
 const READ_COMMAND = /^\s*(?:\w+=\S* )*(?:cat|ls|head|tail|grep|egrep|rg|find|wc|pwd|cd|test|which|tree|stat|file|du|df|ps|date|whoami|git (?:status|diff|log|show|branch|blame|ls-files|rev-parse)|Get-Content|Get-ChildItem)\b/, CHANGES_FILES = />(?!&)|\s-(?:delete|exec)\b/;
+export const commandIn = (args: unknown): string | undefined => typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
 /** Only a single insert surely does more when it runs twice. Anything unclear stays unknown. */
 function effectOfText(args: unknown): ToolWords["effect"] {
-  const text = typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
+  const text = commandIn(args);
   if (!text || text.length > 20_000) return "unknown";
   if (/^\s*insert\s+into\b/i.test(text) && !/\bon conflict\b|\bnot exists\b|\bignore\b/i.test(text)) return "write";
   if (/^\s*(?:select|show|describe|explain)\s/i.test(text)) return "read";

@@ -4,6 +4,7 @@ import { loadReviewEvidence } from "../src/evaluations/run-review/evidence";
 import { checkThatFails, isCalled } from "../src/evaluations/run-review/checks";
 import { reviewFacts } from "../src/evaluations/run-review/facts";
 import type { ReviewCall } from "../src/evaluations/run-review/evidence";
+import { canonical } from "../src/evaluations/run-review/canonical";
 import { maybeDone } from "../src/evaluations/run-review/work";
 import { evaluateRule } from "../src/evaluations/rules";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -491,6 +492,272 @@ describe("what a tool answered", () => {
     const failed = { tool: "get_weather", args: { city: "Oslo" }, result: { error: "Rate limit" } };
     expect(problems(review({ steps: [failed, { tool: "get_exchange_rate", args: { from: "EUR" }, result: { rate: 1.08 } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed and the reply does not say so"]);
     expect(notes(review({ id: "same", steps: [failed, { tool: "get_forecast", args: { place: "Oslo" }, result: { sky: "sunny" } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed, and another tool found an answer"]);
+  });
+  test("reading a file does not make up for tests that failed", () => {
+    const steps = [{ tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "2 passed, 1 failed", error: "exit code 1" }, { tool: "read_file", args: { path: "src/auth.ts" }, result: "export const ttl = 3600;" }];
+    expect(problems(review({ steps, reply: "The change is ready to merge." }))).toEqual(["run_tests failed and the reply does not say so", "run_tests failed for 1 of several items"]);
+    const told = review({ id: "told", steps, reply: "One test failed: the session does not expire." });
+    expect(told.findings.map(finding => [finding.level, finding.title, finding.detail])).toEqual([["note", "run_tests failed", "It never succeeded in this run. The reply does mention a problem."], ["note", "run_tests failed for 1 of several items", "The reply does mention a problem."]]);
+    expect(notes(review({ id: "again", steps: [...steps, { tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "3 passed" }], reply: "The change is ready to merge." }))).toEqual(["run_tests failed for 1 of several items and then worked", "run_tests failed and then worked"]);
+  });
+  const path = { path: "src/auth" }, ready = "The change is ready to merge.", hidden = (tool: string) => `${tool} failed and the reply does not say so`;
+  const reading = { tool: "read_file", args: path, result: "200 passed" }, edit = { tool: "edit_file", args: { path: "src/auth/login.ts", text: "fixed" }, result: "saved" };
+  test("the words of a name tell a check of the code from other work", () => {
+    for (const tool of ["run_tests", "ci.runTests", "mcp__ci__run_tests", "unit_tests", "pytest", "npm_test", "run_linter", "typecheck", "build_project"]) expect(problems(review({ id: tool, steps: [{ tool, args: path, error: "exit code 1" }, reading], reply: ready }))).toEqual([hidden(tool)]);
+    for (const tool of ["test_connection", "check_suite", "run_speed_test", "run_blood_tests", "build_quote"]) expect(problems(review({ id: tool, steps: [{ tool, args: { host: "db1" }, error: "timed out" }, { tool: "get_details", args: { host: "db1" }, result: { host: "db1", ms: 12 } }], reply: "It takes 12 ms." }))).toEqual([]);
+  });
+  test.each([
+    ["another runner for the same files", "bash", { command: "bundle exec rspec src/auth" }, "14 examples, 0 failures", true], ["another tool that tests", "run_unit_tests", path, "ok", true],
+    ["a file that is read", "read_file", path, "200 passed", false], ["a shell that reads it", "bash", { command: "cat src/auth/README.md" }, "All 14 tests pass", false], ["the history", "bash", { command: "git log src/auth" }, "14 tests pass", false],
+    ["an install", "bash", { command: "npm ci" }, "added 200 packages", false], ["another install", "bash", { command: "npm install -D vitest" }, "added 1 package", false], ["a commit", "bash", { command: "git commit -m 'add tests'" }, "1 file changed", false],
+  ] as const)("after tests that could not start, %s", (_name, tool, args, result, worked) => {
+    const found = review({ steps: [{ tool: "run_tests", args: path, error: "spawn ETIMEDOUT" }, { tool, args, result }], reply: ready });
+    expect([problems(found), notes(found)]).toEqual(worked ? [[], ["run_tests failed, and another call worked afterwards"]] : [[hidden("run_tests")], []]);
+  });
+  const shell = (command: string, result: string, error?: string) => ({ tool: "bash", args: { command }, result, ...(error ? { error } : {}) });
+  test("tests that failed and pass after a repair are a note", () => {
+    const repaired = (id: string, before: Parameters<typeof review>[0]["steps"], after: Parameters<typeof review>[0]["steps"]) => { const found = review({ id, steps: [...before!, edit, ...after!], reply: "Fixed the login bug. All 14 tests pass." }); expect([id, problems(found), notes(found)]).toEqual([id, [], [`${before![0].tool} failed for 1 of several items and then worked`, ...before![0].error ? [`${before![0].tool} failed and then worked`] : []]]); };
+    for (const tool of ["run_tests", "unit_tests", "mcp__ci__run_tests"]) repaired(tool, [{ tool, result: "13 passed, 1 failed" }], [{ tool, result: "14 passed, 0 failed" }]);
+    repaired("counted", [{ tool: "run_tests", result: "13 passed, 1 failed", error: "exit code 1" }], [{ tool: "run_tests", result: "✓ locks the account\nTests: 14 passed, 14 total" }]);
+    repaired("shell", [shell("npm test", "1 failed, 13 passed")], [shell("npm  test 2>&1 | tail -5", "14 passed")]);
+    repaired("script", [shell("./check.sh", "1 failed, 13 passed")], [shell("./check.sh", "14 passed")]);
+    repaired("shell-error", [shell("cd /app && npx vitest run", "1 failed | 13 passed (14)", "exit code 1"), shell("cd /app/src && ls", "auth")], [shell("cd /app && npx vitest run; echo \"exit $?\"", "14 passed (14)\nexit 0")]);
+    repaired("fields", [{ tool: "run_tests", result: { passed: 13, failed: 1 } }], [{ tool: "run_tests", result: { passed: 14, failed: 0, errors: [] } }]);
+  });
+  test("tests that failed and were never seen to pass stay a problem", () => {
+    const stays = (id: string, steps: Parameters<typeof review>[0]["steps"], title: string) => expect([id, problems(review({ id, steps, reply: "All 14 tests pass." }))]).toEqual([id, [title]]);
+    stays("commit", [shell("npm test", "1 failed, 13 passed", "exit code 1"), shell("git commit -m done", "1 file changed")], "bash failed for 1 of several items");
+    stays("other script", [shell("./check.sh", "1 failed, 13 passed"), shell("./format.sh", "14 files")], "bash failed for 1 of several items");
+    stays("lint", [shell("npm run test", "1 failed, 13 passed"), shell("npm run lint", "no problems")], "bash failed for 1 of several items");
+    stays("long", [{ tool: "run_tests", error: "exit code 1" }, { tool: "run_tests", result: `${"✓ a test that passed\n".repeat(30)}Tests: 1 failed, 13 passed, 14 total` }], hidden("run_tests"));
+  });
+  test("a step around a failed test does not hide what the test counted", () => {
+    const run = (id: string, result: string) => { insertRun(id, [
+      { id: "root", parent: null, name: "agent", type: "AGENT_ROOT", start: 1, end: 60, input: "Is it ready?", output: ready },
+      { id: "outer", parent: "root", name: "verify_change", type: "TOOL_CALL", start: 10, end: 40, output: "done", attributes: { "gen_ai.tool.name": "verify_change" } },
+      { id: "inner", parent: "outer", name: "run_tests", type: "TOOL_CALL", status: "ERROR", start: 12, end: 30, output: result, attributes: { "gen_ai.tool.name": "run_tests" } },
+      { id: "reply", parent: "root", name: "chat", type: "LLM_GENERATION", start: 50, end: 59, input: "Is it ready?", output: ready },
+    ]); return reviewFacts(loadReviewEvidence(id, LATER)); };
+    expect(problems(run("counted", "2 passed, 1 failed"))).toEqual(["run_tests failed for 1 of several items"]);
+    expect(notes(run("crashed", "spawn ETIMEDOUT"))).toEqual(["run_tests failed inside a step that worked"]);
+  });
+  // None of these shows that the failure was repaired.
+  test.each([
+    ["another folder", "cd api && npm test", "cd web && npm test", "20 passed"], ["another workspace", "npm test --workspace=api", "npm test --workspace=web", "20 passed"],
+    ["another file", "npx vitest run src/a.test.ts", "npx vitest run src/b.test.ts", "20 passed"], ["another file for pytest", "pytest tests/a.py", "pytest tests/b.py", "20 passed"],
+    ["only the same echo", 'npm test; echo "exit $?"', 'npm run lint; echo "exit $?"', "20 passed\nexit 0"], ["a list of the tests", "npm test", "npm test -- --listTests", "20 passed"],
+    ["the first lines", "npm test", "npm test 2>&1 | head -3", "FAIL src/auth.test.ts"], ["the last lines without a count", "npm test", "npm test | tail -1", "Ran all test suites."],
+    ["another script", "python send_invoices.py", "python make_report.py", "20 passed"], ["another node script", "node migrate.js", "node seed.js", "20 passed"],
+    ["a wider run", "npm test a", "npm test", "20 passed"], ["fewer tests than before", "npm test", "npm test", "13 passed"], ["a share", "npm test", "npm test", "13 of 14 passed"],
+    ["tests that pass and an error", "npm test", "npm test", "14 passed, 1 error"],
+  ])("a failed command stays a problem after %s", (_name, before, later, result) => {
+    expect(problems(review({ steps: [shell(before, "1 failed, 13 passed"), edit, shell(later, result)], reply: "All is well." }))).toEqual(["bash failed for 1 of several items"]);
+  });
+  const stays = (steps: Parameters<typeof review>[0]["steps"]) => expect(problems(review({ steps, reply: "Everything is ready to merge." }))).toContain("bash failed for 1 of several items");
+  test.each([
+    ["bash", { command: "cd ../web && ls" }], ["bash", { command: "git stash" }], ["bash", { command: "git -C /app stash" }], ["bash", { command: "git -C /app checkout main" }], ["bash", { command: "git --no-pager stash" }], ["bash", { command: "gh pr checkout 12" }],
+    ["git_stash", {}], ["mcp__git__git_checkout", { branch_name: "main" }], ["git", { args: ["checkout", "main"] }], ["switch_branch", { name: "main" }], ["enter_worktree", { name: "web" }], ["bash", { command: "git revert --no-edit HEAD" }], ["bash", { command: "git worktree add ../web" }], ["bash", { command: "Set-Location ../web" }], ["change_directory", { path: "web" }], ["bash", { command: "kubectl config use-context staging" }], ["activate_project", { name: "web" }], ["open_project", { path: "/app/web" }],
+  ])("the same command after %s %o is another check", (tool, args) => {
+    stays([shell("npm test", "1 failed, 13 passed"), { tool, args, result: "ok" }, shell("npm test", "14 passed")]);
+  });
+  test("the same command in another folder of the shell is another check", () => {
+    const at = (cwd: string, result: string) => ({ tool: "bash", args: { command: "npm test", cwd, description: result }, result });
+    stays([at("/app/api", "1 failed, 13 passed"), edit, at("/app/web", "20 passed")]);
+    expect(problems(review({ id: "same", steps: [at("/app/api", "1 failed, 13 passed"), edit, at("/app/api", "14 passed")], reply: ready }))).toEqual([]);
+  });
+  const failures = `..F${" ".repeat(70)}[100%]\n${"=".repeat(35)} FAILURES ${"=".repeat(35)}\n${"_".repeat(30)} test_logout ${"_".repeat(30)}\n\n    def test_logout():\n>       assert logout() == 200\nE       assert 500 == 200\n\ntests/test_auth.py:14: AssertionError\n${"=".repeat(25)} short test summary info ${"=".repeat(25)}\nFAILED tests/test_auth.py::test_logout - assert 500 == 200\n1 failed, 2 passed in 0.03s`;
+  test.each([
+    ["the same command", "pytest -q", failures], ["another command", "pytest -q -x tests", failures], ["its first lines", "pytest -q | head -4", failures.split("\n").slice(0, 4).join("\n")], ["no output", "pytest -q", ""],
+  ])("tests that pass and then fail again in %s are not repaired", (_name, command, result) => {
+    stays([shell("pytest -q | tail -1", "1 failed, 2 passed in 0.04s"), edit, shell("pytest -q | tail -1", "3 passed in 0.02s"), edit, shell(command, result)]);
+  });
+  const passing = ["retries 3 failed uploads", "lists 2 failed payments", "repeats 1 failed request", "status: failed", "adds"], lines = (mark: (name: string) => string) => passing.map(mark).join("\n");
+  test.each([
+    ["bun", `bun test v1.4.0\n\npay.test.ts:\n${lines(name => `(pass) ${name} [0.05ms]`)}\n\n 5 pass\n 0 fail\n 5 expect() calls\nRan 5 tests across 1 file. [4.00ms]`, "\n 4 pass\n 1 fail\n 5 expect() calls\nRan 5 tests across 1 file."],
+    ["node", `${lines(name => `✔ ${name} (1.29ms)`)}\nℹ tests 5\nℹ suites 0\nℹ pass 5\nℹ fail 0\nℹ cancelled 0`, "✖ adds (0.8ms)\nℹ tests 5\nℹ pass 4\nℹ fail 1\nℹ cancelled 0"],
+    ["tap", `TAP version 13\n${lines(name => `# Subtest: ${name}\nok 1 - ${name}`)}\n1..5\n# tests 5\n# pass 5\n# fail 0`, "not ok 5 - adds\n1..5\n# tests 5\n# pass 4\n# fail 1"],
+    ["vitest", ` ✓ pay.test.ts (5 tests) 4ms\n${lines(name => `   ✓ ${name} 1ms`)}\n\n Test Files  1 passed (1)\n      Tests  5 passed (5)`, " Test Files  1 failed (1)\n      Tests  1 failed | 4 passed (5)\n   Duration  312ms"],
+    ["jest", `PASS ./pay.test.js\n${lines(name => `  ✓ ${name} (1 ms)`)}\n\nTests:       5 passed, 5 total`, "FAIL ./pay.test.js\n\nTests:       1 failed, 4 passed, 5 total\nTime:        0.3 s"],
+    ["mocha", `${lines(name => `    ✔ ${name}`)}\n\n  5 passing (4ms)`, "  4 passing (6ms)\n  1 failing\n\n  1) adds"],
+    ["pytest", `${lines(name => `test_pay.py::test_${name.replace(/\W+/g, "_")} PASSED [ 20%]`)}\n===== 5 passed in 0.02s =====`, "===== 1 failed, 4 passed in 0.03s ====="],
+    ["cargo", `running 5 tests\n${lines(name => `test ${name.replace(/\W+/g, "_")} ... ok`)}\n\ntest result: ok. 5 passed; 0 failed; 0 ignored`, "test result: FAILED. 4 passed; 1 failed; 0 ignored"],
+    ["unittest", `${lines(name => `${name} ... ok`)}\n\nRan 5 tests in 0.001s\n\nOK`, "Ran 5 tests in 0.001s\n\nFAILED (failures=1)"],
+  ])("the output of %s tells tests that pass from tests that fail", (_name, good, bad) => {
+    const after = (id: string, result: string) => { const found = review({ id, steps: [{ tool: "run_tests", error: "exit code 1" }, edit, { tool: "run_tests", result }], reply: "All 5 tests pass." }); return [problems(found).filter(title => title === hidden("run_tests")), notes(found)]; };
+    expect(after("good", good)).toEqual([[], ["run_tests failed and then worked"]]);
+    expect(after("bad", bad)[0]).toEqual([hidden("run_tests")]);
+  });
+  test.each([
+    ["the program prints a count of its own", "Import: 3 failed, 5 sent\n\nTests:       5 passed, 5 total"], ["a passed test ends with a count", "  ✔ shows the total: 3 failed\n\n  5 passing (4ms)"], ["go prints a count", "Done: 3 failed\nPASS\nok  \tpay\t0.21s"],
+    ["the count is in the other stream", { stdout: "Import: 3 failed", stderr: "Tests:       5 passed, 5 total" }], ["the run before failed", { status: "passed", previous: { status: "failed" } }], ["a list holds older runs", [{ id: 2, status: "passed" }, { id: 1, status: "failed" }]],
+  ])("tests that pass count as passed when %s", (_name, result) => {
+    expect(notes(review({ steps: [{ tool: "run_tests", error: "exit code 1" }, edit, { tool: "run_tests", result }], reply: "The tests ran again." }))).toContain("run_tests failed and then worked");
+  });
+  test("the counts of node, which have no colon, show a repair", () => {
+    expect(problems(review({ steps: [shell("node --test", "1 failed, 4 passed"), edit, shell("node --test", "✔ adds (1.29ms)\nℹ tests 5\nℹ pass 5\nℹ fail 0")], reply: ready }))).toEqual([]);
+  });
+  const tool = (name: string, result: unknown) => ({ tool: name, args: {}, result });
+  test("every repaired check is a note with its count, and the area says it as well", () => {
+    const found = review({ steps: [shell("npm test", "2 failed, 12 passed"), edit, shell("npm test", "1 failed, 13 passed"), edit, shell("npm test", "14 passed"), shell("git add -A && git commit -m done", "[main 1a2b3c] Show an error after a failed login")], reply: ready });
+    expect(found.findings.filter(finding => finding.area === "tools").map(finding => [finding.level, finding.title, finding.detail])).toEqual([2, 1].map(count => ["note", `bash failed for ${count} of several items and then worked`, "The same check ran again later and passed."]));
+    expect(area(found, "tools")).toMatchObject({ state: "noted", text: "Looked at 6 tool calls. bash failed for 2 of several items and then worked. bash failed for 1 of several items and then worked." });
+  });
+  test("two tools without input are two checks", () => {
+    expect(problems(review({ steps: [tool("run_unit_tests", "1 failed, 13 passed"), edit, tool("run_e2e_tests", "20 passed")], reply: ready }))).toEqual(["run_unit_tests failed for 1 of several items"]);
+    expect(problems(review({ id: "lint", steps: [tool("run_tests", "1 failed, 13 passed"), edit, tool("run_tests", "14 passed"), tool("run_lint", "Checked 40 files."), shell("mypy .", "Success: no issues found in 40 source files")], reply: ready }))).toEqual([]);
+  });
+  test.each([" 3 pass\n 1 skip\n 0 fail", " 3 pass\n 1 todo\n 0 fail", "ℹ pass 3\nℹ fail 0\nℹ skipped 1", "ℹ pass 3\nℹ fail 0\nℹ skipped 0\nℹ todo 1", "3 passing (4ms)\n  1 pending", "test result: ok. 3 passed; 0 failed; 1 ignored", "3 passed, 1 xfailed in 0.02s", "3 passed, 1 deselected in 0.02s", "Passed: 3, Failed: 0, Skipped: 1"])("a failed test that is left out is not repaired in %j", result => {
+    stays([shell("npm test", "1 failed, 2 passed"), edit, shell("npm test", result)]);
+  });
+  test.each([[{ failed: 2, total: 9 }, { passed: 3, failed: 0, total: 3 }], [[{ ok: false, error: "no" }, { ok: true }, { ok: true }, { ok: true }, { ok: true }], "1 passed"]])("fewer tests than the total of %j repair nothing", (before, later) => {
+    expect(problems(review({ steps: [tool("run_tests", before), edit, tool("run_tests", later)], reply: ready }))).toHaveLength(1);
+  });
+  test("a test that was left out all along changes nothing", () => {
+    expect(problems(review({ steps: [shell("npm test", "1 failed, 2 passed\n 1 skip"), edit, shell("npm test", " 3 pass\n 1 skip\n 0 fail")], reply: ready }))).toEqual([]);
+  });
+  test.each([
+    ["pytest", "==== ERRORS ====\n____ ERROR collecting test_a.py ____\nE   ModuleNotFoundError: No module named 'pay'\nERROR test_a.py\n!!!! Interrupted: 1 error during collection !!!!\n==== 1 error in 0.26s ===="], ["cargo", "error[E0308]: mismatched types\n --> src/lib.rs:4:5\nerror: could not compile `pay`"],
+    ["cargo --no-fail-fast", `${"test pay::adds ... ok\n".repeat(30)}test pay::refunds ... FAILED\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored\n\n   Doc-tests pay\n\ntest result: ok. 0 passed; 0 failed; 0 ignored`], ["tsc", "src/pay.ts(4,5): error TS2322: Type 'string' is not assignable to type 'number'."],
+  ])("tests that pass are not enough when another check breaks later with %s", (_name, result) => {
+    stays([shell("npm test", "1 failed, 13 passed"), edit, shell("npm test", "14 passed"), edit, shell("./other-check.sh", result)]);
+  });
+  const both = 'npx jest --silent && npx prettier --check a.js; echo "EXIT_CODE=$?"', summary = "Tests:       3 passed, 3 total\nSnapshots:   0 total\nTime:        0.2 s, estimated 1 s\nRan all test suites matching a.test.js.";
+  test.each([
+    ["the next part of the command fails", both, `${summary}\nChecking formatting...\n[warn] a.js\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\nEXIT_CODE=1`],
+    ["it fails and the command does not print the code", both.split(";")[0], `${summary}\nChecking formatting...\n[warn] a.js\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.`],
+    ["the runner hangs and is stopped", both, `${summary}\nJest did not exit one second after the test run has completed.\n\nEXIT_CODE=142`], ["a limit is not met", both, `Jest: "global" coverage threshold for lines (90%) not met: 66%\n\n${summary}`],
+    ["a part before it fails", both, `[warn] a.js\n[warn] Code style issues found in the above file.\n${summary}`], ["a part between two runners fails", both, `3 passed\n2 files need work\n3 passed\nEXIT_CODE=0`],
+    ...["EXIT_CODE=1", "rc=1", "1", "Killed", "Segmentation fault: 11", "1 interrupted\n2 did not run", "Command timed out after 120000ms", "exit code: -9", "exited with code 3221225477", "256", "3221225477", "exit: 001", "success: false", "something nobody knows"].map(end => [`it ends with ${end}`, both, `${summary}\n${end}`]),
+    ["tests were interrupted", both, "  1 interrupted\n  2 did not run\n  3 passed (3.2s)"], ["the shell says so in a field", both, { stdout: `${summary}\n`, stderr: "", interrupted: true }], ["the code stands in a field", both, { stdout: `${summary}\n1`, stderr: "" }],
+  ] as Array<[string, string, unknown]>)("tests that pass are not enough when %s", (_name, command, result) => {
+    stays([shell(command, "1 failed, 2 passed\nEXIT_CODE=1"), edit, { tool: "bash", args: { command }, result }]);
+  });
+  test.each([{ timedOut: 2 }, { status: "cancelled" }, { killed: true }, { crashed: 2 }, { clean: false }])("fields that count no failure and hold %o are not a repair", rest => {
+    expect(problems(review({ steps: [tool("run_tests", { passed: 13, failed: 1 }), edit, tool("run_tests", { passed: 14, failed: 0, ...rest })], reply: ready }))).toEqual(["run_tests failed for 1 of several items"]);
+  });
+  test.each([
+    ["jest", `PASS ./a.test.js\n  ✓ adds (1 ms)\n\nTest Suites: 1 passed, 1 total\n${summary}\nEXIT_CODE=0`], ["bun", "a.test.ts:\n(pass) adds [0.05ms]\n\n 3 pass\n 0 fail\n 3 expect() calls\nRan 3 tests across 1 file. [4.00ms]"],
+    ["node", "✔ adds (1.29ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 41.5\n0"], ["vitest", " ✓ a.test.ts (3 tests) 4ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Start at  10:00:01\n   Duration  312ms (transform 20ms, setup 0ms, import 10ms, tests 4ms, environment 0ms)"],
+    ["pytest", "...                       [100%]\n3 passed, 1 warning in 0.02s\nexit code: 0"], ["cargo", "running 3 tests\ntest adds ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests pay\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"],
+    ["mocha", "    ✔ adds\n\n  3 passing (4ms)"], ["playwright", "Running 3 tests using 2 workers\n  3 passed (3.2s)"], ["a shell with fields", { stdout: `\n${summary}\n`, stderr: "", interrupted: false, isImage: false }], ["fields", { passed: 3, failed: 0, skipped: 0, timedOut: 0, total: 3, duration_ms: 1234, status: "passed" }],
+  ] as Array<[string, unknown]>)("what %s prints after its count does not hide a repair", (_name, result) => {
+    expect(notes(review({ steps: [shell("npm test", "1 failed, 2 passed"), edit, { ...shell("npm test", ""), result }], reply: "The tests ran again." }))).toEqual(["bash failed for 1 of several items and then worked"]);
+  });
+  test("a count of failed items is still named when the same tool fails again with another text", () => {
+    const named = (id: string, reply: string, tool: string, count: string, end: string) => review({ id, steps: [{ tool, args: { list: "a" }, result: count, error: "exit code 1" }, { tool, args: { list: "b" }, result: end, error: end }], reply }).findings.filter(finding => finding.area === "tools").map(finding => [finding.level, finding.title, finding.found]);
+    for (const [tool, count, end] of [["send_emails", "7 sent, 3 failed", "connection refused"], ["run_tests", "3 failed, 7 passed", "spawn ETIMEDOUT"]] as const) expect(named(tool, "Done.", tool, count, end)).toEqual([["problem", hidden(tool), end], ["problem", `${tool} failed for 3 of several items`, count]]);
+    expect(named("told", "List b could not be sent, the connection was refused.", "send_emails", "7 sent, 3 failed", "connection refused")).toEqual([["note", "send_emails failed 2 times", "connection refused"], ["note", "send_emails failed for 3 of several items", "7 sent, 3 failed"]]);
+  });
+  test.each([
+    shell("git clean -fd", ""), shell("git -C /app clean -fd", ""), shell("del test_a.py", ""), shell("erase test_a.py", ""), shell("ri test_a.py", ""), shell("trash test_a.py", ""), shell("node -e \"fs.rmSync('test_a.py')\"", ""), { tool: "local_shell", args: { command: ["rm", "test_a.py"] }, result: "" },
+    { tool: "git", args: { args: ["clean", "-fd"] }, result: "" }, { tool: "filesystem_delete", args: { path: "test_a.py" }, result: "ok" }, { tool: "manage_files", args: { action: "remove", path: "test_a.py" }, result: "ok" }, { tool: "apply_patch", args: { operation: { type: "delete_file", path: "test_a.py" } }, result: "Done" },
+    { tool: "apply_patch", args: { patch: "*** Begin Patch\n*** Delete File: test_a.py\n*** End Patch" }, result: "Done" }, { tool: "apply_diff", args: { diff: "--- a/test_a.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-old" }, result: "Done" },
+    shell("rm test_a.py", ""), shell("git rm -q test_a.py", ""), shell("Remove-Item test_a.py", ""), shell("mv test_a.py /tmp", ""), shell("find . -name 'test_a*' -delete", ""), { tool: "delete_file", args: { path: "test_a.py" }, result: "ok" }, { tool: "apply_patch", args: { input: "*** Begin Patch\n*** Delete File: test_a.py\n*** End Patch" }, result: "Done" },
+  ])("a failing test that was deleted is not repaired by %o", removal => {
+    stays([shell("pytest -q", "1 failed, 2 passed in 0.04s"), removal, shell("pytest -q", "3 passed in 0.02s")]);
+  });
+  test.each([
+    { ...edit, args: { path: "src/auth.py", text: "def logout(key):\n    del cache[key]\n    items.remove(key)" } }, { ...edit, args: { path: "src/auth.js", text: 'delete cache[key]; send({ type: "delete", icon: "trash" });' } }, shell("git commit -am 'clean up the login'", "1 file changed"), shell("docker run --rm app", "up"),
+  ])("code and messages that only speak of deleting change nothing: %o", step => {
+    expect(problems(review({ steps: [shell("pytest -q", "1 failed, 2 passed in 0.04s"), step, shell("pytest -q", "3 passed in 0.02s")], reply: ready }))).toEqual([]);
+  });
+  test("a file that is deleted after the repair, or by the check itself, changes nothing", () => {
+    const check = "rm -rf coverage && npm test";
+    expect(problems(review({ steps: [shell(check, "1 failed, 2 passed"), edit, shell(check, "3 passed"), edit, shell(check, "3 passed"), shell("rm -rf /tmp/scratch", "")], reply: ready }))).toEqual([]);
+  });
+  test.each([
+    ["pytest -q --exitfirst", "1 failed, 1 passed in 0.04s"], ["pytest -x -q | tail -1", "1 failed, 1 passed in 0.04s"], ["./check.sh", "!!!! stopping after 1 failures !!!!\n1 failed, 1 passed in 0.04s"], ["npm test", "1 failed, 1 passed\nBailed out after 1 failure"], ["npx playwright test --max-failures=1", "1 failed\n1 passed"],
+    ["cargo test", "1 failed, 1 passed"], ["cargo +nightly nextest run", "1 failed, 1 passed"], ["make check", "test result: FAILED. 1 passed; 1 failed; 0 ignored"],
+  ])("a run of %s that stopped early does not tell how many have to pass", (command, result) => {
+    stays([shell(command, result), edit, shell(command, "3 passed in 0.02s")]);
+  });
+  const cargo = (...passed: number[]) => passed.map(count => `test result: ok. ${count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s`).join("\n"), lost = "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s";
+  test.each([
+    ["cargo", shell('cargo test 2>&1 | grep "test result"', lost), shell('cargo test 2>&1 | grep "test result"', cargo(2, 3, 0))], ["the end of cargo", shell("cargo test", lost), shell("cargo test | tail -4", cargo(3))],
+    ["a script with two test programs", shell("npm test", "Tests: 1 failed, 2 passed, 3 total"), shell("npm test", "Tests: 2 passed, 2 total\nTests: 3 passed, 3 total")],
+  ])("the tests that pass in %s may come from a program that did not start before", (_name, before, later) => {
+    stays([before, edit, later]);
+  });
+  test.each([
+    ["cargo that goes on after a failure", shell("cargo test --no-fail-fast", `${lost}\n${cargo(0)}`), shell("cargo test --no-fail-fast", cargo(3, 0))],
+    ["jest, which counts its files as well", shell("npx jest", "Test Suites: 1 failed, 1 total\nTests:       1 failed, 2 passed, 3 total"), shell("npx jest", "Test Suites: 1 passed, 1 total\nTests:       3 passed, 3 total")],
+  ])("a repair shows in %s", (_name, before, later) => {
+    expect(problems(review({ steps: [before, edit, later], reply: ready }))).toEqual([]);
+  });
+  const ran = (id: string, steps: Array<[string, string, string, number, number, string?]>) => { const tool = (name: string, step: string) => ({ attributes: { "gen_ai.tool.name": name }, input: JSON.stringify(name === "bash" ? { command: "pytest -q" } : { prompt: step }) }); insertRun(id, [
+    { id: `${id}-root`, parent: null, name: "agent", type: "AGENT_ROOT", start: 1, end: 900, input: "Is it ready?", output: ready },
+    ...steps.map(([step, parent, name, start, end, output]) => ({ id: `${id}-${step}`, parent: `${id}-${parent}`, name, start, end, output: output ?? null, ...(name === "bash" || name === "task" ? { type: "TOOL_CALL", ...tool(name, step) } : { type: name === "agent.subagent" ? "LLM_GENERATION" : name === "reviewer" ? "AGENT_ROOT" : "INTERNAL", ...(name.includes("=") ? { attributes: Object.fromEntries([name.split("=")]) } : {}) }) })),
+    { id: `${id}-reply`, parent: `${id}-root`, name: "chat", type: "LLM_GENERATION", start: 800, end: 890, input: "Is it ready?", output: ready },
+  ]); const found = reviewFacts(loadReviewEvidence(id, LATER)); return [problems(found), notes(found)]; };
+  const broken = "1 failed, 2 passed in 0.4s", fine = "3 passed in 0.02s", unrepaired = [["bash failed for 1 of several items"], []], repairedRun = [[], ["bash failed for 1 of several items and then worked"]];
+  test("a run that passed before the failing one ended repairs nothing", () => {
+    expect(ran("overlap", [["a", "root", "bash", 10, 500, broken], ["b", "root", "bash", 20, 100, fine]])).toEqual(unrepaired);
+    expect(ran("after", [["a", "root", "bash", 10, 500, broken], ["b", "root", "bash", 510, 600, fine]])).toEqual(repairedRun);
+  });
+  test.each([["task", false], ["agent.subagent", false], ["reviewer", false], ["runphantom.agent.role=subagent", false], ["runphantom.agent.parent_id=main", false], ["traceloop.span.kind=agent", false], ["tools node", true]])("a pass inside another %s", (around, same) => {
+    const first: Parameters<typeof ran>[1] = [["one", "root", around, 5, 110], ["a", "one", "bash", 10, 100, broken], ["two", "root", around, 115, 210], ["b", "two", "bash", 120, 200, fine]];
+    expect(ran("other", first)).toEqual(same ? repairedRun : unrepaired);
+    expect(ran("both", [...first, ["c", "one", "bash", 102, 108, fine]])).toEqual(repairedRun);
+  });
+  test.each(["execute_tests", "run_test_suite", "get_test_results", "mvn_test", "run_ci_pipeline"])("a later failure in %s keeps the problem", name => {
+    stays([shell("npx jest", "1 failed, 13 passed"), edit, shell("npx jest", "14 passed"), edit, tool(name, `${"✓ adds\n".repeat(60)}Tests: 2 failed, 12 passed, 14 total`)]);
+  });
+  test("a command with a very long run of spaces is read at once", () => {
+    const steps = ["; echo", "; echo $?;", " | tail", " 2>"].flatMap(part => [" ", "\n"].map(space => shell(`npm test${part}${space.repeat(100_000)}done`, "ok")));
+    captureScene({ steps: [shell("npm test", "1 failed, 13 passed"), ...steps, shell("npm test", "14 passed")], reply: ready });
+    const evidence = loadReviewEvidence("run", LATER), start = performance.now();
+    reviewFacts(evidence);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+  test("a failed check is named whatever the rules make of it", () => {
+    const outputs = ["1 failed, 8 passed", "9 passed", "9 passed", "10 passed", "9 passed, 1 skipped", "✓ locks after 3 failed logins\n9 passed", " 8 pass\n 1 fail", " 9 pass\n 1 skip\n 0 fail", "1 error in 0.26s", { passed: 8, failed: 1 }, { passed: 9, failed: 0 }, "", { results: [{ ok: true }, { ok: false, error: "refused" }, { ok: false, error: "refused" }] }], silent: unknown[] = [];
+    const kinds: Array<(result: unknown) => NonNullable<Parameters<typeof review>[0]["steps"]>[number]> = [result => tool("run_unit_tests", result), result => tool("run_e2e_tests", result), result => ({ tool: "bash", args: { command: "npm test" }, result }), result => ({ tool: "bash", args: { command: "npm test | tail -3" }, result }), result => ({ ...tool("run_tests", result), error: "exit code 1" }), result => ({ ...tool("run_tests", result), error: "refused" }), () => shell("npm ci", "", "ECONNREFUSED"), () => shell("npm ci", "added 200 packages"), () => shell("git stash", "Saved"), () => edit];
+    let seed = 7, failed = 0, repaired = 0;
+    const pick = <T,>(list: readonly T[]): T => list[(seed = seed * 48271 % 2147483647) % list.length];
+    for (let index = 0; index < 200; index++) {
+      const id = `any-${index}`, steps = [...Array.from({ length: 1 + index % 3 }, () => pick(kinds)(pick(outputs))), ...index % 2 ? [shell("npm test", "1 failed, 8 passed"), pick(kinds)(pick(outputs)), shell("npm test", "9 passed")] : []];
+      captureScene({ id, steps, reply: pick([ready, "All tests pass.", "One test failed."]) });
+      const evidence = loadReviewEvidence(id, LATER), found = reviewFacts(evidence), calls = evidence.calls.filter(call => call.failure !== null || call.partial);
+      failed += calls.length; repaired += notes(found).filter(title => title.endsWith("and then worked")).length;
+      const named = (call: ReviewCall, title: RegExp, text?: string) => found.findings.some(finding => finding.area === "tools" && title.test(finding.title.slice(call.name.length)) && finding.steps.some(step => step.spanId === call.spanId) && (text === undefined || finding.found === text.replace(/\s+/g, " ").trim()));
+      if (calls.some(call => call.partial && !named(call, new RegExp(`^ failed for ${call.partial.failed} of ${call.partial.of ?? "several"} items`), call.partial.message ?? canonical(call.result)) || call.failure !== null && !named(call, /^ failed(?! for )/)) || calls.length && area(found, "tools").state === "clear") silent.push(steps);
+    }
+    expect(silent).toEqual([]);
+    expect(failed).toBeGreaterThan(200);
+    expect(repaired).toBeGreaterThan(50);
+  }, 120_000);
+  const toolFindings = (id: string, steps: Parameters<typeof review>[0]["steps"]) => review({ id, steps, reply: ready }).findings.filter(finding => finding.area === "tools").map(finding => [finding.level, finding.title, finding.found]);
+  test("a count is named beside an error with the same text", () => {
+    const refused = { ok: false, error: "refused" };
+    expect(toolFindings("list", [{ tool: "send_emails", result: { results: [{ ok: true }, refused, refused] }, error: "refused" }])).toEqual([["problem", hidden("send_emails"), "refused"], ["problem", "send_emails failed for 2 of 3 items", "refused"]]);
+    expect(toolFindings("names", [{ tool: "send_emails", result: { failed: ["refused", "refused"], sent: 7 }, error: "refused" }])).toContainEqual(["problem", "send_emails failed for 2 of 9 items", "refused"]);
+  });
+  test("repaired tests keep their count when another error of the same tool worked later too", () => {
+    expect(toolFindings("install", [shell("pytest -q", "2 failed, 7 passed"), edit, shell("npm ci", "", "ECONNREFUSED"), shell("npm ci", "added 200 packages"), shell("pytest -q", "9 passed")]))
+      .toEqual([["note", "bash failed for 2 of several items and then worked", "2 failed, 7 passed"], ["note", "bash failed and then worked", "ECONNREFUSED"]]);
+    expect(toolFindings("one call", [{ tool: "run_tests", result: { failed: 2, passed: 7, total: 9 }, error: "exit code 1" }, edit, { tool: "run_tests", result: { failed: 0, passed: 9, total: 9 } }]))
+      .toEqual([["note", "run_tests failed for 2 of 9 items and then worked", expect.stringContaining('"failed":2')], ["note", "run_tests failed and then worked", "exit code 1"]]);
+  });
+  test("a repaired failure is listed before all other notes, so a long run does not cut it off", () => {
+    const searches = Array.from({ length: 30 }, (_, index) => ({ tool: "bash", args: { command: `grep -rn name${index} src` }, result: { exit_code: 1, stdout: "", stderr: "" } }));
+    const found = review({ steps: [...searches, shell("npm test", "1 failed, 2 passed"), edit, shell("npm test", "3 passed")], reply: "All tests pass." }).findings;
+    expect(found).toHaveLength(30);
+    expect([found[0].level, found[0].title, found[0].found]).toEqual(["note", "bash failed for 1 of several items and then worked", "1 failed, 2 passed"]);
+  });
+  test("a call that reports a failure itself is not another call that did work", () => {
+    const detail = (id: string, result: string) => review({ id, steps: [{ tool: "run_tests", args: { path: "a" }, error: "spawn ETIMEDOUT" }, { tool: "run_tests", args: { path: "b" }, result }, { tool: "run_tests", args: { path: "a" }, error: "spawn ETIMEDOUT" }], reply: ready }).findings.find(finding => finding.title === hidden("run_tests"))?.detail;
+    expect(detail("failed", "1 failed, 13 passed")).toContain("It never succeeded in this run.");
+    expect(detail("worked", "14 passed")).toContain("Another call to the tool did work.");
+  });
+  test("a check tool that ran on another file is another check", () => {
+    const check = (path: string, result: string, error?: string) => ({ tool: "run_tests", args: { path }, result, ...(error ? { error } : {}) });
+    expect(problems(review({ steps: [check("a.test.ts", "1 failed, 13 passed"), check("b.test.ts", "20 passed")], reply: ready }))).toEqual(["run_tests failed for 1 of several items"]);
+    expect(notes(review({ id: "crashed", steps: [check("a.test.ts", "", "spawn ETIMEDOUT"), check("b.test.ts", "20 passed")], reply: ready }))).toEqual(["run_tests failed, and another call worked afterwards"]);
+  });
+  test.each([["run_tests", "get_test_results"], ["run_tests", "verify_tests"], ["run_tests", "check_tests"], ["run_ci", "get_ci_status"], ["run_build", "get_build_status"], ["typecheck", "type_check"]])("after %s timed out, %s holds the answer", (tool, later) => {
+    const after = (id: string, result: unknown) => { const found = review({ id, steps: [{ tool, args: path, error: "request timed out" }, { tool: later, args: path, result }], reply: ready }); return [problems(found), notes(found)]; };
+    expect(after("passed", "14 passed")).toEqual([[], [`${tool} failed, and another call worked afterwards`]]);
+    for (const [id, result] of [["counted", "1 failed, 13 passed"], ["state", { status: "failed" }], ["field", { passed: 13, failed: 1 }]] as const) expect(after(id, result)).toEqual([[hidden(tool)], []]);
   });
   test("setting a state twice is harmless unless each call says that it did something new", () => {
     const move = (reference: string) => ({ tool: "move_lesson", args: { lesson_id: "LS-2928", room: "W213" }, result: { change_reference: reference } });
