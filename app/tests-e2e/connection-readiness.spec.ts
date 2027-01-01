@@ -101,7 +101,8 @@ test("the offline dialog copies the command that starts this installation", asyn
   await page.route("**/health", route => route.abort());
   await socketAction(page, 0, "disconnect");
   await expectOffline(page);
-  const start = `RUNPHANTOM_PORT=${runPhantom.port} bun --cwd="${path.resolve(import.meta.dirname, "../..")}" src/index.ts start`;
+  const port = process.platform === "win32" ? `$env:RUNPHANTOM_PORT=${runPhantom.port};` : `RUNPHANTOM_PORT=${runPhantom.port}`;
+  const start = `${port} bun --cwd="${path.resolve(import.meta.dirname, "../..")}" src/index.ts start`;
   await expect(offlineDialog(page)).toContainText(start);
   await expect(offlineDialog(page)).toContainText("Set RUNPHANTOM_DB_PATH as before, or you will see an empty Run Phantom.");
   await offlineDialog(page).getByRole("button", { name: "Copy start command" }).click();

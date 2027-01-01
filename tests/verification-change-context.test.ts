@@ -9,7 +9,7 @@ import { compileChangeGitFixture } from "./fixtures/change-context-git";
 import { stateWaitMs } from "./helpers/state-wait";
 
 let native: ReturnType<typeof compileChangeGitFixture>;
-beforeAll(() => { native = compileChangeGitFixture(); }, 30_000);
+beforeAll(() => { native = compileChangeGitFixture(); }, 60_000);
 afterEach(async () => { await native?.assertClosed(); });
 afterAll(async () => { await native?.close(); });
 

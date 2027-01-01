@@ -74,7 +74,7 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await line.getByRole("button", { name: "Download file" }).click();
   const download = await pending, file = JSON.parse(await readFile((await download.path())!, "utf8")) as DatasetFileV2;
   expect(download.suggestedFilename()).toBe("refunds.json");
-  await expect(line).toContainText(`/bin/runphantom-dev" eval run refunds.json --url http://127.0.0.1:${port} --agent NAME`);
+  await expect(line).toContainText(`${process.platform === "win32" ? "\\src\\index.ts" : "/bin/runphantom-dev"}" eval run refunds.json --url http://127.0.0.1:${port} --agent NAME`);
   const choose = (value: unknown) => line.getByLabel("Dataset file to compare").setInputFiles({ name: "support.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)) });
   await choose(file); await expect(line.getByRole("status")).toHaveText("support.json · in sync, 3 cases.");
   await choose({ ...file, key: "other" }); await expect(line.getByRole("alert")).toContainText("belongs to the dataset “other”");
