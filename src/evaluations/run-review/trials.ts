@@ -20,7 +20,9 @@ export function namesTrial(failed: string, later: string): boolean {
 }
 
 /** After one of these a command runs on other code, or in another folder. A word too many only keeps a finding. */
-const SWITCHES_CODE = /\b(?:git|gh)\b[^;&|\n]{0,200}\b(?:stash|checkout|co|switch|reset|restore|bisect|revert)\b|\bworktree\b|\b(?:checkout|switch|change|reset|restore)\b.{0,20}\b(?:branch|commit|revision|checkpoint)\b|\buse[ -]context\b|\b(?:activate|open|switch)\b.{0,20}\b(?:project|workspace)\b/i, CHANGES_FOLDER = /\b(?:cd|pushd|popd|chdir|(?:set|push|pop)-location)\b|\b(?:change|set) (?:\w{1,20} )?(?:dir|directory|folder|cwd)\b/i;
+const SWITCHES_CODE = /\b(?:git|gh)\b[^;&|\n]{0,200}\b(?:stash|checkout|co|switch|reset|restore|bisect|revert)\b|\bworktree\b|\b(?:checkout|switch|change|reset|restore)\b.{0,20}\b(?:branch|commit|revision|checkpoint)\b|\buse[ -]context\b|\bset-context\b|\bdocker context use\b|\bkube(?:ctx|ns) (?:-(?!\S)|[^\s&|;<>-])|\bgcloud\b[^;&|\n]{0,200}\bconfig (?:set (?:core\/)?project|configurations activate)\b|\b(?:terraform|tofu)\b[^;&|\n]{0,200}\bworkspace (?:select|new)\b|\baz account set\b|\bsupabase(?:@\S{1,20})? link\b|\b(?:activate|open|switch)\b.{0,20}\b(?:project|workspace)\b/i, CHANGES_FOLDER = /\b(?:cd|pushd|popd|chdir|(?:set|push|pop)-location)\b|\b(?:change|set) (?:\w{1,20} )?(?:dir|directory|folder|cwd)\b/i;
+/** The whole end of a tool name, because `load_project_notes` and `set_project_name` switch nothing. */
+const SWITCHES_PROJECT = /\b(?:select|set|load|change|use) (?:(?:to|active|current|default) )?(?:project|workspace)$/;
 /** The failing test may be gone with it. */
 const REMOVES = /(?<!-)\b(?:rm(?:dir|tree)?(?:sync)?|rimraf|unlink\w{0,10}|mv|del|erase|ri|trash|os\.remove|(?:re)?move-item)\b|\s-delete\b|\bgit\b[^;&|\n"']{0,200}\sclean(?!\S)/i;
 /** The same for a tool that is no shell. Only whole words of its name and whole values count, because an edit holds code such as `del cache[key]`. */
@@ -28,7 +30,7 @@ const TAKES_AWAY = /"(?:delete|remove|unlink|erase|trash|move|rename|rm|rmdir|de
 /** Tools such as `git_stash` count as well, and so does a shell whose input was not recorded. */
 export function moves({ name, args, argsKnown }: ReviewCall): { code: boolean; folder: boolean; removes: boolean } {
   const all = words(name), git = all.includes("git") || all.includes("gh"), text = `${all.join(" ")} ${git ? canonical(args) : commandIn(args) ?? (isRunner(name) ? canonical(args) : "")}`, unknown = !argsKnown && isRunner(name);
-  return { code: unknown || SWITCHES_CODE.test(text), folder: unknown || CHANGES_FOLDER.test(text), removes: unknown || REMOVES.test(text) || TAKES_AWAY.test(canonical([all, args])) };
+  return { code: unknown || SWITCHES_CODE.test(text) || SWITCHES_PROJECT.test(all.join(" ")), folder: unknown || CHANGES_FOLDER.test(text), removes: unknown || REMOVES.test(text) || TAKES_AWAY.test(canonical([all, args])) };
 }
 /** What does not change the work of a command. Other pipes stay, because `head` and `grep` may cut off the failure. */
 const ONLY_SHOWS = /\s2>\s?(?:&1|\/dev\/null)(?=\s|$)|\s?\|\s*tail(?:\s+-(?:n\s?)?\d+)?(?=\s*(?:$|[;&]))|\s?;\s*echo\s+["']?[a-z_ :=]*\$\?["']?(?=\s*(?:$|;))/gi;

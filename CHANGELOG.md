@@ -13,6 +13,12 @@ Notable changes to Run Phantom. Entries link to the pull request that made them.
   says what to use when no case matches.
 - `runphantom eval run` and `runphantom eval play` name the policy file when it is missing
   or switched off. When it is missing, they also link to the guide.
+- **Review run** keeps the problem when tests fail and pass only after a switch to another
+  project, also with tools such as `select_project` and commands such as `kubectx`,
+  `docker context use` and `terraform workspace select`.
+- **Review run** reports one failed call once. The problem names how many items failed, and
+  the second line with the same failure is gone.
+- OpenCode is told the real version of Run Phantom.
 
 ## 0.1.1
 
