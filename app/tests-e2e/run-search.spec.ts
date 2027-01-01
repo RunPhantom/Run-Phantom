@@ -1,13 +1,14 @@
 import type { APIRequestContext } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { sendRun, type SpanInput } from "./everyday-fixture";
 import { expect, test, REPO_ROOT_PATH } from "./fixtures";
 
 const runId = (index: number) => (0x5ea000 + index).toString(16).padStart(32, "0");
 const row = (index: number) => `[data-run-id="${runId(index)}"]`;
 const evidencePath = path.join(REPO_ROOT_PATH, "output/playwright/research-search");
 
-async function seedSearchRuns(request: APIRequestContext, url: string, count = 3, offset = 0) {
+async function seedSearchRuns(request: APIRequestContext, url: string, count = 3, offset = 0, model?: string) {
   const base = Date.now() - 60_000;
   const attribute = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const spans = Array.from({ length: count }, (_, position) => {
@@ -23,7 +24,7 @@ async function seedSearchRuns(request: APIRequestContext, url: string, count = 3
         attribute("ai.telemetry.metadata.runphantom.eventName", `Search fixture ${index}`),
         attribute("ai.prompt", JSON.stringify({ messages: [{ role: "user", content: index === 0 ? "amber-only request" : "Shared request" }] })),
         attribute("ai.response.text", index === 1 ? "cobalt-only payload response" : "Shared response"),
-        attribute("gen_ai.request.model", index === 1 ? "model-beta" : "model-alpha"),
+        attribute("gen_ai.request.model", model ?? (index === 1 ? "model-beta" : "model-alpha")),
         attribute("gen_ai.provider.name", index === 1 ? "anthropic" : "openai"),
       ],
     };
@@ -32,13 +33,63 @@ async function seedSearchRuns(request: APIRequestContext, url: string, count = 3
   expect(response.ok(), `Seed search traces (HTTP ${response.status()})`).toBe(true);
 }
 
-test("the results name the model on a laptop", async ({ page, request, runPhantom }) => {
-  await seedSearchRuns(request, runPhantom.url);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${runPhantom.url}/search`);
-  const first = page.getByRole("grid", { name: "Matching runs", exact: true }).locator(row(0));
-  await expect(first.getByText("model-alpha", { exact: true })).toBeVisible();
-});
+for (const width of [1366, 1440]) {
+  test(`the results name the run, its input and its model on a laptop of ${width} px`, async ({ page, request, runPhantom }) => {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [offset, model, label] of [[0, "model-alpha", "model-alpha"], [3, "claude-sonnet-4-5-20250929", "claude-sonnet-4-5"]] as const) {
+      await seedSearchRuns(request, runPhantom.url, 3, offset, model);
+      for (const path of ["/search", "/search?q=request"]) {
+        await page.goto(runPhantom.url + path);
+        const first = page.getByRole("grid", { name: "Matching runs", exact: true }).locator(row(offset));
+        const shown = first.getByText(label, { exact: true }), input = first.locator("[data-run-input]"), name = first.locator("[data-run-name]");
+        await expect(shown, `${path} with ${model}`).toBeVisible();
+        expect(await shown.evaluate(element => element.scrollWidth - element.clientWidth), `${path}: the whole model`).toBe(0);
+        expect(await name.evaluate(element => element.scrollWidth - element.clientWidth), `${path}: the whole name`).toBe(0);
+        expect((await input.boundingBox())!.width, `${path}: room for the input`).toBeGreaterThan(50);
+        await expect(first.locator("[data-run-short-id]")).toBeHidden();
+        expect(await first.evaluate(element => { const list = element.closest('[role="grid"]')!.parentElement!; return list.scrollWidth - list.clientWidth; }), path).toBe(0);
+      }
+    }
+  });
+}
+
+const longModelCall: SpanInput = { id: "model", parent: "root", name: "chat", kind: "model", at: 0, attributes: { "gen_ai.request.model": "claude-sonnet-4-5-20250929", "gen_ai.response.model": "claude-sonnet-4-5-20250929" } };
+const threeFailedSteps = [1, 2, 3].map((step): SpanInput => ({ id: `refund${step}`, parent: "root", name: "issue_refund", kind: "tool", at: step * 100, error: "Payment service returned 503." }));
+
+for (const [ended, widths] of [["Run failed", [1280, 1366]], ["Completion unavailable", [1366, 1440]]] as const) {
+  for (const width of widths) {
+    test(`a run with "${ended}" says how many steps failed at ${width} px`, async ({ page, runPhantom: { url } }) => {
+      const root: SpanInput = { id: "root", name: "support_agent", kind: "agent", at: 0, ms: 5_000, ...(ended === "Run failed" && { error: "The refund failed." }) };
+      await sendRun(url, runId(0), 60_000, [root, longModelCall, ...threeFailedSteps]);
+      if (ended === "Completion unavailable") await page.route("**/api/runs**", async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: (await response.text()).replaceAll('"capture_completion":null', '"capture_completion":"unavailable"') });
+      });
+      await page.setViewportSize({ width, height: 900 });
+      for (const path of ["/search", "/search?q=refund"]) {
+        await page.goto(url + path);
+        await expect(page.locator(row(0)).getByText(ended, { exact: true }), path).toBeVisible();
+        await expect(page.locator(row(0)).getByTitle("3 steps ended in an error"), path).toBeInViewport({ ratio: 1 });
+      }
+    });
+  }
+}
+
+for (const width of [1024, 1280, 1366]) {
+  test(`an unfinished run keeps its error count at ${width} px`, async ({ page, runPhantom: { url } }) => {
+    await sendRun(url, runId(0), 60_000, [longModelCall, ...threeFailedSteps]);
+    await page.setViewportSize({ width, height: 900 });
+    for (const [minutes, label] of [[2, "Run quiet · 3 errors"], [120, "Run interrupted · 3 errors"]] as const) {
+      await page.clock.setFixedTime(Date.now() + minutes * 60_000);
+      for (const path of ["/search", "/search?q=refund"]) {
+        await page.goto(url + path);
+        const status = page.locator(row(0)).getByText(label, { exact: true });
+        await expect(status, path).toBeVisible();
+        expect(await status.evaluate(element => element.scrollWidth - element.clientWidth), `${path}: the whole "${label}"`).toBe(0);
+      }
+    }
+  });
+}
 
 test("results open as a table; a new query moves an open run to a matching one", async ({ page, request, runPhantom }) => {
   await seedSearchRuns(request, runPhantom.url);

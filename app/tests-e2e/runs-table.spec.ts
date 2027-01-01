@@ -655,10 +655,13 @@ test("the words and the count of a choice work like its checkbox, by mouse and b
   await small.locator("label", { hasText: "Failed" }).tap({ position: { x: 48, y: 16 } });
   await expect(small).toHaveURL(/status=failed$/);
   await phone.close();
-  // Search has no input column, so its rows always show the ID.
+  // Search shows the input beside the name, so there too the ID waits until the row is in use.
   await page.goto(`${runPhantom.url}/search?q=billing`);
-  await expect(page.locator("[data-run-short-id]").first()).toBeVisible();
-  await expect(page.locator("[data-run-short-id]").last()).toBeVisible();
+  const found = page.locator("[role=row][data-run-id]").first();
+  await expect(found.locator("[data-run-input]")).toBeVisible();
+  await expect(found.locator("[data-run-short-id]")).toBeHidden();
+  await found.hover();
+  await expect(found.locator("[data-run-short-id]")).toBeVisible();
 });
 
 test("closing a toolbar menu does not open the run under the pointer", async ({ browser, page, runPhantom }) => {
