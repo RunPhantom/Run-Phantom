@@ -448,6 +448,16 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   was cancelled. When **Ask a model** reports
   a problem, the model is asked once more, and only what it says both times is shown as
   a problem. The highest price covers both calls.
+- **Review run** says when failed tests were repaired. If the same test, build or lint
+  command fails and passes later in the run, the review shows the note "bash failed for 1
+  of several items and then worked" instead of a problem, with the same output. The problem
+  stays when the later run has fewer tests, when the run shows that a test was
+  skipped, that the first try stopped early or a file was deleted in between, that the
+  second try began before the first one ended, or that it belongs to another subagent,
+  branch, project or folder. It also stays when the last output ends with more than the counts of
+  the tests, and when a later output counts a failed test. The usual commands and tools
+  for this are recognised, and not every one. A failing test that an edit took out of its
+  file can go unnoticed. Reading a file no longer counts as an answer to tests that failed.
 - A password in JSON that stands inside another text, or in the address of a database,
   is hidden before a run goes to a model judge. Code such as `api_key=key` is sent as
   it is, and checks on this computer still read everything.

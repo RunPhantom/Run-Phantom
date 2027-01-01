@@ -39,6 +39,8 @@ export interface ReviewCall {
   copy: boolean;
   /** Another step carries the same call ID at the same time, so this may be one call or two. */
   twice?: true;
+  /** The step of the nearest agent or tool that this call ran in. Missing when it ran in none. */
+  agent?: string;
   /** Made in an earlier turn. It explains the reply and is no part of this run. */
   prior: boolean;
 }
@@ -132,10 +134,11 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
   };
   for (const row of rows) under.set(row.id, place(row));
 
-  const unreadable = { calls: 0, modelCalls: 0 }, calls: ReviewCall[] = [], ids = new Map<ReviewCall, string>(), modelCalls: ModelCall[] = [], completions = new Map<string, OutputCompletion>();
+  const unreadable = { calls: 0, modelCalls: 0 }, calls: ReviewCall[] = [], ids = new Map<ReviewCall, string>(), modelCalls: ModelCall[] = [], completions = new Map<string, OutputCompletion>(), agents = new Set<string>();
   let captureUnclear = false, rootError: ReviewEvidence["rootError"] = null;
   for (const row of rows) {
     const attributes = attributesOf(row), nested = under.get(row.id)!;
+    if (row.span_type === "AGENT_ROOT" || row.span_type === "TOOL_CALL" || row.name === "agent.subagent" || attributes["runphantom.agent.role"] === "subagent" || attributes["runphantom.agent.parent_id"] || attributes["traceloop.span.kind"] === "agent") agents.add(row.id);
     let match: ReturnType<typeof normalizeStoredSpan> | null = null;
     try { match = normalizeStoredSpan(row); } catch { /* The stored text stays usable without the typed view. */ }
     const normalized = match?.normalized;
@@ -177,6 +180,7 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     calls.sort((a, b) => order.get(a.spanId)! - order.get(b.spanId)! || a.at - b.at);
     calls.forEach((call, index) => { call.at = index; });
   }
+  for (const call of calls) call.agent = [...above(call.spanId)].find(parent => agents.has(parent));
   const bySpan = new Map(calls.map(call => [call.spanId, call]));
   for (const call of calls) if (call.nested) for (const parent of above(call.spanId)) {
     const outer = bySpan.get(parent);
