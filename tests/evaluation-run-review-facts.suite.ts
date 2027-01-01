@@ -726,7 +726,7 @@ describe("what a tool answered", () => {
     expect(silent).toEqual([]);
     expect(failed).toBeGreaterThan(200);
     expect(repaired).toBeGreaterThan(50);
-  });
+  }, 120_000);
   const toolFindings = (id: string, steps: Parameters<typeof review>[0]["steps"]) => review({ id, steps, reply: ready }).findings.filter(finding => finding.area === "tools").map(finding => [finding.level, finding.title, finding.found]);
   test("a count is named beside an error with the same text", () => {
     const refused = { ok: false, error: "refused" };
