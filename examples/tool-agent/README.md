@@ -16,7 +16,9 @@ What a run shows in Run Phantom:
 
 ## Run it
 
-Start Run Phantom from the repository root (`bun run dev`), then set the key of your provider. `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` work too:
+Start Run Phantom from the repository root (`bun run dev`), then set your
+OpenAI key. For another provider, set `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and write
+`--provider anthropic` or `--provider gemini`:
 
 ```bash
 cd examples/tool-agent

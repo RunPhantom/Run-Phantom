@@ -40,7 +40,7 @@ for await (const chunk of process.stdin) {
         if (mode === "wrong_response") { send({ jsonrpc: "2.0", id: 50, result: {} }); break; }
         if (mode === "exit") process.exit(3);
         if (mode === "stderr") { process.stderr.write("synthetic-private-key-never-reflect"); process.exit(2); }
-        send({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: mode === "wrong_version" ? 2 : 1, agentCapabilities: { loadSession: mode !== "no_load" }, agentInfo: { name: "Controlled ACP fixture", version: "fixture-1" }, authMethods: [{ id: "fixture-login" }] } });
+        send({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: mode === "wrong_version" ? 2 : 1, agentCapabilities: { loadSession: mode !== "no_load" }, agentInfo: { name: "Controlled ACP fixture", version: mode === "client_version" ? frame.params.clientInfo.version : "fixture-1" }, authMethods: [{ id: "fixture-login" }] } });
         break;
       case "session/new":
         if (mode === "auth") { send({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "synthetic-private-auth-details", data: { key: "synthetic-private-key" } } }); break; }

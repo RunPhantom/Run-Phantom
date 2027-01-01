@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AcpSessionError, OpenCodeAcpSessions } from "../src/acp-sessions";
 import type { AgentStreamEvent } from "../src/agent-chat";
+import { VERSION } from "../src/version";
 
 const fixture = path.join(import.meta.dir, "fixtures", "acp-provider.ts");
 function setup(mode = "positive", timeout = 1_000) {
@@ -74,6 +75,10 @@ describe("bounded ACP native process sessions", () => {
     const owned = setup();
     try { expect(await owned.service.availability(owned.cwd)).toEqual({ available: true, authentication: "unknown", protocolVersion: 1, version: "fixture-1", sessions: "runphantom_current_daemon" }); reaped(owned.pids); }
     finally { await owned.dispose(); }
+  });
+  test("initialize names the version of this program", async () => {
+    const owned = setup("client_version");
+    try { expect((await owned.service.availability(owned.cwd)).version).toBe(VERSION); } finally { await owned.dispose(); }
   });
   test("permission with only allow options is cancelled rather than selecting an allow", async () => {
     const owned = setup("allow_only"); const seen = handlers();

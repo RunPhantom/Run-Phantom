@@ -2,6 +2,17 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
+## Unreleased
+
+### Fixed
+
+- **Review run** keeps the problem when tests fail and pass only after a switch to another
+  project, also with tools such as `select_project` and commands such as `kubectx`,
+  `docker context use` and `terraform workspace select`.
+- **Review run** reports one failed call once. The problem names how many items failed, and
+  the second line with the same failure is gone.
+- OpenCode is told the real version of Run Phantom.
+
 ## 0.1.1
 
 ### Changed

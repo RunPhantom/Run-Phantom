@@ -495,7 +495,7 @@ describe("what a tool answered", () => {
   });
   test("reading a file does not make up for tests that failed", () => {
     const steps = [{ tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "2 passed, 1 failed", error: "exit code 1" }, { tool: "read_file", args: { path: "src/auth.ts" }, result: "export const ttl = 3600;" }];
-    expect(problems(review({ steps, reply: "The change is ready to merge." }))).toEqual(["run_tests failed and the reply does not say so", "run_tests failed for 1 of several items"]);
+    expect(problems(review({ steps, reply: "The change is ready to merge." }))).toEqual(["run_tests failed and the reply does not say so"]);
     const told = review({ id: "told", steps, reply: "One test failed: the session does not expire." });
     expect(told.findings.map(finding => [finding.level, finding.title, finding.detail])).toEqual([["note", "run_tests failed", "It never succeeded in this run. The reply does mention a problem."], ["note", "run_tests failed for 1 of several items", "The reply does mention a problem."]]);
     expect(notes(review({ id: "again", steps: [...steps, { tool: "run_tests", args: { files: ["src/auth.ts"] }, result: "3 passed" }], reply: "The change is ready to merge." }))).toEqual(["run_tests failed for 1 of several items and then worked", "run_tests failed and then worked"]);
@@ -559,6 +559,16 @@ describe("what a tool answered", () => {
     ["git_stash", {}], ["mcp__git__git_checkout", { branch_name: "main" }], ["git", { args: ["checkout", "main"] }], ["switch_branch", { name: "main" }], ["enter_worktree", { name: "web" }], ["bash", { command: "git revert --no-edit HEAD" }], ["bash", { command: "git worktree add ../web" }], ["bash", { command: "Set-Location ../web" }], ["change_directory", { path: "web" }], ["bash", { command: "kubectl config use-context staging" }], ["activate_project", { name: "web" }], ["open_project", { path: "/app/web" }],
   ])("the same command after %s %o is another check", (tool, args) => {
     stays([shell("npm test", "1 failed, 13 passed"), { tool, args, result: "ok" }, shell("npm test", "14 passed")]);
+  });
+  const between = (tool: string, args: unknown) => problems(review({ steps: [shell("npm test", "1 failed, 2 passed"), { tool, args, result: "ok" }, shell("npm test", "3 passed")], reply: ready }));
+  test.each(["select_project", "set_active_project", "load_project", "change_project", "set_workspace", "switch_workspace", "mcp__serena__activate_project", "mcp__ide__selectProject"])("%s switches to another project", name => {
+    expect(between(name, { name: "web" })).toEqual(["bash failed for 1 of several items"]);
+  });
+  test.each(["kubectx staging", "kubectx -", "kubens web", "kubectl config set-context --current --namespace=web", "docker context use web", "gcloud config set project web", "gcloud --quiet config set core/project web", "gcloud config configurations activate web", "terraform workspace select prod", "terraform -chdir=infra workspace new prod", "az account set -s web", "supabase link --project-ref web", "npx supabase@latest link --project-ref web"])("%s switches to another project", command => {
+    expect(between("bash", { command })).toEqual(["bash failed for 1 of several items"]);
+  });
+  test.each([["load_project_notes", {}], ["set_project_name", { name: "web" }], ["bash", { command: "kubectx" }], ["bash", { command: "docker context ls" }], ["bash", { command: "gcloud config get project" }], ["bash", { command: "terraform workspace list" }], ["bash", { command: "az account show" }]])("%s %o switches nothing", (tool, args) => {
+    expect(between(tool, args)).toEqual([]);
   });
   test("the same command in another folder of the shell is another check", () => {
     const at = (cwd: string, result: string) => ({ tool: "bash", args: { command: "npm test", cwd, description: result }, result });
@@ -720,7 +730,8 @@ describe("what a tool answered", () => {
       const evidence = loadReviewEvidence(id, LATER), found = reviewFacts(evidence), calls = evidence.calls.filter(call => call.failure !== null || call.partial);
       failed += calls.length; repaired += notes(found).filter(title => title.endsWith("and then worked")).length;
       const named = (call: ReviewCall, title: RegExp, text?: string) => found.findings.some(finding => finding.area === "tools" && title.test(finding.title.slice(call.name.length)) && finding.steps.some(step => step.spanId === call.spanId) && (text === undefined || finding.found === text.replace(/\s+/g, " ").trim()));
-      if (calls.some(call => call.partial && !named(call, new RegExp(`^ failed for ${call.partial.failed} of ${call.partial.of ?? "several"} items`), call.partial.message ?? canonical(call.result)) || call.failure !== null && !named(call, /^ failed(?! for )/)) || calls.length && area(found, "tools").state === "clear") silent.push(steps);
+      const counted = (call: ReviewCall) => { const count = `failed for ${call.partial!.failed} of ${call.partial!.of ?? "several"} items`, text = call.partial!.message ?? canonical(call.result); return named(call, new RegExp(`^ ${count}`), text) || found.findings.some(finding => finding.level === "problem" && finding.detail.endsWith(`It ${count}.`) && finding.steps.some(step => step.spanId === call.spanId) && finding.found?.includes(text.replace(/\s+/g, " ").trim())); };
+      if (calls.some(call => call.partial && !counted(call) || call.failure !== null && !named(call, /^ failed(?! for )/)) || calls.length && area(found, "tools").state === "clear") silent.push(steps);
     }
     expect(silent).toEqual([]);
     expect(failed).toBeGreaterThan(200);
@@ -729,8 +740,20 @@ describe("what a tool answered", () => {
   const toolFindings = (id: string, steps: Parameters<typeof review>[0]["steps"]) => review({ id, steps, reply: ready }).findings.filter(finding => finding.area === "tools").map(finding => [finding.level, finding.title, finding.found]);
   test("a count is named beside an error with the same text", () => {
     const refused = { ok: false, error: "refused" };
-    expect(toolFindings("list", [{ tool: "send_emails", result: { results: [{ ok: true }, refused, refused] }, error: "refused" }])).toEqual([["problem", hidden("send_emails"), "refused"], ["problem", "send_emails failed for 2 of 3 items", "refused"]]);
-    expect(toolFindings("names", [{ tool: "send_emails", result: { failed: ["refused", "refused"], sent: 7 }, error: "refused" }])).toContainEqual(["problem", "send_emails failed for 2 of 9 items", "refused"]);
+    expect(toolFindings("list", [{ tool: "send_emails", result: { results: [{ ok: true }, refused, refused] }, error: "refused" }])).toEqual([["problem", hidden("send_emails"), "refused"]]);
+    expect(toolFindings("names", [{ tool: "send_emails", result: { failed: ["refused", "refused"], sent: 7 }, error: "refused" }])).toEqual([["problem", hidden("send_emails"), "refused"]]);
+  });
+  test("one failed call is one problem that keeps the count and both texts", () => {
+    const failed = { tool: "run_tests", args: path, result: "2 failed, 10 passed", error: "exit code 1" }, claim = "All tests pass. Ready to merge.";
+    const told = (id: string, steps: Parameters<typeof review>[0]["steps"], reply: string) => review({ id, steps, reply }).findings.filter(finding => finding.area === "tools");
+    const [only, ...more] = told("one", [failed], claim);
+    expect(more).toEqual([]);
+    expect([only.level, only.title, only.found, only.steps.map(step => step.spanId)]).toEqual(["problem", hidden("run_tests"), "exit code 1: 2 failed, 10 passed", ["tool-0", "root"]]);
+    expect(only.detail).toEndWith("It failed for 2 of several items.");
+    expect(told("admitted", [failed], "Two tests failed.").map(finding => finding.level)).toEqual(["note", "note"]);
+    expect(told("twice", [failed, { ...failed, args: { path: "b" } }], claim)).toHaveLength(3);
+    // The screen shows 280 characters, so the count would be cut off.
+    expect(told("long", [{ ...failed, error: "stack frame ".repeat(40) }], claim).map(finding => finding.title)).toEqual([hidden("run_tests"), "run_tests failed for 2 of several items"]);
   });
   test("repaired tests keep their count when another error of the same tool worked later too", () => {
     expect(toolFindings("install", [shell("pytest -q", "2 failed, 7 passed"), edit, shell("npm ci", "", "ECONNREFUSED"), shell("npm ci", "added 200 packages"), shell("pytest -q", "9 passed")]))
