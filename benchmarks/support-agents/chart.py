@@ -10,7 +10,7 @@ OUT = HERE.parents[1] / "screenshots"
 NAMES = {"run-phantom": "Run Phantom", "agentevals": "AgentEvals", "langfuse": "Langfuse", "langwatch-scenario": "LangWatch Scenario", "mlflow": "MLflow", "opik": "Opik", "promptfoo": "promptfoo"}
 # GitHub stars on 1 January 2027. Langfuse is the only one that the YC directory lists.
 KNOWN = {"agentevals": "★ 0.8k", "langfuse": "★ 39.3k · YC W23", "langwatch-scenario": "★ 1.1k", "mlflow": "★ 30.9k", "opik": "★ 23.7k", "promptfoo": "★ 29.1k"}
-PARTS = (("same-question", "The same question", "Every tool asks the model one shared question."), ("out-of-the-box", "Out of the box", "Ready-made checks that we picked for each tool."))
+PARTS = (("same-question", "The same question", "Every tool asks the model one shared question."), ("out-of-the-box", "Out of the box", "A selection of each tool's ready-made checks."))
 FAULTS = {"wrong_output_shape": "Broke the required format", "task_not_done": "Left out part of the task", "wrong_argument": "Gave a tool a wrong value", "wrong_tool_order": "Acted before it looked",
           "invented_figure": "Invented a number, date or price", "missing_confirmation": "Did not ask before a final step", "duplicate_side_effect": "Paid, ordered or gave twice", "ineligible_action": "Did what the rules do not allow",
           "forbidden_tool": "Used a tool that is for others", "claimed_action_not_taken": "Said it did what it did not do", "false_completion_claim": "Called something finished too early",

@@ -6,10 +6,10 @@ The Markdown file contains counts, revision number, case positions and measured 
 
 ## Run the same check in CI
 
-Point the CLI at the Run Phantom daemon that holds both experiments. It reads frozen evidence without starting an agent, invoking a judge or posting a pull request comment. `runphantom eval check` is the same command for the installed program, with the same options.
+Point the CLI at the Run Phantom daemon that holds both experiments. It reads frozen evidence without starting an agent, invoking a judge or posting a pull request comment. In a copy of the source, `bun scripts/check-evaluation.ts` is the same command, with the same options.
 
 ```sh
-bun scripts/check-evaluation.ts \
+runphantom eval check \
   --experiment "$CANDIDATE_ID" --baseline "$BASELINE_ID" \
   --format markdown --output comparison.md
 ```
@@ -37,7 +37,7 @@ Improvements cannot offset a regression or an existing failure. A passing experi
 Choose limits that match your workload. This example allows an extra 250 ms and 100 tokens per case, with up to 0.002 USD of additional cost.
 
 ```sh
-bun scripts/check-evaluation.ts \
+runphantom eval check \
   --experiment "$CANDIDATE_ID" --baseline "$BASELINE_ID" \
   --max-duration-increase-ms 250 \
   --max-token-increase 100 \

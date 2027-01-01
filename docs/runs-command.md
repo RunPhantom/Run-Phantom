@@ -2,15 +2,15 @@
 
 `runphantom runs` reads captured runs without opening the app. It only reads, and it never starts the daemon.
 
-```bash
-runphantom runs                                # the newest 20 runs
-runphantom runs --failed --since 12h           # what went wrong today
-runphantom runs --search "order A9"            # text in prompts, replies, tool results and errors
-runphantom runs show last-failed               # the steps of a run and why it failed
-runphantom runs show 4bf92f35 --step 00f067aa  # the input and output of one step
-runphantom runs review last                    # known problems in a run, and what could not be checked
-runphantom runs compare 4bf92f35 last          # what differs between two runs
-```
+| Command | What it does |
+| --- | --- |
+| `runphantom runs` | The newest 20 runs. |
+| `runphantom runs --failed --since 12h` | What went wrong today. |
+| `runphantom runs --search "order A9"` | Text in prompts, replies, tool results and errors. |
+| `runphantom runs show last-failed` | The steps of a run and why it failed. |
+| `runphantom runs show 4bf92f35 --step 00f067aa` | The input and output of one step. |
+| `runphantom runs review last` | Known problems in a run, and what could not be checked. |
+| `runphantom runs compare 4bf92f35 last` | What differs between two runs. |
 
 A run is named by its id, the start of its id, `last` or `last-failed`.
 
