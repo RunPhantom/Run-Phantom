@@ -1,12 +1,15 @@
 # Changelog
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
-Run Phantom has no tagged releases yet, so everything below is unreleased.
 
-## Unreleased
+## 0.1.0
+
+The first release. It holds everything below.
 
 ### Added
 
+- **Install with one line.** On macOS and Linux, `install.sh` downloads one
+  program, checks it and puts it into `~/.local/bin`. It needs no Git and no Bun.
 - **Review every new run.** A ready-made live check looks for the problems that
   **Review run** knows in every new run, without a key and without cost. It names
   the problem and leads to the run. It can also ask a model, within limits for
