@@ -467,12 +467,14 @@ connection works.
 To see a real agent with tools, run the example from the source in a second terminal.
 It needs Git and [Bun](https://bun.sh) 1.4.0 or newer, also if you installed Run Phantom
 with one line. It calls the provider you choose, and one question costs well under a cent
-with the default model:
+with the default model. For another provider, set
+`ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and write `--provider anthropic` or `--provider gemini`.
+If you already have the source, skip the clone and go to its `examples/tool-agent` folder:
 
 ```bash
-git clone --depth 1 https://github.com/RunPhantom/Run-Phantom   # skip this if you have the source
+git clone --depth 1 https://github.com/RunPhantom/Run-Phantom
 cd Run-Phantom/examples/tool-agent
-export OPENAI_API_KEY=...   # or ANTHROPIC_API_KEY or GEMINI_API_KEY
+export OPENAI_API_KEY=...
 bun agent.ts --provider openai --prompt "Where is order A1002?"
 ```
 
@@ -506,10 +508,10 @@ as a **separate service with its own database**, and people get a role in each
 project: viewer, editor or admin.
 
 ```bash
-runphantom team serve   # then open http://127.0.0.1:5949/team
+runphantom team serve
 ```
 
-From source, run `bun run build` once and then `bun src/index.ts team serve`, in the Run
+Then open `http://127.0.0.1:5949/team`. From source, run `bun run build` once and then `bun src/index.ts team serve`, in the Run
 Phantom folder.
 
 The [team guide](./src/team/README.md) covers the first login, invitations, keys

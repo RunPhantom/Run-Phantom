@@ -5,11 +5,11 @@ This folder holds the test behind [How good are the checks?](../../docs/comparis
 > [!NOTE]
 > **The runs and their labels are not published yet.** `score.py` and `chart.py` need `labels.jsonl` and stop with a message without it.
 
-```bash
-python3 score.py          # recomputes the scores, counts and intervals in a few seconds, without a network
-python3 score.py --json   # the same as JSON, with every pair of tools
-python3 chart.py          # draws the pictures of the comparison again
-```
+| Command | What it does |
+| --- | --- |
+| `python3 score.py` | Recomputes the scores, counts and intervals in a few seconds, without a network. |
+| `python3 score.py --json` | The same as JSON, with every pair of tools. |
+| `python3 chart.py` | Draws the pictures of the comparison again. |
 
 It needs Python 3.9 or newer and nothing else. Time, cost and the two earlier comparisons are not in this folder.
 

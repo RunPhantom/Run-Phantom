@@ -55,12 +55,12 @@ bun run build
 ```
 
 For UI changes, also run the affected Playwright specs. The end-to-end daemon
-serves the built UI, so build first:
+serves the built UI, so build first. The browser has to be installed only once:
 
 ```bash
 bun run build:ui
 cd app
-bun x playwright install chromium   # once
+bun x playwright install chromium
 bun x playwright test tests-e2e/<spec>.spec.ts --project=chromium
 ```
 

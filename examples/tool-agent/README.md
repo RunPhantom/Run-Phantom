@@ -16,11 +16,11 @@ What a run shows in Run Phantom:
 
 ## Run it
 
-Start Run Phantom from the repository root (`bun run dev`), then:
+Start Run Phantom from the repository root (`bun run dev`), then set the key of your provider. `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` work too:
 
 ```bash
 cd examples/tool-agent
-export OPENAI_API_KEY=...        # or ANTHROPIC_API_KEY / GEMINI_API_KEY
+export OPENAI_API_KEY=...
 bun agent.ts --provider openai
 ```
 
@@ -92,10 +92,13 @@ can see a realistic mix of runs:
 | `warranty-subagent` | Delegates a warranty question to the researcher sub-agent. Only counts as expected if `delegate_research` was called. | Run complete |
 | `follow-up` | Two turns about order A1002 in one conversation, named `Turn 1 · Order follow-up` and `Turn 2 · Order follow-up`. | Run complete |
 
+The first command runs every scenario with every provider. `--openai-model`, `--anthropic-model` and
+`--gemini-model` choose another model for one provider.
+
 ```bash
-bun scenarios.ts                                   # every scenario, every provider
+bun scenarios.ts
 bun scenarios.ts --provider openai,anthropic --scenario refund-damaged,ledger-conflict
-bun scenarios.ts --gemini-model <model-id>         # per-provider model overrides
+bun scenarios.ts --gemini-model <model-id>
 bun scenarios.ts --list
 ```
 
