@@ -63,6 +63,6 @@ app.post("/api/chat", async (request, response) => {
   }
 });
 
-app.listen(port, () => {
+app.listen(port, "127.0.0.1", () => {
   console.log(`Run Phantom OpenAI example: http://localhost:${port}`);
 });

@@ -31,9 +31,8 @@ A case passes when enough runs passed, and fails when even the unknown runs
 could not change that. Otherwise it could not be checked, which blocks a
 release. A call that ends without a usable trace is an unknown run.
 
-One batch runs at a time. You can close the window while it runs. Stopping it,
-clearing the workspace or restarting Run Phantom ends it, and nothing is ever
-sent again. Actions that your agent has already taken stay.
+One batch runs at a time. You can close the window while it runs. Stopping it
+or restarting Run Phantom ends it, and nothing is ever sent again. Actions that your agent has already taken stay.
 
 ## Wait for late steps
 
@@ -53,9 +52,10 @@ unknown everywhere: in the experiment, its report, comparisons and the gate.
 A trace in which a step names another call is not graded either.
 **Captured runs** are different. You choose a run as it is at that moment, and
 its result stays what it was, also when that run gets more steps later.
-Run again with a fixed wait, which is 0 or 3 to 30 seconds. An agent that exports from several processes can stay
-quiet for longer than 2 seconds between two parts, so give it a
-`runphantom.event.id` on every step and prefer one flush at the end.
+
+An agent that exports from several processes can stay quiet for longer than 2
+seconds between two parts, so give it a `runphantom.event.id` on every step and
+prefer one flush at the end.
 
 ## Import cases from CSV or JSONL
 
@@ -133,7 +133,7 @@ another name. It has one line for each check:
   "key": "refund-twice",
   "verdict": "pass",
   "checks": [
-    { "kind": "toolCount", "version": "toolcount:2", "runs": ["pass"] }
+    { "kind": "toolCount", "version": "toolcount:3", "runs": ["pass"] }
   ],
   "runs": [
     { "run": "9f2c41d07ab3e658", "durationMs": 1240, "totalTokens": 890, "costUsd": 0.0021 }

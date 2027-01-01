@@ -8,8 +8,9 @@ import { Button } from "../ui/button";
 import { useReturnFocus } from "../ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog";
 import { Field, Select } from "./field";
-import { message, moment } from "./outcome";
+import { message } from "./outcome";
 import { consentOf, JudgeLimit } from "./RegradeDialog";
+import { moment } from "../../utils/dates";
 
 /** Fills the gaps of a baseline with captured runs. The daemon refuses a run for a case that already has usable evidence. */
 export function BaselineRunsDialog({ plan, name, exclude, earlier, onClose, onDone }: { plan: RegradePlan; name: string; exclude: ReadonlySet<string>;

@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { evidenceApi, type Dataset, type ExperimentSummary, type EvidenceAttachment, type EvidenceInventoryAnchor } from "../api/evaluations";
 import { verificationApi } from "../api/verification";
+import { usePolledQuery } from "../hooks/use-polled-query";
 import { useRuns } from "../hooks/use-runs";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { PageHeader } from "./ui/typography";
+import { experimentOptionLabel } from "./evaluations/BaselinePicker";
+import { runOptionLabel } from "./evaluations/EvaluationOverview";
 import { Field, Select } from "./evaluations/field";
+import { NoWork } from "./evaluations/NoWork";
 import { checkEvidenceFiles, prepareEvidenceUpload, type EvidenceFileDraft } from "./evaluations/evidence-upload";
 import { EvidenceInventoryEditor, type RosterDraft } from "./evaluations/EvidenceInventoryEditor";
 import { EvidenceReport } from "./evaluations/EvidenceReport";
 import { CompletionEvidence, type CompletionDraft } from "./evaluations/CompletionEvidence";
 import { isRefusal, useHeldDraft, useKeepWork, useUnsavedWork } from "./evaluations/unsaved-work";
+import { moment } from "../utils/dates";
 import "./evaluations/evidence-workspace.css";
 
 const formats = { "junit-xml/v1": "JUnit XML", "in-toto-statement/v1": "in-toto test-result statement", "dsse-envelope/v1": "DSSE test-result envelope", "dsse-envelope-jsonl/v1": "One DSSE envelope in JSONL", "runphantom-findings-json/v1": "Finding JSON (not test execution)" };
@@ -20,7 +25,8 @@ const CONTEXT = ["anchorKind", "anchorId", "datasetVersion"], ROSTER = [...CONTE
 const terminal = (status?: string) => !!status && !["queued", "running"].includes(status);
 function download(blob: Blob, name: string) { const url = URL.createObjectURL(blob), link = document.createElement("a"); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1_000); }
 
-export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dataset[]; experiments: ExperimentSummary[] }) {
+export function ExternalEvidencePanel({ datasetList, experimentList }: { datasetList: UseQueryResult<Dataset[]>; experimentList: UseQueryResult<ExperimentSummary[]> }) {
+  const datasets = datasetList.isError ? [] : datasetList.data ?? [], experiments = experimentList.data ?? [];
   const [params, setParams] = useSearchParams(), client = useQueryClient();
   const requestedKind = params.get("anchorKind") ?? "run";
   const kind = ["run", "inspection", "check", "experiment", "dataset_revision"].includes(requestedKind) ? requestedKind as EvidenceInventoryAnchor["kind"] : "run";
@@ -73,7 +79,7 @@ export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dat
       throw cause;
     }
   }
-  const runs = useRuns(), checks = useQuery({ queryKey: ["evidence", "checks"], queryFn: () => verificationApi.reports(), refetchInterval: 5_000 });
+  const runs = useRuns(), checks = usePolledQuery({ queryKey: ["evidence", "checks"], queryFn: () => verificationApi.reports(), refetchInterval: 5_000 });
   const capabilities = useQuery({ queryKey: ["evidence", "capabilities"], queryFn: evidenceApi.capabilities, staleTime: 0 });
   const roster = useQuery({ queryKey: ["evidence", "inventory", rosterKey, contextKey, authorityKey], enabled: !!rosterAnchor && !refused, gcTime: 0, retry: false, refetchInterval: 3_000,
     queryFn: ({ signal }) => authorizedRead(() => evidenceApi.inventory(rosterAnchor!, signal), signal) });
@@ -121,20 +127,21 @@ export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dat
     try { const receipt = await evidenceApi.recover(operationKey); await evidenceApi.cancel(receipt.job.id); if (current.current === key) { patch({ evidenceJob: receipt.job.id }); setNotice("Cancellation requested for the admitted operation."); } }
     catch (cause) { if (current.current === key) setNotice(cause instanceof Error && cause.message === "Evidence job not found" ? "Preparation cancelled; no admitted operation was found. You can check the operation again." : "Upload stopped. Recover the operation to check its durable state."); }
   }
-  const choices = kind === "experiment" ? experiments.map(item => ({ id: item.id, name: item.name })) : kind === "check" ? (checks.isError ? [] : checks.data ?? []).map(item => ({ id: item.id, name: item.name || item.id })) : kind === "dataset_revision" ? datasets.map(item => ({ id: item.id, name: item.name })) : (runs.isError ? [] : runs.data ?? []).map(item => ({ id: item.id, name: item.display_name || item.name || item.id }));
+  const source = kind === "experiment" ? experimentList : kind === "check" ? checks : kind === "dataset_revision" ? datasetList : runs;
+  const choices = kind === "experiment" ? experiments.map(item => ({ id: item.id, name: experimentOptionLabel(item) })) : kind === "check" ? (checks.isError ? [] : checks.data ?? []).map(item => ({ id: item.id, name: `${item.name || item.id} · ${moment(item.createdAt)}` })) : kind === "dataset_revision" ? datasets.map(item => ({ id: item.id, name: item.name })) : (runs.isError ? [] : runs.data ?? []).map(item => ({ id: item.id, name: runOptionLabel(item) }));
   const knownAnchor = !!anchor && choices.some(item => item.id === id), currentInventory = rosterAuthorized ? roster.data : null;
-  const queryError = capabilities.error ?? roster.error ?? history.error ?? report.error ?? status.error ?? runs.error ?? checks.error;
+  const queryError = capabilities.error ?? roster.error ?? history.error ?? report.error ?? status.error ?? source.error;
   const incompatible = attachmentAuthorized && report.isSuccess && !reportMatches;
   const rosterTooLate = !!experiment && inventorySource === "dataset" && !!currentInventory && currentInventory.createdAt >= experiment.createdAt;
   const active = !!job && !terminal(job.status), blocked = busy || active || !knownAnchor || roster.isFetching || !attachmentAuthorized;
   const latest = history.isError ? undefined : history.data?.items.find(item => item.id === setId)?.revision;
   return <div className="evidence-workspace" data-testid="evidence-workspace">
     <PageHeader className="evidence-intro" eyebrow="Evaluations" title="External reports" description="Bring test reports into captured work. See the observations, the missing sources, and the limits of what they prove." />
-    {(error || authority.current.refusal || queryError || incompatible) && <div role="alert" className="evidence-alert"><div><p>{error || authority.current.refusal || queryError?.message || "This report belongs to another attachment. Choose its current context to review it."}</p>{refused && (rosterDraft || completionDraft || filesWaiting) && <p>Your unsaved work is kept. Refresh evidence to continue.</p>}</div><Button variant="outline" onClick={() => { setError(""); if (refused) advanceAuthority(); else void client.invalidateQueries({ predicate: query => query.queryKey[0] === "evidence" && query.queryKey.includes(contextKey) }); void runs.refetch(); void checks.refetch(); void capabilities.refetch(); }}>Refresh evidence</Button></div>}
+    {(error || authority.current.refusal || queryError || incompatible) && <div role="alert" className="evidence-alert"><div><p>{error || authority.current.refusal || queryError?.message || "This report belongs to another attachment. Choose its current context to review it."}</p>{refused && (rosterDraft || completionDraft || filesWaiting) && <p>Your unsaved work is kept. Refresh evidence to continue.</p>}</div><Button variant="outline" onClick={() => { setError(""); if (refused) advanceAuthority(); else void client.invalidateQueries({ predicate: query => query.queryKey[0] === "evidence" && query.queryKey.includes(contextKey) }); void source.refetch(); void capabilities.refetch(); }}>Refresh evidence</Button></div>}
     {notice && <p role="status" className="evidence-notice">{notice}</p>}
     <section className="evidence-panel" aria-label="Evidence context"><div className="evidence-section-heading"><h2>Attach to existing work</h2><p>Report imports never replace the original machine verdict.</p></div><div className="evidence-grid"><Field label="Context type"><Select value={kind} disabled={busy || active} onChange={event => changeContext(event.target.value as typeof kind)}><option value="run">Captured run</option><option value="inspection">Run inspection</option><option value="check">Saved check</option><option value="experiment">Frozen experiment</option><option value="dataset_revision">Plan a dataset roster</option></Select></Field><Field label={kind === "dataset_revision" ? "Roster dataset" : "Evidence attachment"}><Select value={id} disabled={busy || active} onChange={event => changeContext(kind, event.target.value)}><option value="">Choose existing {kind === "dataset_revision" ? "dataset" : "work"}</option>{choices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>{kind === "dataset_revision" && <Field label="Roster dataset revision"><Input type="number" min={1} max={datasets.find(item => item.id === id)?.latestVersion ?? 1} value={datasetVersion} disabled={busy} onChange={event => patch({ datasetVersion: event.target.value })} /></Field>}</div>
-      {!choices.length && <p className="evidence-empty">{runs.isLoading || checks.isLoading ? "Loading current work…" : "No matching work is available. Capture a run or create a dataset in the regression workbench first."}</p>}
-      {attachment && <div className="evidence-grid evidence-history"><Field label="Saved external report"><Select value={setId} disabled={busy || active || !attachmentAuthorized} onChange={event => patch({ evidenceSet: event.target.value || null, evidenceRevision: null, evidenceJob: null, evidenceOperation: null })}><option value="">{history.isLoading ? "Loading saved reports…" : "Choose a saved report"}</option>{attachmentAuthorized && history.data?.items.map(item => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString()} · {item.id.slice(0, 12)} · r{item.revision}</option>)}</Select></Field>{view && <Field label="Evidence revision"><Input type="number" min={1} max={latest} value={view.revision.revision} disabled={busy || active} onChange={event => patch({ evidenceRevision: event.target.value })} /></Field>}</div>}
+      {!choices.length && <NoWork kind={kind} list={source} />}
+      {attachment && <div className="evidence-grid evidence-history"><Field label="Saved external report"><Select value={setId} disabled={busy || active || !attachmentAuthorized} onChange={event => patch({ evidenceSet: event.target.value || null, evidenceRevision: null, evidenceJob: null, evidenceOperation: null })}><option value="">{history.isLoading ? "Loading saved reports…" : "Choose a saved report"}</option>{attachmentAuthorized && history.data?.items.map(item => <option key={item.id} value={item.id}>{moment(item.createdAt)} · {item.id.slice(0, 12)} · r{item.revision}</option>)}</Select></Field>{view && <Field label="Evidence revision"><Input type="number" min={1} max={latest} value={view.revision.revision} disabled={busy || active} onChange={event => patch({ evidenceRevision: event.target.value })} /></Field>}</div>}
       {attachmentAuthorized && !history.data?.items.length && <p className="evidence-empty">No saved external reports for this attachment yet.</p>}{attachmentAuthorized && history.data?.truncated && <p className="evidence-meta">Showing the newest 50 report sets. Older revisions of a selected set remain available by revision number.</p>}
     </section>
     {knownAnchor && rosterAuthorized && <section className="evidence-panel" aria-label="Expected report inventory"><div className="evidence-row"><div><h2>Expected report inventory</h2><p className="evidence-meta">Declare the full source roster independently of the selected files.</p></div><span className="evidence-badge">{currentInventory ? `Revision ${currentInventory.revision} · ${currentInventory.declaration}` : "Not declared"}</span></div>{experiment && <Field label="Inventory source"><Select value={inventorySource} disabled={busy || active || !!operationKey} onChange={event => patch({ inventorySource: event.target.value })}><option value="attachment">This experiment (retrospective)</option><option value="dataset">Frozen dataset revision {experiment.datasetVersion} (prospective)</option></Select></Field>}{currentInventory && <p className="evidence-roster-summary">{currentInventory.expected.map(item => `${item.shardId} (${item.kind})`).join(" · ")}</p>}{rosterTooLate && <p className="evidence-reasons">This dataset roster was declared after the experiment. It cannot bind to this import; prepare it before starting a later experiment.</p>}<EvidenceInventoryEditor key={rosterKey} inventory={currentInventory ?? null} prospective={rosterAnchor?.kind === "dataset_revision"} busy={busy || active} draft={rosterDraft} onDraft={holdRoster} onSave={(revision, expected) => perform(async key => { await evidenceApi.saveInventory(rosterAnchor!, revision, expected); if (current.current === key) { await client.invalidateQueries({ queryKey: ["evidence", "inventory", rosterKey, contextKey] }); setNotice("Expected roster saved as a new immutable revision."); } })} /></section>}

@@ -70,7 +70,7 @@ export function parseFileCase(value: unknown, readers: CaseReaders): FileCase {
 }
 export function parseDatasetFile(value: unknown, readers: CaseReaders): DatasetFileV2 {
   const file = object(value, "Dataset file");
-  if (file.format === "runphantom-evaluations/v1") error(`This is a v1 file, which has no stable keys. Change the format to ${DATASET_FILE_FORMAT} and add a "key" to the dataset and to every case, for example "key": "refund-twice"`);
+  if (file.format === "runphantom-evaluations/v1") error("This is an export of one revision (a v1 file), which has no stable keys. Open the dataset page, choose Prepare for a repository file, then Download file, and use that file");
   if (file.format !== DATASET_FILE_FORMAT) error(`Dataset file format must be ${DATASET_FILE_FORMAT}`);
   fields(file, ["format", "key", "name", "gate", "cases"], "Dataset file");
   if (!isStableKey(file.key)) return error(`Dataset key ${KEY_RULE}`);

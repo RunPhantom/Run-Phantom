@@ -6,6 +6,16 @@ export function quotedFolder(folder: string): string {
   return /^(?:[A-Za-z]:|\\\\)/.test(folder) || !/[$`"!\\]/.test(folder) ? `"${folder}"` : `'${folder.replaceAll("'", "'\\''")}'`;
 }
 
+/** For a person's terminal. PowerShell does not know `NAME=value command`. */
+export function withPort(port: number | string, command: string, windows: boolean): string {
+  return windows ? `$env:RUNPHANTOM_PORT=${port}; ${command}` : `RUNPHANTOM_PORT=${port} ${command}`;
+}
+
+/** For commands that work in the folder of the shell. `bun --cwd` would run them, and the user's own command, in this checkout. Windows has no bash for the file in `bin`. */
+export function programInProject(folder: string): string {
+  return /^(?:[A-Za-z]:|\\\\)/.test(folder) ? `bun ${quotedFolder(`${folder}\\src\\index.ts`)}` : quotedFolder(`${folder}/bin/runphantom-dev`);
+}
+
 /** Without an endpoint, the helper sends only when the variable is set, so that it can stay in code that is deployed. */
 export function typescriptSnippet(endpoint?: string): string {
   return `// runphantom.ts — no dependencies. Bun, or Node 22.18+.

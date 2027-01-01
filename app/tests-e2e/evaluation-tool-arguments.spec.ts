@@ -146,6 +146,6 @@ test("tool limits survive save, capture grading and portable export", async ({ p
   expect(exported.cases[0].rules).toEqual([{ kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 }]);
   const graded = await startEvaluation(request, runPhantom.url, revision, runs.mixed, "Different customers");
   expect(graded.verdict).toBe("pass");
-  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:2");
+  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:3");
   expect((await startEvaluation(request, runPhantom.url, revision, runs.missing, "No identifier")).verdict).toBe("inconclusive");
 });

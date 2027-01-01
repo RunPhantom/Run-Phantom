@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Link } from "react-router-dom";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -8,7 +9,8 @@ import { ApproveBaseline } from "./ApproveBaseline";
 import { CopyFixBrief } from "../fix-loop/CopyFixBrief";
 import { FixCheckButton } from "../fix-loop/FixCheckButton";
 import { CasePanel } from "./CasePanel";
-import { CopyText, Outcome, OUTCOME_WORDS } from "./outcome";
+import { CopyGateCommand } from "./GateLine";
+import { Outcome, OUTCOME_WORDS } from "./outcome";
 import { RegradeDialog } from "./RegradeDialog";
 import { isWaiting, ResultsMatrix, rowId, type MatrixView } from "./ResultsMatrix";
 import { TagSummary } from "./TagSummary";
@@ -27,7 +29,7 @@ import { caseAfterReview, judgeAgreement, judgeCalibration, reviewBreakdown, typ
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
 import { allPromptsPassed, percent, savedRuns } from "./overview-model";
-import { caseRows, CHECK_GROUPS, experimentLabels, gateCommand, sortRows, type CheckGroup, type Sort } from "./results-model";
+import { caseRows, CHECK_GROUPS, experimentLabels, sortRows, type CheckGroup, type Sort } from "./results-model";
 import { isActive, LATE_POLL_MS, useBaselines, useRelease } from "./use-experiments";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
 
@@ -64,7 +66,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   onQuery: (patch: Partial<ResultsQuery>, replace?: boolean) => void; onStarted: (experiment: Experiment) => void;
 }) {
   const queryClient = useQueryClient(), mounted = useMounted();
-  const experiment = useQuery({
+  const experiment = usePolledQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
     retry: (failures, cause) => failures < 1 && !deleted(cause),
     // Later steps of an agent run take its result back, so a finished one is looked at again.
@@ -175,7 +177,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
           downloadReport(new Blob([resultsCsv(runs, new Map(ids.map((id, index) => [id, notes[index]])))], { type: "text/csv;charset=utf-8" }), `results-${data.id}.csv`);
           setNotice(`Table downloaded${ids.length < expected ? ` with ${ids.length} of ${expected} runs, because the others were never saved` : ""}. It holds the inputs and responses of the cases, so check it before you share it.`);
         })}>Download table (CSV)</Button>
-        <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
+        <CopyGateCommand candidate={data.id} baseline={approvedBaseline ? "approved" : null} />
       </div></details>
       {!active && <TagSummary cases={rows} mustPass={evidence?.policy.mustPassTags ?? data.gate?.mustPassTags ?? []} selected={query.tag} onSelect={tag => onQuery({ tag }, true)} />}
     </div>

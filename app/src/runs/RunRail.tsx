@@ -139,7 +139,7 @@ export function RunRail({ selectedId, shortRunIds, listRef, highlightedId, onSel
           </div>
         ) : rows.length === 0 ? (
           <div className="mx-1 mt-4 rounded-sm border border-dashed border-rp-line-dashed px-3 py-5 text-center text-[13px] text-rp-ink-muted">
-            {filtered ? "No matching runs" : "No runs"}
+            {total === null ? "Loading runs…" : filtered ? "No matching runs" : "No runs"}
           </div>
         ) : rows.map(run => (
           <RunListItem key={run.id} run={run} shortRunIds={shortRunIds}

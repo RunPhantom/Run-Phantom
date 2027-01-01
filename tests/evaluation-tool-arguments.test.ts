@@ -353,15 +353,20 @@ describe("attempt limits and complete tool paths", () => {
   });
   test("groups by stable string key and retains only span IDs and counts as evidence", () => {
     const observed = evaluateRule(policy, capture(one, two, missing));
-    expect(observed).toMatchObject({ status: "fail", spanIds: ["one", "two"], actual: { observedMax: 2, missingKeys: 1 }, evaluatorVersion: "toolcount:2" });
+    expect(observed).toMatchObject({ status: "fail", spanIds: ["one", "two"], actual: { observedMax: 2, missingKeys: 1 }, evaluatorVersion: "toolcount:3" });
     expect(JSON.stringify(observed)).not.toContain("private-id-1");
     expect(evaluateRule(policy, capture(one, other, lookup)).status).toBe("pass");
     expect(evaluateRule(policy, capture(lookup)).status).toBe("pass");
     expect(evaluateRule({ ...policy, groupBy: "" }, capture(one, other)).status).toBe("fail");
     expect(evaluateRule({ ...policy, groupBy: "", max: 0 }, capture(missing)).status).toBe("fail");
   });
-  test("partial identities, missing keys, numbers and redactions cannot prove a pass", () => {
-    for (const input of [null, "{}", '{"customer":{"id":7}}', '{"customer":{"id":"[REDACTED]"}}', '{"customer":{"id":""}}']) {
+  test("groups by a number like by its text", () => {
+    const by = (...ids: string[]) => evaluateRule(policy, capture(...ids.map((id, index) => call(`c${index}`, `{"customer":{"id":${id}},"amount":${index}}`)))).status;
+    expect([by("4471"), by("4471", "4472"), by("4471", "4471"), by("4471", '"4471"'), by("0", "0.5"), by("4471", "12345678901234567890")]).toEqual(["pass", "pass", "fail", "fail", "pass", "inconclusive"]);
+    expect(evaluateRule({ ...policy, groupBy: "" }, capture(one)).evaluatorVersion).toBe("toolcount:2");
+  });
+  test("partial identities, missing keys, values without a text and redactions cannot prove a pass", () => {
+    for (const input of [null, "{}", '{"customer":{"id":null}}', '{"customer":{"id":true}}', '{"customer":{"id":[7]}}', '{"customer":{"id":"[REDACTED]"}}', '{"customer":{"id":""}}']) {
       expect(evaluateRule(policy, capture(one, call("unknown", input))).status).toBe("inconclusive");
     }
     const sample = capture(one);

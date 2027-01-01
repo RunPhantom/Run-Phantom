@@ -13,8 +13,9 @@ import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Field } from "./field";
 import { saveBaselineFile } from "./save-file";
-import { day, message } from "./outcome";
+import { message } from "./outcome";
 import { useBaselines, useRefreshExperiments } from "./use-experiments";
+import { day } from "../../utils/dates";
 
 const rate = (value: number) => `${Number((value * 100).toPrecision(12))}%`;
 const describe = ({ minPassRate, mustPassTags }: GatePolicy) => `${minPassRate === 1 ? "Every case must pass" : `At least ${rate(minPassRate)} of cases must pass, and nothing may get worse`}${mustPassTags.length ? `. Must pass: ${mustPassTags.join(", ")}` : ""}.`;

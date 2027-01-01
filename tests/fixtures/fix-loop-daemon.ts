@@ -143,7 +143,7 @@ const fetch_ = async (request: Request): Promise<Response> => {
   if (new URL(request.url).pathname === "/health") return Response.json({ ok: true, eventName: "desk", cwd: process.cwd(), command: "bun agent.ts", pid: process.pid });
   const { replayRunId, messages } = await request.json() as { replayRunId: string; messages: unknown[] }, now = Date.now(), nano = (ms: number) => String(BigInt(ms) * 1000000n);
   const attributes = { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": act.reply, "ai.prompt.messages": JSON.stringify(messages), "ai.telemetry.metadata.runphantom.eventName": "desk", "runphantom.event.id": replayRunId, "runphantom.replay.run_id": replayRunId };
-  await fetch(process.env.RUNPHANTOM_LOCAL_DEBUGGER + "traces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: hex(16), spanId: hex(8), name: "ai.generateText.doGenerate",
+  await fetch(process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: hex(16), spanId: hex(8), name: "ai.generateText.doGenerate",
     status: { code: 1 }, startTimeUnixNano: nano(now), endTimeUnixNano: nano(now + 5), attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] }) });
   return Response.json({ status: "done" });
 };

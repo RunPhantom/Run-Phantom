@@ -9,10 +9,11 @@ import { cn } from "@/lib/utils";
 import { verificationApi } from "../../api/verification";
 import { compactTree } from "../../../../src/verification/compact-tree";
 import type { SavedSemanticSnapshot, SnapshotDiffResult } from "../../../../src/verification/snapshot-contract";
+import { clockWithSeconds, fullTime } from "../../utils/dates";
 
 function capturedDate(timestamp: number): { label: string; short: string; iso?: string } {
   const date = new Date(timestamp);
-  return Number.isFinite(date.getTime()) ? { label: date.toLocaleString(), short: date.toLocaleTimeString(), iso: date.toISOString() } : { label: "Timestamp outside display range", short: "Timestamp outside display range" };
+  return Number.isFinite(date.getTime()) ? { label: fullTime(timestamp), short: clockWithSeconds(timestamp), iso: date.toISOString() } : { label: "Timestamp outside display range", short: "Timestamp outside display range" };
 }
 function SnapshotTree({ snapshot }: { snapshot: SavedSemanticSnapshot }) {
   const captured = capturedDate(snapshot.capturedAt);

@@ -43,7 +43,7 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["find_order was never called.", "Compared the recorded normalized tool calls with the declared requirement"],
   ["issue_refund was called 1 time with the same orderId. The limit is 1.", "Observed 1 attempt(s) for the busiest key against a limit of 1"],
   ["issue_refund was called 2 times with the same orderId. The limit is 1.", "Observed 2 attempt(s) for the busiest key against a limit of 1"],
-  ["A call to issue_refund has no readable text in orderId, so repeats cannot be counted.", "A matching call lacks a usable string grouping key"],
+  ["A call to issue_refund has no readable text or number in orderId, so repeats cannot be counted.", "A matching call lacks a usable string grouping key"],
   ["Every call to issue_refund has the expected amount.", "Every captured call with the declared name has the expected argument value"],
   ["issue_refund call 1 input, amount is not the expected value.", "A captured tool call has a different argument value"],
   ["The input of a call to issue_refund was not captured in full.", "Tool argument or identity evidence is missing, withheld, incomplete, redacted, truncated or invalid"],
@@ -74,7 +74,7 @@ function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: num
   if (typeof value === "string") {
     // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
     if (/^(?:\{"evaluationVersion"|\[")/.test(value)) return JSON.stringify(asEarlierBuild(JSON.parse(value), seen));
-    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3|forbidden:1)\b/g, version => { seen.versions++; return version === "forbidden:1" ? "code:2" : version.replace(/\d$/, digit => String(Number(digit) - 1)); });
+    return value.replace(/\b(?:trajectory:2|toolcount:3|toolargs:3|forbidden:1)\b/g, version => { seen.versions++; return version === "forbidden:1" ? "code:2" : version === "toolcount:3" ? "toolcount:1" : version.replace(/\d$/, digit => String(Number(digit) - 1)); });
   }
   if (!value || typeof value !== "object") return value;
   const { modelCallMissing, ...fields } = value as Record<string, unknown>;

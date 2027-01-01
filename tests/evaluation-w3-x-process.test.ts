@@ -149,6 +149,11 @@ describe("the environment of a command", () => {
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://127.0.0.1:5947/v1/traces", OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/protobuf", OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example",
       NO_PROXY: "corp.example,127.0.0.1,localhost,::1", no_proxy: "corp.example,127.0.0.1,localhost,::1" });
   });
+  test("names no run for a server that takes many", () => {
+    const result = commandEnvironment({ RUNPHANTOM_RUN_ID: "old", OTEL_RESOURCE_ATTRIBUTES: "runphantom.event.id=old" }, { origin: "http://localhost:6301" }, "linux");
+    expect(result).toMatchObject({ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://localhost:6301/v1/traces", OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/protobuf" });
+    expect(Object.keys(result).filter(name => ["RUNPHANTOM_RUN_ID", "OTEL_RESOURCE_ATTRIBUTES"].includes(name))).toEqual([]);
+  });
   test("keeps a proxy that was switched off for everything switched off", () => {
     expect(commandEnvironment({ NO_PROXY: "*" }, target, "linux")).toMatchObject({ NO_PROXY: "*", no_proxy: "*" });
   });

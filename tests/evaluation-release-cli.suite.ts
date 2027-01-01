@@ -29,7 +29,7 @@ function fixture() {
   return report;
 }
 
-async function cli(report: unknown, args: string[] = ["--format", "markdown"], baseline = true) {
+async function cli(report: unknown, args: string[] = ["--format", "markdown"], baseline = true, command = ["scripts/check-evaluation.ts"]) {
   const requests: string[] = [];
   server = createServer((request, reply) => {
     requests.push(request.url!);
@@ -38,7 +38,7 @@ async function cli(report: unknown, args: string[] = ["--format", "markdown"], b
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address() as { port: number };
-  const child = Bun.spawn(["bun", "scripts/check-evaluation.ts", "--experiment", "candidate", "--url", `http://127.0.0.1:${port}`,
+  const child = Bun.spawn(["bun", ...command, "--experiment", "candidate", "--url", `http://127.0.0.1:${port}`,
     ...(baseline ? ["--baseline", "baseline"] : []), ...args], { cwd: import.meta.dir + "/..", stdout: "pipe", stderr: "pipe" });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, stdout, stderr, requests };
@@ -56,6 +56,13 @@ test("a Markdown gate counts paired observations and never interpolates untruste
   expect(result.stdout).toContain("| Cost (USD) | 1/2 | +0.002 | +0.002 |");
   expect(result.stdout).toContain("| Improved cases | 2 |");
   expect(result.stdout + result.stderr).not.toMatch(/private-|@team|::error::|example\.test|alpha|beta/);
+});
+
+test("runphantom eval check gives the same answer as the script, because the installed program has no scripts", async () => {
+  const script = await cli(fixture()), program = await cli(fixture(), undefined, undefined, ["src/index.ts", "eval", "check"]);
+  expect(program).toEqual(script);
+  const help = Bun.spawnSync(["bun", "src/index.ts", "eval", "check", "--help"], { cwd: import.meta.dir + "/.." });
+  expect([help.exitCode, help.stdout.toString().split(" --")[0]]).toEqual([0, "Usage: runphantom eval check"]);
 });
 
 test("a compact mean never rounds down the maximum used by the gate", async () => {

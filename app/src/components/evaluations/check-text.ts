@@ -73,7 +73,11 @@ export function caseNameFor(rule: Rule, failedTools: readonly string[] = []): st
   if (rule.kind === "calls" && rule.calls.length === 1 && rule.calls[0].succeeded && !rule.calls[0].args && rule.extra === "allow") return `${rule.calls[0].name} works`;
   return checkSentence(rule);
 }
-export const stepName = (snapshot: Pick<Snapshot, "tools">, spanId: string): string | null => snapshot.tools.find(tool => tool.spanId === spanId)?.name ?? null;
+/** The names of the tool steps that decided a result. A tool that the run called more than once also says which step it is. */
+export function stepNames({ tools }: Pick<Snapshot, "tools">, spanIds: readonly string[]): Map<string, string> {
+  return new Map(tools.flatMap(({ spanId, name }, index) => !spanIds.includes(spanId) || name === "Unavailable" ? []
+    : [[spanId, tools.filter(tool => tool.name === name).length > 1 ? `${name} (step ${index + 1})` : name]]));
+}
 
 /** Older kinds and the value check ask the same questions, so one form edits them all. */
 export function expandRule(rule: Rule): Rule {

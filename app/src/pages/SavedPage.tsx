@@ -41,6 +41,7 @@ import { useScrollRestoration } from "../hooks/use-scroll-restoration";
 import { tracePath } from "../utils/navigation";
 import { useIsMobile } from "../hooks/use-mobile";
 import { ago, plural, runDisplayName, runStatus, runStatusTone, safeDecodeParam } from "../utils/helpers";
+import { fullTime, moment } from "../utils/dates";
 
 const FILTERS_KEY = "runphantom:saved-runs:filters:v1";
 
@@ -593,7 +594,7 @@ function SavedTable({ events, lookup, selected, onToggle, onToggleAll, onOpen }:
               <td className={cn(td, "text-right")}>{cost ? <span title={cost.title} className={cn("whitespace-nowrap font-mono text-12 tabular-nums", cost.unknown ? "text-rp-ink-subtle" : "text-rp-ink")}>{cost.text}{cost.marker && <span className="ml-1 font-sans text-[11px] text-rp-ink-subtle">{cost.marker}</span>}</span> : <span title={`Cost unknown: ${absentTitle}`} className="text-rp-ink-subtle">—</span>}</td>
               <td className={td}>{note ? <span title={note.note ?? undefined} className="flex min-w-0 items-center gap-1.5 text-12 text-rp-ink-soft"><MessageSquareText aria-hidden="true" className="size-3 shrink-0 text-rp-ink-muted" /><span className="truncate">{note.note ? `${annotationKindLabel(note.kind)}: ${note.note}` : `${annotationKindLabel(note.kind)} note`}</span></span> : <span className="text-rp-ink-subtle">—</span>}</td>
               <td className={td}>{event.folder ? <span className="inline-flex max-w-full items-center gap-1 rounded-sm border border-rp-line bg-rp-surface px-1.5 py-px text-[11px] font-medium text-rp-ink-soft"><span aria-hidden="true" className="size-1.5 shrink-0 rounded-[1px]" style={{ background: getFolderColor(event.folder) }} /><span className="truncate">{event.folder}</span></span> : <span className="text-rp-ink-subtle">—</span>}</td>
-              <td className={cn(td, "pr-6 text-right")}><span className="whitespace-nowrap text-12 text-rp-ink-muted" title={new Date(event.saved_at).toLocaleString()}>{ago(event.saved_at)}</span></td>
+              <td className={cn(td, "pr-6 text-right")}><span className="whitespace-nowrap text-12 text-rp-ink-muted" title={fullTime(event.saved_at)}>{ago(event.saved_at)}</span></td>
             </tr>
           );
         })}
@@ -887,9 +888,7 @@ export function SavedPage() {
 function SavedListItem({ event, presence, selected, onClick, onRemove, onMove }: {
   event: SavedEvent; presence: RunPresence; selected: boolean; onClick: () => void; onRemove: () => void; onMove: (folder: string | undefined) => void;
 }) {
-  const ts = new Date(event.timestamp);
-  const timeStr = ts.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " " +
-    ts.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  const timeStr = moment(Date.parse(event.timestamp));
   const [moveOpen, setMoveOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const moveBtnRef = useRef<HTMLButtonElement>(null);

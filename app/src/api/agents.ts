@@ -1,5 +1,5 @@
 import { apiJson, apiJsonOrNull, jsonInit } from "./request";
-import { isAgentProvider, type AgentProviderId } from "../utils/agent-provider";
+import { isAgentProvider, type AgentProviderId, type SwitchableProviderId } from "../utils/agent-provider";
 
 export interface AgentEntry {
   url?: string;
@@ -40,6 +40,17 @@ export async function getAgentProvider(): Promise<AgentProviderId> {
 
 export async function setAgentProvider(provider: AgentProviderId): Promise<void> {
   await apiJson("/api/agent/provider", jsonInit("POST", { provider }));
+}
+
+/** `variable` names the environment variable that decides instead of the switch. */
+export type AgentAccessState = Record<SwitchableProviderId, { allowed: boolean; variable: string | null }>;
+
+export async function getAgentAccess(): Promise<AgentAccessState> {
+  return apiJson<AgentAccessState>("/api/agent/access");
+}
+
+export async function setAgentAccess(provider: SwitchableProviderId, allowed: boolean): Promise<AgentAccessState> {
+  return apiJson<AgentAccessState>("/api/agent/access", jsonInit("POST", { provider, allowed }));
 }
 
 export async function getAgentStatus(): Promise<{ connected: boolean; cwd?: string; provider?: string }> {

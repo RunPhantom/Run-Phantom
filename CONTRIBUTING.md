@@ -59,7 +59,9 @@ serves the built UI, so build first:
 
 ```bash
 bun run build:ui
-cd app && bun x playwright test tests-e2e/<spec>.spec.ts --project=chromium
+cd app
+bun x playwright install chromium   # once
+bun x playwright test tests-e2e/<spec>.spec.ts --project=chromium
 ```
 
 Pull request checklist:
@@ -72,6 +74,22 @@ Pull request checklist:
 - Never commit API keys, `.env` files or captured private data.
 
 <details>
+<summary><strong>Make a release</strong></summary>
+
+A maintainer does this on a Mac, because the builds for macOS need its `codesign`.
+
+1. Give `package.json` a version that no release had before. An installed program
+   keeps its pages in a folder named after the version.
+2. Run `bun run package:release`. It builds each system and writes the archives and
+   `SHA256SUMS` to `build/release`. It needs the network, for the licence of Bun.
+3. Try it: serve that folder as `latest/download` from a local web server and run
+   `RUNPHANTOM_RELEASES_URL=http://127.0.0.1:PORT sh install.sh --install-dir DIR`.
+4. Publish a release with the tag `vX.Y.Z` and every file of that folder.
+   `install.sh` does not see a draft, and without `--version` also no pre-release.
+
+</details>
+
+<details>
 <summary><strong>Qualify an installed binary</strong></summary>
 
 Browser journeys use a fresh source daemon by default. To qualify an installed
@@ -81,6 +99,7 @@ executable, first run `bun scripts/build-bun.ts` on the target host, then run:
 bun scripts/qualify-native.ts --binary=/absolute/path/to/runphantom --sha256=<artifact-sha256> --output=/absolute/path/to/new-receipts-directory
 ```
 
+The command stops if a tracked file has changes that are not committed.
 The output directory must have an existing parent and must not already exist.
 Compute the SHA256 from the artifact you intend to test. The command runs the
 fresh-store and live reconnection journeys in Chromium with one worker and
@@ -94,8 +113,7 @@ qualification. Optional provider credentials are blank during these tests.
 For a direct Playwright invocation, set `RUNPHANTOM_E2E_RUNTIME=installed`,
 `RUNPHANTOM_E2E_BINARY` to an absolute executable path and
 `RUNPHANTOM_E2E_SHA256` to its SHA256. Source remains the default and is labelled
-as source in receipts. The three standalone compiled smoke gates retain their
-existing opt-in commands. The qualifier owns each copied daemon through a
+as source in receipts. The qualifier owns each copied daemon through a
 private authenticated fixture channel and closes those handles even if the
 Playwright runner is interrupted. It accepts only pinned fixture start/stop
 jobs; it cannot execute arbitrary commands or terminate supplied PIDs.

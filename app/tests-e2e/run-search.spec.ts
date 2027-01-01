@@ -32,6 +32,14 @@ async function seedSearchRuns(request: APIRequestContext, url: string, count = 3
   expect(response.ok(), `Seed search traces (HTTP ${response.status()})`).toBe(true);
 }
 
+test("the results name the model on a laptop", async ({ page, request, runPhantom }) => {
+  await seedSearchRuns(request, runPhantom.url);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${runPhantom.url}/search`);
+  const first = page.getByRole("grid", { name: "Matching runs", exact: true }).locator(row(0));
+  await expect(first.getByText("model-alpha", { exact: true })).toBeVisible();
+});
+
 test("results open as a table; a new query moves an open run to a matching one", async ({ page, request, runPhantom }) => {
   await seedSearchRuns(request, runPhantom.url);
   await page.goto(`${runPhantom.url}/search`);

@@ -4,22 +4,17 @@ import { ReportNavigation } from "../../components/evaluations/EvaluationNavigat
 import { LeaveGuard } from "../../components/evaluations/leave-guard";
 import { useDatasets, useExperiments } from "./data";
 
-function UpstreamError({ message }: { message: string | undefined }) {
-  return message ? <p role="alert" className="evaluation-upstream-error">{message}. Some evaluation context is unavailable. Refresh this page to try again.</p> : null;
-}
-
 export function ReportsPage() {
   const datasets = useDatasets(), experiments = useExperiments();
   return <LeaveGuard title="Leave this report?">
-    <ReportNavigation /><UpstreamError message={(datasets.error ?? experiments.error)?.message} />
-    <ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.data ?? []} />
+    <ReportNavigation />
+    <ExternalEvidencePanel datasetList={datasets} experimentList={experiments} />
   </LeaveGuard>;
 }
 
 export function FindingsPage() {
-  const datasets = useDatasets(), experiments = useExperiments();
   return <LeaveGuard title="Leave this comparison?">
-    <ReportNavigation /><UpstreamError message={(datasets.error ?? experiments.error)?.message} />
-    <FindingComparison experiments={experiments.data ?? []} />
+    <ReportNavigation />
+    <FindingComparison experimentList={useExperiments()} />
   </LeaveGuard>;
 }

@@ -35,7 +35,8 @@ export function fields(value: Record<string, unknown>, allowed: readonly string[
   for (const key of Object.keys(value)) if (!allowed.includes(key)) error(`${label} has an unsupported field${/^[A-Za-z_]{1,24}$/.test(key) ? ` "${key}"` : ""}. It can have ${allowed.join(", ")}`);
 }
 export function boundedText(value: unknown, label: string, max: number = L.MAX_NAME, empty = false): string {
-  if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || value.includes(String.fromCharCode(0))) return error(`${label} must be ${empty ? "a" : "a nonempty"} string of at most ${max} characters`);
+  if (typeof value !== "string" || value.length > max || (!empty && !value.trim())) return error(`${label} must be ${empty ? "a" : "a nonempty"} string of at most ${max} characters`);
+  if (value.includes("\0")) error(`${label} cannot contain a NUL character`);
   return value;
 }
 export function parseId(value: unknown): string {

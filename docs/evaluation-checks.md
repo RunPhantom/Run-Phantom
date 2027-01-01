@@ -65,6 +65,10 @@ Some rules apply to all of them:
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
   agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
   written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.
+- Record the question on that step too. A long prompt does not get in the way of limits on tokens and failed steps, but if the question stands
+  only in a prompt of more than 64 KB, an experiment cannot tell what the run was asked and decides nothing. The preview of a check
+  still works. If a step around the model calls, such as a graph that repeats all messages, is longer than 64 KB, checks of the
+  reply cannot decide either.
 - If a graph or a workflow states as its result what an earlier model call wrote, that call is checked, and not a title made after it.
   If the last text stands in the result as well, beside the messages, choose the response step yourself. If the result does not
   show which call replied, the last model call counts.
@@ -79,6 +83,7 @@ Some rules apply to all of them:
   sub-agent do not count. If the text stands in a draft, in another answer to the same question, or in the words of another agent that may have spoken to the user, the
   check cannot decide either.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
+  "Number of calls" for each value is the exception: there `7` and `"7"` are the same.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
@@ -97,12 +102,17 @@ Some rules apply to all of them:
 - Models often write `can’t` with a curly quote or a long dash for a hyphen. `"ignoreTypography": true` treats these like the plain
   characters. A failed "contains" check says when only the letter case, such characters or a longer word stood in the way.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
-- A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
+- A response of up to 16 KB can be checked. A longer one is **Could not check**, and the reason says so. Only "does not contain"
+  still fails, if the text stands in the first 16 KB of a response of up to 64 KB.
+- A response that holds `[REDACTED]`, `[TRUNCATED]` or `[UNAVAILABLE]` cannot be checked, because these mean that a part of it is missing.
+- A mask is a marker in brackets such as `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.
 - **A call that must work.** "Tool is called" also counts a call that failed. Choose **Must work** for a call in a tool
   path, or add **A tool is called and works**. A step marked as failed does not count, and neither does a result that
   reports an error, such as `{"success": false}`. A retry that works is enough. The check is **Could not check** if the
   result was not captured, is longer than 16 KB, hides its state behind a mask, or only reads as if something went wrong.
+  The wording of a result is read in English only. A tool that reports errors in another language has to return a success flag
+  or a field named `error`, or end its step with an error.
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
   was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
   older version saved does not show whether a step recorded an error without ending in one.

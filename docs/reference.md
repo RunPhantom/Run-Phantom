@@ -33,13 +33,24 @@ it. Raise the number when it is used up.
 | `RUNPHANTOM_PORT` | Local daemon port; setting it requires that exact port | `5947` when available |
 | `RUNPHANTOM_BIND_HOST` | Local daemon bind address | `127.0.0.1` |
 | `RUNPHANTOM_UI_PORT` | Development UI port | `5948` |
-| `RUNPHANTOM_DB_PATH` | Local SQLite file; on macOS and Linux each start removes access for other users | `~/.runphantom/runphantom.db` |
+| `RUNPHANTOM_DB_PATH` | Local SQLite file; on macOS and Linux each start removes access to this file for other users, but not to the port | `~/.runphantom/runphantom.db` |
 | `RUNPHANTOM_URL` | Daemon URL for MCP and supporting scripts | `http://127.0.0.1:5947` |
 
 Use exported shell variables for daemon overrides. The
 [environment reference](../.env.example) explains local settings, provider keys,
-and the permission controls for optional local agent sessions. Team configuration
+and the permission controls for the chat beside each page. Team configuration
 is documented separately in the [team guide](../src/team/README.md).
+
+There is no login: everybody with an account on the same computer can reach the
+port, read the runs and start programs as you. Do not run Run Phantom on a shared
+server.
+
+In the chat, Claude Code and Codex can read your runs and the files of the project,
+and leave notes on runs. They can do more only if you turn that on, on the connect
+card or in **Settings**, **Agent endpoints**: change files, run commands, replay a
+run, ask the captured agent, act in an app or a browser, and work with datasets,
+evaluations and reviews. Text inside a recorded run
+could then also tell them to do something.
 
 ```bash
 runphantom              # Start in the background and open the page

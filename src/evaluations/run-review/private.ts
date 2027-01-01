@@ -25,7 +25,7 @@ function endOfValue(text: string, from: number): number {
   const plain = /^[^,}\]\s"'\\]{1,2000}/.exec(text.slice(from, from + 2000));
   return from + (plain?.[0].length ?? 0);
 }
-function maskText(text: string): string {
+function maskText(text: string, note: string): string {
   let out = "", kept = 0;
   FIELD.lastIndex = 0;
   for (let match = FIELD.exec(text); match; match = FIELD.exec(text)) {
@@ -35,17 +35,17 @@ function maskText(text: string): string {
     const to = endOfValue(text, from);
     if (to === from) continue;
     const quote = /^\\{0,31}["']/.exec(text.slice(from, from + 40))?.[0] ?? match[1];
-    out += text.slice(kept, from) + quote + WITHHELD + quote;
+    out += text.slice(kept, from) + quote + note + quote;
     kept = FIELD.lastIndex = to;
   }
-  return redactNestedText(out + text.slice(kept)).replace(PLACEHOLDER, WITHHELD);
+  return redactNestedText(out + text.slice(kept)).replace(PLACEHOLDER, () => note);
 }
-/** Hides keys, passwords and similar values wherever they stand in what is about to be sent. */
-export function mask<T>(value: T, depth = 0): T {
-  if (typeof value === "string") return maskText(value) as T;
+/** Hides keys, passwords and similar values wherever they stand in what is about to be sent. `note` takes their place. */
+export function mask<T>(value: T, note = WITHHELD, depth = 0): T {
+  if (typeof value === "string") return maskText(value, note) as T;
   if (!value || typeof value !== "object") return value;
-  if (depth > MAX_DEPTH) return WITHHELD as T;
-  if (Array.isArray(value)) return value.map(item => mask(item, depth + 1)) as T;
+  if (depth > MAX_DEPTH) return note as T;
+  if (Array.isArray(value)) return value.map(item => mask(item, note, depth + 1)) as T;
   const named = (value as Record<string, unknown>).name ?? (value as Record<string, unknown>).key, secret = typeof named === "string" && isSensitiveKey(named);
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, item !== null && typeof item !== "boolean" && (isSensitiveKey(key) || key === "value" && secret) ? WITHHELD : mask(item, depth + 1)])) as T;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, item !== null && typeof item !== "boolean" && (isSensitiveKey(key) || key === "value" && secret) ? note : mask(item, note, depth + 1)])) as T;
 }

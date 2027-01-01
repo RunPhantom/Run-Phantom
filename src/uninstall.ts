@@ -59,6 +59,8 @@ class UsageError extends Error {}
 
 const INSTALLER_BLOCK_START = "# Added by Run Phantom installer";
 const INSTALLER_BLOCK_END = "# End Run Phantom installer";
+/** install.sh leaves this empty file beside a program that it put into a folder of the person's choice. */
+const INSTALLED_MARK = ".runphantom-installed";
 
 function parseArgs(argv: string[]): ParsedUninstallArgs {
   const out: ParsedUninstallArgs = {
@@ -494,7 +496,7 @@ function keptData(homeDir: string, wiped: boolean): string[] {
 
 const realPath = (file: string): string => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
 
-/** Deletes the running program only from the folders that the installer and the README use. A link there may lead to the program of a package manager, so only the link goes. */
+/** Deletes the running program only from the folders that the installer and the README use, or from beside the mark of the installer. A link there may lead to the program of a package manager, so only the link goes. */
 function removeBinary(
   execPath: string,
   homeDir: string,
@@ -504,7 +506,8 @@ function removeBinary(
   // From a source checkout, the running program is Bun. A build has the name of its platform, such as runphantom-bun-darwin-arm64.
   if (!/^runphantom/i.test(path.basename(execPath))) return;
   const name = /\.exe$/i.test(execPath) ? "runphantom.exe" : "runphantom";
-  const folders = new Map([[".runphantom", "bin"], [".local", "bin"]].map(parts => path.join(homeDir, ...parts)).reverse().map(folder => [realPath(folder), folder]));
+  const own = path.dirname(running), chosen = present(path.join(own, INSTALLED_MARK)) ? [own] : [];
+  const folders = new Map([...chosen, ...[[".local", "bin"], [".runphantom", "bin"]].map(parts => path.join(homeDir, ...parts))].map(folder => [realPath(folder), folder]));
   // Read before anything is deleted, because a link leads nowhere once its target is gone.
   const entries = [...folders.values()].map(folder => path.join(folder, name)).filter(present)
     .map(file => ({ file, link: fs.lstatSync(file).isSymbolicLink(), own: realPath(file) === running }));
@@ -513,6 +516,7 @@ function removeBinary(
   if (program) {
     removeFile(program.file, "Run Phantom binary", opts);
     removeFile(`${program.file}.prev`, "previous Run Phantom binary", opts);
+    if (opts.dryRun || !present(program.file)) removeFile(path.join(own, INSTALLED_MARK), "mark of the installer", opts);
   } else opts.warnings.push(`kept the program ${running}, because it is not in a folder that Run Phantom installs to. Delete that file to remove it`);
   for (const { file } of entries.filter(entry => !entry.own)) opts.warnings.push(`kept ${file}, because it is not the program that runs now. Delete that file to remove it`);
 }

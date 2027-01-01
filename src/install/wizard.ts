@@ -8,6 +8,7 @@ import {
 } from "@clack/prompts";
 import type { Readable, Writable } from "node:stream";
 import { installedAgents } from "./detect";
+import { style } from "../terminal-style";
 import { IS_PACKAGED_RUNTIME } from "../version";
 import { buildInstallPlan } from "./plan";
 import type {
@@ -37,12 +38,7 @@ function abort(opts: InstallWizardOptions): never {
   process.exit(130);
 }
 
-function cyan(text: string): string {
-  if (process.env.NO_COLOR) return text;
-  return `\x1b[36m${text}\x1b[0m`;
-}
-
-const setupCommand = cyan("runphantom setup");
+const setupCommand = style(36, "runphantom setup", process.stdout.isTTY);
 
 export async function runInstallWizard(
   opts: InstallWizardOptions,

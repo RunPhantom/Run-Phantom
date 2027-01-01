@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseOtlpRequest } from "../src/parse";
 import {
-  cliCommand, codingAgentGuides, curlSnippet, endpointForPort, envSnippet, exampleCommand, isConnectTab, openTelemetryEnv,
+  cliCommand, startCommand, projectCommand, codingAgentGuides, curlSnippet, endpointForPort, envSnippet, exampleCommand, isConnectTab, openTelemetryEnv,
   pythonSnippet, setupCommand, setupPrompt, typescriptSnippet, wrapCommand,
 } from "../app/src/components/connect/connect-snippets";
 import { TEST_RUN_NAME, buildTestTrace, sendTestTrace } from "../app/src/components/connect/test-span";
@@ -65,6 +65,7 @@ describe("connect commands", () => {
     expect(cliCommand({ port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }, "status")).toBe('bun --cwd="/opt/Run-Phantom" src/index.ts status');
     expect(cliCommand({ port: 5947, runtime: "source", folder: "C:\\Users\\a\\Run-Phantom" }, "status")).toBe('bun --cwd="C:\\Users\\a\\Run-Phantom" src/index.ts status');
     expect(cliCommand({ port: 5947, runtime: "binary" }, "setup --global")).toBe("runphantom setup --global");
+    expect(cliCommand({ port: 5947, runtime: "binary", program: "/opt/bin/runphantom" }, "connect --print=guide")).toBe("/opt/bin/runphantom connect --print=guide");
     expect(setupCommand({ port: 6540, runtime: "binary" })).toBe("RUNPHANTOM_PORT=6540 runphantom setup --global --cwd /path/to/your/project");
   });
 
@@ -74,6 +75,33 @@ describe("connect commands", () => {
       const child = Bun.spawn(["sh", "-c", command], { stdout: "pipe" });
       expect((await new Response(child.stdout).text()).split("\n")[0]).toBe(`--cwd=${folder}`);
     }
+  });
+
+  test("the start command for a terminal has the PowerShell form on Windows", () => {
+    const service = { endpoint: "", runtime: "source", folder: "C:\\my work\\Run-Phantom", windows: true } as const;
+    expect(startCommand({ ...service, port: 6503 })).toBe('$env:RUNPHANTOM_PORT=6503; bun --cwd="C:\\my work\\Run-Phantom" src/index.ts start');
+    expect(startCommand({ ...service, port: 5947 })).toBe('bun --cwd="C:\\my work\\Run-Phantom" src/index.ts start');
+    expect(startCommand({ endpoint: "", runtime: "binary", program: "/opt/bin/runphantom", port: 6503 })).toBe("RUNPHANTOM_PORT=6503 /opt/bin/runphantom start");
+  });
+
+  test("a command for the person's own project never changes the folder", () => {
+    const exec = (service: Parameters<typeof projectCommand>[0]) => projectCommand(service, "eval exec shop.json", "-- bun agent.ts");
+    expect(exec({ port: 5947, runtime: "source", folder: "/my work/Run-Phantom" })).toBe('"/my work/Run-Phantom/bin/runphantom-dev" eval exec shop.json -- bun agent.ts');
+    expect(exec({ port: 6540, runtime: "source", folder: "/opt/Run-Phantom" })).toBe('"/opt/Run-Phantom/bin/runphantom-dev" eval exec shop.json --url http://127.0.0.1:6540 -- bun agent.ts');
+    expect(exec({ port: 5947, runtime: "source", folder: "C:\\my work\\Run-Phantom" })).toBe('bun "C:\\my work\\Run-Phantom\\src\\index.ts" eval exec shop.json -- bun agent.ts');
+    expect(exec({ port: 5947, runtime: "binary" })).toBe("runphantom eval exec shop.json -- bun agent.ts");
+    expect(exec({ port: 6540, runtime: "binary", program: "/opt/bin/runphantom" })).toBe("/opt/bin/runphantom eval exec shop.json --url http://127.0.0.1:6540 -- bun agent.ts");
+    expect(exec({ port: null, runtime: "source" })).toBe('"/path/to/Run-Phantom/bin/runphantom-dev" eval exec shop.json --url http://127.0.0.1:<port> -- bun agent.ts');
+  });
+
+  test.skipIf(!posix)("the shell starts the file of a folder with spaces and quotes, and stays in the project", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "it's a \"$HOME\" folder ")), project = path.join(root, "my project");
+    try {
+      mkdirSync(path.join(root, "bin")); mkdirSync(project);
+      writeFileSync(path.join(root, "bin", "runphantom-dev"), '#!/bin/sh\npwd -P\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+      const child = Bun.spawn(["sh", "-c", projectCommand({ port: 5947, runtime: "source", folder: root }, "eval exec shop.json", "-- bun agent.ts")], { cwd: project, stdout: "pipe" });
+      expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual([realpathSync(project), "eval", "exec", "shop.json", "--", "bun", "agent.ts"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   test("an unknown port stays a visible placeholder instead of falling back to 5947", () => {
@@ -312,5 +340,7 @@ describe("local service", () => {
       .toEqual({ port: 6540, endpoint: "http://127.0.0.1:6540/v1/traces", runtime: "binary" });
     expect((await readLocalService(fake({ ok: true, service: "runphantom", port: 5947 }))).runtime).toBe("source");
     expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "source", folder: "/opt/Run-Phantom" }))).folder).toBe("/opt/Run-Phantom");
+    expect((await readLocalService(fake({ service: "runphantom", port: 5947, runtime: "binary", program: "/opt/bin/runphantom" }))).program).toBe("/opt/bin/runphantom");
+    expect(await readLocalService(fake({ service: "runphantom", port: 5947, windows: true, ownDatabase: true }))).toMatchObject({ windows: true, ownDatabase: true });
   });
 });

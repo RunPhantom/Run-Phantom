@@ -196,6 +196,7 @@ from a captured run** in a new conversation.
 | Saved results | 200 or 32 MiB. The oldest finished one is removed first |
 
 One conversation is played at a time. Deleting a conversation removes its
-revisions and transcripts. Clearing the workspace removes all of them. The IDs
+revisions and transcripts. **Delete all runs** in Settings keeps conversations
+with their transcripts. `runphantom reset` erases everything. After a deletion the IDs
 of earlier requests stay, so that a repeated request cannot send anything again.
 Captured runs follow the normal retention rules.

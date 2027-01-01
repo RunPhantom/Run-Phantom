@@ -3,10 +3,11 @@ import { lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { PROGRAM } from "../source-paths";
+import { IS_PACKAGED_RUNTIME } from "../version";
 import { CodingHookStore } from "./store";
 
 export type OwnerLeaseNamespace = "coding-hooks" | "prompt-comparisons";
-const OCCUPIED_MESSAGE = `occupied: another Run Phantom process is already using this database. Press Ctrl-C where \`bun run dev\` or \`serve\` runs, stop a background one with \`${PROGRAM} stop\`, or set RUNPHANTOM_DB_PATH to a different file.`;
+const OCCUPIED_MESSAGE = `occupied: another Run Phantom process is already using this database. Press Ctrl-C where ${IS_PACKAGED_RUNTIME ? "`runphantom serve`" : "`bun run dev` or `serve`"} runs, stop a background one with \`${PROGRAM} stop\`, or set RUNPHANTOM_DB_PATH to a different file.`;
 export class CodingHookOwnerRefusal extends Error { constructor(readonly reason: "invalid_owner_path" | "occupied" | "deadline" | "aborted" | "unavailable") { super(reason === "occupied" ? OCCUPIED_MESSAGE : reason); } }
 export interface CodingHookOwnerLease { readonly databasePath: string; readonly lockPath: string; readonly birth: string; isActive(options?: { checkDatabase: true }): boolean; release(): Promise<void>; }
 

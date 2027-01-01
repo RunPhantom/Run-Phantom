@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { FIXTURE_PRIMARY_RUN_ID, seedRunPhantomFixtures } from "./helpers";
@@ -82,10 +83,43 @@ async function expectOffline(page: Page) {
   await page.clock.runFor(200);
   await expect(offlineDialog(page)).toBeVisible();
   await page.clock.runFor(50);
-  await expect(offlineDialog(page)).toBeFocused();
+  const command = offlineDialog(page).getByLabel("Command to start Run Phantom", { exact: true });
+  await expect(command).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(offlineDialog(page)).toBeFocused();
+  await expect(offlineDialog(page).getByRole("button", { name: "Copy start command" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(command).toBeFocused();
 }
+
+test("the offline dialog copies the command that starts this installation", async ({ page, context, runPhantom }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await holdDaemonHandshake(page);
+  await page.goto(runPhantom.url);
+  await expectSocketCount(page, 1);
+  await socketAction(page, 0, "open");
+  await page.clock.runFor(200);
+  await page.route("**/health", route => route.abort());
+  await socketAction(page, 0, "disconnect");
+  await expectOffline(page);
+  const port = process.platform === "win32" ? `$env:RUNPHANTOM_PORT=${runPhantom.port};` : `RUNPHANTOM_PORT=${runPhantom.port}`;
+  const start = `${port} bun --cwd="${path.resolve(import.meta.dirname, "../..")}" src/index.ts start`;
+  await expect(offlineDialog(page)).toContainText(start);
+  await expect(offlineDialog(page)).toContainText("Set RUNPHANTOM_DB_PATH as before, or you will see an empty Run Phantom.");
+  await offlineDialog(page).getByRole("button", { name: "Copy start command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(start);
+});
+
+test("without an earlier answer the offline dialog names no command", async ({ page, runPhantom }) => {
+  await page.route("**/health", route => route.abort());
+  await holdDaemonHandshake(page);
+  await page.goto(runPhantom.url);
+  await expectSocketCount(page, 1);
+  await socketAction(page, 0, "fail");
+  await page.clock.runFor(200);
+  await expect(offlineDialog(page)).toContainText("Start Run Phantom again the way you started it.");
+  await expect(offlineDialog(page).getByRole("button")).toHaveCount(0);
+  await expect(offlineDialog(page)).toBeFocused();
+});
 
 test("delayed healthy startup preserves skip focus and entered pairing origin", async ({ page, runPhantom }) => {
   await holdDaemonHandshake(page);

@@ -6,7 +6,7 @@ import { withholdAgentDefinitionCapture } from "./agent-definitions";
 import { guardSpanForExport } from "./guard-evidence";
 import { parseJsonEvidence } from "./evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "./json-keys";
-import { stepDurationMs } from "./step-time";
+import { byStartSql, stepDurationMs } from "./step-time";
 
 export const TRACE_FORMAT = "runphantom-trace/v1";
 export const TRACE_EVIDENCE_FORMAT = "runphantom-trace/v2";
@@ -145,7 +145,7 @@ function retainedTrace(runId: string, publicProjection: boolean): ExportedTrace 
     const run = client.prepare(`SELECT ${RUN_COLUMNS.join(", ")} FROM runs WHERE id = ?`).get(runId) as Row;
     const withEvidence = Boolean(client.prepare("SELECT 1 FROM spans WHERE run_id = ? AND otlp_evidence IS NOT NULL LIMIT 1").get(runId));
     const spanColumns = withEvidence ? SPAN_EVIDENCE_COLUMNS : SPAN_COLUMNS;
-    const spans = (client.prepare(`SELECT ${spanColumns.join(", ")} FROM spans WHERE run_id = ? ORDER BY start_time_ms, id`).all(runId) as Row[])
+    const spans = (client.prepare(`SELECT ${spanColumns.join(", ")} FROM spans WHERE run_id = ? ORDER BY ${byStartSql()}, id`).all(runId) as Row[])
       .map(withKnownDuration);
     const trace: PortableTrace = {
       format: withEvidence ? TRACE_EVIDENCE_FORMAT : TRACE_FORMAT,

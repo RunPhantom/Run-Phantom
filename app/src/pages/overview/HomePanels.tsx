@@ -14,6 +14,7 @@ import type { FailureGroup, FailureReport } from "../../../../src/evaluations/pr
 import { readableName } from "../../components/evaluations/live-model";
 import { groupReason, nothingOpen, openGroups } from "./failure-groups";
 import { WINDOW_COPY, bucketTitle, formatRate, formatTokens, runsLink, sumKnown } from "./home-model";
+import { fullTime } from "../../utils/dates";
 
 export function Panel({ id, title, meta, children, className, footer }: {
   id: string;
@@ -385,7 +386,7 @@ function ActivityLine({ id, href, status, statusLabel, tone, live, name, label, 
             <span className={tone === "danger" ? "text-rp-danger" : tone === "warning" ? "text-rp-warning" : live ? "text-rp-success" : undefined}>{statusLabel}</span>
             {parts.length ? ` · ${parts.join(" · ")}` : ""}
           </span>
-          <span className="font-mono text-12 text-rp-ink-subtle" title={new Date(at).toLocaleString()}>{ago(at)}</span>
+          <span className="font-mono text-12 text-rp-ink-subtle" title={fullTime(at)}>{ago(at)}</span>
         </span>
       </Link>
     </li>

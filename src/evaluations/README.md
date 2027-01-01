@@ -26,8 +26,7 @@ the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
 notes separate. They stay while you move between the Evaluations tabs, until
 you leave Evaluations or reload the page. They also stay in place while the
-daemon is briefly unavailable. Clearing the workspace erases them, even if this
-page was disconnected when it happened.
+daemon is briefly unavailable.
 After rating a case with one model rubric, expand **Compare model scores
 with human ratings**. A false pass means the model passed a case that a
 person failed. A false failure means the reverse. Each preview groups
@@ -159,20 +158,25 @@ Unknown usage is displayed as **Unavailable**. Cache and reasoning details are n
 
 ## Tool policies
 
-Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
-For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
-`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
-will hide duplicates. Leave the argument blank to limit the tool across the whole run.
-A maximum permits zero calls. Pair with **Required** if at least one must occur.
+Choose **A tool is called at most a number of times** to count one named tool, including
+attempts that returned errors. For instance, set the tool to `refund`, **At most** to `1`,
+and **With the same (optional)** to `refundRequest.id`. Use a stable string shared by
+retries. A different ID on every attempt will hide duplicates. Leave it empty to count
+every call to that tool in the run. This check also passes with zero calls. Add
+**A tool is called** if at least one must occur.
 
 A missing, redacted or non-string grouping value makes the check inconclusive unless a
 known group already exceeds the limit. The group values stay out of check results.
 This checks captured attempts. Confirm durable writes separately with a server receipt.
 
-**Exact order and counts** requires the entire named sequence without extra calls.
-Overlapping intervals cannot establish exact order. **Same calls in any order** allows
-parallel calls and preserves repeated names. **Allowed tools only** permits any number of
-calls from a closed list. Existing ordered subsequences still allow extra calls.
+For a list of tools, add **A tool is called** and pick a **Condition**:
+
+- **are the exact calls, in order** requires the entire named sequence without extra
+  calls. Steps that overlap in time cannot establish an exact order.
+- **are the exact calls, in any order** allows parallel calls and preserves repeated names.
+- **are the only tools that may be called** permits any number of calls from a closed list.
+- **are called in this order** still allows extra calls.
+
 Older installations may reject datasets containing these newer rules.
 
 Tool names must fit in 128 UTF-8 bytes on a single line with no leading or
@@ -196,7 +200,7 @@ Saving a dataset edit appends a new revision; concurrent edits use an expected-v
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
 Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
-attempt limits use `toolcount:2`, tool-call budgets use `toolbudget:1`, and
+attempt limits use `toolcount:2`, or `toolcount:3` for each value of an argument, tool-call budgets use `toolbudget:1`, and
 JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
 error checks retain `code:2`. Tool paths, limits, values and answer shapes use
 `calls:2`, `limit:2`, `value:2` and `shape:2`. A text that must not appear uses `forbidden:1`, or
@@ -208,7 +212,7 @@ nothing in a list before. Other tool paths stay on `calls:2`. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
 The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,
-`toolargs:2`, `toolcount:1`, `trajectory:1`, `calls:1`, `limit:1`, `value:1` and
+`toolargs:2`, `toolcount:1`, `toolcount:2`, `trajectory:1`, `calls:1`, `limit:1`, `value:1` and
 `shape:1` results. A regrade does not certify older tool evidence: a run saved before
 Run Phantom looked for a model call keeps its recorded failures, and any check that
 needs an absent tool asks for a new run. Comparisons and repeated trials require the same
@@ -247,7 +251,7 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 
 `eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` or `baseline=approved` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
 
-From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed and inconclusive outcomes return 1; an unfinished or interrupted experiment, operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
+`runphantom eval check --experiment ID --format junit --output results.junit.xml`, or `bun scripts/check-evaluation.ts` with the same options in the repository, writes a new report file and returns 0 only for a complete passing experiment. Failed and inconclusive outcomes return 1; an unfinished or interrupted experiment, operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
 

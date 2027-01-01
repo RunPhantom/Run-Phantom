@@ -37,6 +37,8 @@ export default defineConfig(
       ".isolated/**",
       ".claude/**",
       "examples/**",
+      // The setups of the other tools as they ran in the comparison. They stay unchanged.
+      "benchmarks/support-agents/setups/**",
       "src/**/*.d.ts",
       // Unmodified upstream bundle; integrity and native behavior are verified separately.
       "src/verification/vendor/axe-core-4.11.0/axe.min.js",

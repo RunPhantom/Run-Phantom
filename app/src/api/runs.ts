@@ -168,8 +168,8 @@ export async function renameRun(runId: string, name: string): Promise<void> {
   await apiJson(`/api/runs/${encodeURIComponent(runId)}`, jsonInit("PATCH", { name }));
 }
 
-export async function clearRuns(): Promise<void> {
-  await apiJson("/api/clear", jsonInit("POST"));
+export async function deleteAllRuns(): Promise<void> {
+  await apiJson("/api/runs", jsonInit("DELETE"));
 }
 
 export function normalizeRunDetail(detail: RunDetailData): NormalizedRunDetailData {

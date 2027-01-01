@@ -12,6 +12,8 @@ runphantom replay register --cwd=/path/to/agent-project
 
 A run must also say which agent made it. Set the attribute `runphantom.event.name` on the first span of each run, with the name that the agent has in `.runphantom/agents.yaml`. The OpenTelemetry attribute `gen_ai.agent.name` is not used for this, because one run can hold several agents. A run that was recorded without the name cannot be checked this way, so record the failure again.
 
+Each new run must carry the `replayRunId` that your server received, in the attribute `runphantom.replay.run_id`. Your server gets the address for its trace in `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Without the ID or the trace, the answer is **Could not check**.
+
 ## Check it
 
 1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. The button also appears on a run that completed with a tool error.
@@ -40,7 +42,7 @@ It asks first, or needs `--allow-side-effects`. It exits with 0 only when every 
 - It leaves out the recorded system prompt, system messages and model options. The agent must use its own when they are absent. Otherwise a changed prompt would never be tested.
 - It uses the code on disk. A process keeps the code that it loaded, so Run Phantom stops the agent that it started earlier and starts it again before each check. This also ends any other run that this agent is working on.
 - Run Phantom waits up to a minute for an agent that is still starting.
-- It never stops an agent that you started yourself. When the project names a command for that agent, the check does not start. It asks you to stop your own process first, so that Run Phantom can start the agent. An agent that is known only by its address is used as it is, and the answer says that its code may be older.
+- It never stops an agent that you started yourself. When the project of that agent is registered, the check does not start. It asks you to stop your own process first, so that Run Phantom can start the agent. An agent that is not registered but already running is used as it is, and the answer says that its code may be older.
 - Runs go one after another. It stops when a run leaves no trace, when the agent runs out of time, or when a file is written, even if the edit is taken back. A file that the agent writes itself belongs in `.gitignore`.
 - A run that the agent did not finish can prove a failure but never a pass, because it may have stopped before the mistake. The same holds for a run whose trace ends in an error, whose last model call failed, whose reply was cut off or is empty, whatever the agent answered.
 - A run that existed before the call, or that shares its ID with a second trace, does not count.

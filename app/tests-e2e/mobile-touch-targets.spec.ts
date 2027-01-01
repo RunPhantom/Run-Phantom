@@ -55,7 +55,7 @@ for (const width of [390, 768]) {
       await page.keyboard.press("Escape");
     }
 
-    const edit = page.getByRole("button", { name: "Edit message and replay run" }).first(), message = page.locator("pre").filter({ hasText: "Apple's M5 chip" }).first();
+    const edit = page.getByRole("button", { name: "Edit message and replay run" }).first(), message = page.locator("pre").filter({ hasText: "Norrland E3 cargo bike" }).first();
     await expectTouchSized(page, "Edit message", edit);
     const [editBox, messageBox] = [(await edit.boundingBox())!, (await message.boundingBox())!];
     expect(editBox.y, "the edit button does not cover the message").toBeGreaterThanOrEqual(messageBox.y + messageBox.height);

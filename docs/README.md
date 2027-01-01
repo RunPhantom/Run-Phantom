@@ -18,6 +18,7 @@ New here? Start with [a first result in five minutes](../README.md#a-first-resul
 | Guide | Use it to |
 | --- | --- |
 | [Evaluation checks](evaluation-checks.md) | Turn a run into a case and choose what must be true. |
+| [How good are the checks?](comparison.md) | See a comparison with six other tools, with its limits and all of its data. |
 | [Model judges](evaluation-judges.md) | Let a model decide what code cannot, with a cost limit. |
 | [Run and compare](dataset-runs.md) | Grade a dataset, repeat cases, import cases and keep them in your repository. |
 | [Run cases with your own command](run-your-own-command.md) | Start any agent once per case from a terminal or CI. |

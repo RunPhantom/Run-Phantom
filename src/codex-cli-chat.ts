@@ -2,9 +2,11 @@ import { spawn, type ChildProcessByStdio } from "child_process";
 import type { Readable } from "stream";
 import {
   agentAnnotationSource,
+  bypassesChecks,
   defaultAgentLoadout,
   resolveRunPhantomMcpCommand,
   runPhantomSidepanelPrompt,
+  RUN_PHANTOM_MCP_TOOLS,
   type AgentCliChatHandlers,
   type AgentCliChatInput,
   type AgentCliChatResult,
@@ -49,17 +51,29 @@ export function buildCodexArgs(input: CodexCliChatInput): string[] {
     "-c",
     `mcp_servers.runphantom.env={${runPhantomEnv.join(",")}}`,
   ];
-  if (process.env.RUNPHANTOM_CODEX_BYPASS_PERMISSIONS !== "0") {
-    commonArgs.unshift("--dangerously-bypass-approvals-and-sandbox");
+  const checksOn = !bypassesChecks("codex", input.allowChanges === true);
+  if (checksOn) {
+    commonArgs.push(
+      "--sandbox",
+      process.env.RUNPHANTOM_CODEX_SANDBOX || "read-only",
+      // `codex exec` ignores -a (read in the source of 0.180.0), and a resumed session keeps its old policy without this.
+      "-c",
+      `approval_policy=${JSON.stringify(process.env.RUNPHANTOM_CODEX_APPROVAL_POLICY || "never")}`,
+      // Without it, approval policy "never" refuses every Run Phantom tool that is not marked read-only.
+      "-c",
+      `mcp_servers.runphantom.default_tools_approval_mode="approve"`,
+      "-c",
+      `mcp_servers.runphantom.enabled_tools=${JSON.stringify(RUN_PHANTOM_MCP_TOOLS.withChecks)}`,
+    );
   } else {
-    commonArgs.unshift("-a", process.env.RUNPHANTOM_CODEX_APPROVAL_POLICY ?? "never");
-    const sandbox = process.env.RUNPHANTOM_CODEX_SANDBOX;
-    if (sandbox) commonArgs.push("--sandbox", sandbox);
+    commonArgs.unshift("--dangerously-bypass-approvals-and-sandbox");
   }
 
+  // Codex refuses a folder outside Git unless it is told otherwise; the bypass flag includes that.
+  const execArgs = checksOn ? ["--json", "--skip-git-repo-check"] : ["--json"];
   const commandArgs = input.resumeSessionId
-    ? ["exec", "resume", "--json", input.resumeSessionId]
-    : ["exec", "--json"];
+    ? ["exec", "resume", ...execArgs, input.resumeSessionId]
+    : ["exec", ...execArgs];
 
   return [
     ...commonArgs,
@@ -72,6 +86,7 @@ function directReplySystemPrompt(input: CodexCliChatInput): string {
   return runPhantomSidepanelPrompt({
     provider: "codex",
     localMcpName: "runphantom",
+    allowChanges: input.allowChanges,
     runId: input.runId,
   });
 }

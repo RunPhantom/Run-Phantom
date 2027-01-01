@@ -8,6 +8,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog";
 import { Select } from "../ui/input";
+import { fullTime } from "../../utils/dates";
 
 const phase = { response: "Response", acceptance: "Acceptance", final: "Final state" };
 const label = { pass: "Contract matched", fail: "Contract failed", inconclusive: "Unconfirmed" };
@@ -28,7 +29,7 @@ function EvidenceRow({ check, capturedAt, reportsUrl }: { check: RunOutcomeCheck
     {check.conflicting && <p className="text-13 font-medium text-rp-warning">Another report for this operation contradicts this result.</p>}
     {check.status !== "pass" && <p className="text-13 leading-relaxed text-rp-ink-muted">{check.reason}</p>}
     <div className="text-xs leading-relaxed text-rp-ink-muted">
-      <p>{check.origin} · {new Date(check.createdAt).toLocaleString()}</p>
+      <p>{check.origin} · {fullTime(check.createdAt)}</p>
       {capturedAt !== undefined && check.createdAt > capturedAt && <p>Checked after the experiment snapshot.</p>}
     </div>
     <Button asChild size="sm" variant="outline" className={touch}>

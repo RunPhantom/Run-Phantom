@@ -96,7 +96,7 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
     await pane.getByRole("list", { name: "Compared cases" }).getByRole("button").focus();
     const evidence = pane.getByRole("group", { name: "Case evidence" });
     for (const stop of [
-      evidence.getByRole("link", { name: "Open submit_order", exact: true }),
+      evidence.getByRole("link", { name: "Open submit_order (step 2)", exact: true }),
       review.getByRole("link", { name: "Baseline step 2, submit_order" }),
     ]) {
       await page.keyboard.press("Tab");

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { and, asc, count, desc, eq, gte, inArray, isNull, like, ne, or, sql as drizzleSql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, like, ne, or, sql as drizzleSql, type SQL } from "drizzle-orm";
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import path from "path";
 import os from "os";
@@ -23,7 +23,7 @@ import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
 import { databaseInUse } from "./daemon-process";
 import { matchPattern, PatternError } from "./pattern-matcher";
-import { recordedEndSql, runDurationMs, stepDurationMs, stepDurationSql, type StepTimes } from "./step-time";
+import { byStartSql, recordedEndSql, runDurationMs, stepDurationMs, stepDurationSql, type StepTimes } from "./step-time";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -747,6 +747,22 @@ export function deleteRun(runId: string) {
   });
 }
 
+/** What `deleteRun` does, for every run. Datasets, experiments, conversations and live checks stay, as they do there. */
+export function deleteAllRuns(): void {
+  const db = getDrizzleDb(), client = db.$client;
+  db.transaction((tx) => {
+    const checks = activeLocalEvidenceAttachmentIds(client, "check");
+    const ofRuns = tx.select({ id: schema.verification_reports.id }).from(schema.verification_reports).where(isNotNull(schema.verification_reports.run_id)).all();
+    if (activeLocalEvidenceAttachmentIds(client, "run").size || activeLocalEvidenceAttachmentIds(client, "inspection").size || ofRuns.some(check => checks.has(check.id))) throw new EvidenceError("Run deletion is blocked by an active evidence import; cancel it first", 409);
+    tx.delete(schema.spans).run();
+    tx.delete(schema.live_events).run();
+    tx.delete(schema.annotations).run();
+    // The triggers on runs do this too, but they search every record again for each deleted run.
+    client.run("UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL WHERE status<>'running'");
+    tx.delete(schema.runs).run();
+  });
+}
+
 /**
  * Moves a placeholder run's annotations onto the run that replaced it.
  *
@@ -997,7 +1013,7 @@ export function getRunWithSpans(runId: string) {
     .select()
     .from(schema.spans)
     .where(eq(schema.spans.run_id, runId))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .all() as Array<{
     id: string;
     parent_span_id: string | null;
@@ -1591,7 +1607,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
            SUBSTR(COALESCE(output_payload, ''), 1, ?) AS output_head,
            LENGTH(COALESCE(output_payload, '')) AS output_chars
     FROM spans WHERE run_id = ?
-    ORDER BY start_time_ms ASC
+    ORDER BY ${byStartSql()}
   `).all(cap + 1, cap + 1, runId) as any[];
 
   // Build a single id→span index reused for depth + child_count + sub-agents,
@@ -1740,7 +1756,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
     })
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, runId), eq(schema.spans.status, "ERROR")))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .limit(50)
     .all();
 
@@ -1851,11 +1867,11 @@ export function listSpansFiltered(runId: string, opts: ListSpansOpts = {}): Span
   // bubble up as `no such column: undefined` and the REST handler would
   // surface as a 500.
   const orderBy = (({
-    start_asc: "start_time_ms ASC",
-    start_desc: "start_time_ms DESC",
+    start_asc: byStartSql(),
+    start_desc: byStartSql("spans", "DESC"),
     duration_desc: `${stepDurationSql()} DESC`,
     tokens_desc: "(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) DESC",
-  }) as Record<string, string>)[opts.sort ?? "start_asc"] ?? "start_time_ms ASC";
+  }) as Record<string, string>)[opts.sort ?? "start_asc"] ?? byStartSql();
 
   const sql = `
     SELECT id, parent_span_id, name, span_type, status,
@@ -2126,7 +2142,7 @@ function* searchTexts(runId: string, opts: SearchRunOpts, literal: string, limit
       // The admitted typed companion and requested scopes use this same row
       // population; no raw parallel fetch or prefix can authorize projection.
       return rawQuery(`SELECT ${fields.join(", ")}${scopes.has("span_attributes") ? `, ${receipt} AS otlp_evidence` : ""}
-        FROM spans WHERE ${where} ORDER BY start_time_ms ASC`).all(...spanParams) as any[];
+        FROM spans WHERE ${where} ORDER BY ${byStartSql()}`).all(...spanParams) as any[];
     });
 
     for (const r of rows) {
@@ -2225,7 +2241,7 @@ export function getSpanContext(
     .select()
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, target.run_id), siblingParentFilter))
-    .orderBy(asc(schema.spans.start_time_ms))
+    .orderBy(drizzleSql.raw(byStartSql()))
     .all() as any[];
 
   const idx = siblings.findIndex((s) => s.id === spanId);

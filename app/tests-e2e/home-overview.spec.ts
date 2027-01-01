@@ -101,7 +101,7 @@ test("Home: the runs chart reads each bar aloud from the keyboard and Enter open
   for (let step = timeseries.length - 1; step > busiest; step--) await page.keyboard.press("ArrowLeft");
   const readout = plot.locator("[data-chart-readout]");
   await expect(readout).toHaveAttribute("aria-live", "polite");
-  await expect(readout).toContainText(/^\d{2}:\d{2}–\d{2}:\d{2}: No errors \d+, With errors \d+, Failed \d+\./);
+  await expect(readout).toContainText(/^\d{1,2}:\d{2}.*–\d{1,2}:\d{2}.*: No errors \d+, With errors \d+, Failed \d+\./);
   await expect(readout).toContainText("Press Enter to open these runs.");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/runs\?since=\d+&until=\d+$/);

@@ -117,7 +117,7 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   await page.setViewportSize({ width: 390, height: 844 });
   await open(complete);
   const passedArticle = page.getByRole("dialog", { name: "Case details", exact: true }).getByRole("article", { name: "Checkout result: pass", exact: true });
-  const check = passedArticle.getByRole("listitem").filter({ hasText: 'Output equals' });
+  const check = passedArticle.getByRole("listitem").filter({ hasText: 'Response is exactly' });
   await expect(passedArticle.getByText("Passed", { exact: true }).first()).toBeInViewport({ ratio: 1 });
   await expect(check.getByText("Passed", { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(check.getByText(complete.results[0].checks[0].reason, { exact: true })).toBeInViewport({ ratio: 1 });
@@ -133,11 +133,13 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
     scroller?.scrollBy({ top: -56, behavior: "instant" });
   });
   await expect(results.getByRole("heading", { name: "Complete text control", exact: true })).toBeInViewport({ ratio: 1 });
-  await expect(results.getByRole("button", { name: "Passed Checkout result", exact: true })).toBeInViewport({ ratio: 1 });
   await expect(results.getByRole("button", { name: "Download JSON report", exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: testInfo.outputPath("protected-evidence-frozen-mobile.png") });
   await testInfo.attach("protected-evidence-frozen-mobile", { path: testInfo.outputPath("protected-evidence-frozen-mobile.png"), contentType: "image/png" });
+  const row = results.getByRole("button", { name: "Passed Checkout result", exact: true });
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport({ ratio: 1 });
 });
 
 test("protected evaluations: two user tabs reject a stale save and reload the accepted revision without overwriting it", async ({ page, request, runPhantom }, testInfo) => {

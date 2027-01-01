@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
 import { LocalAgentSetupCTA } from "../components/LocalAgentSetupCTA";
 import { SecretInput } from "../components/SecretInput";
+import { AgentAccessSwitch } from "../components/AgentAccessSwitch";
 import { LocalAgentSection } from "../components/settings/LocalAgentSection";
 import { ModelJudgeSection } from "../components/settings/ModelJudgeSection";
 import {
@@ -25,7 +26,7 @@ import {
   type SecretStatuses,
 } from "../api/secrets";
 import { downloadDatabaseBackup, getDataSummary, type DataSummary } from "../api/data";
-import { clearRuns } from "../api/runs";
+import { deleteAllRuns } from "../api/runs";
 import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/badge";
@@ -40,6 +41,7 @@ import "./settings.css";
 import { fetchPrices, modelPricingConsentEnabled, setModelPricingConsent } from "../utils/costs";
 import { LIST_PRICES, PRICE_TABLE_AS_OF } from "../../../src/pricing/list-prices";
 import { PROVIDER_CHECK_COOLDOWN_MS, type ProviderCheckResult } from "../../../src/provider-connection-protocol";
+import { clockWithSeconds } from "../utils/dates";
 
 type Tab = "agents" | "keys" | "debug";
 
@@ -55,7 +57,7 @@ const TAB_HASH: Record<Tab, string> = { keys: "#keys", agents: "#agents", debug:
 function hashTab(hash: string): Tab | null {
   if (hash === "#pricing" || hash === "#providers" || hash === TAB_HASH.keys) return "keys";
   if (hash === "#data" || hash === TAB_HASH.debug) return "debug";
-  if (hash === "#local-agent" || hash === TAB_HASH.agents) return "agents";
+  if (hash === "#local-agent" || hash === "#chat-agent" || hash === TAB_HASH.agents) return "agents";
   return null;
 }
 
@@ -112,6 +114,8 @@ export function SettingsPage() {
     debug: null,
   });
 
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [tab]);
   useEffect(() => {
     if (!hashTab(location.hash)) return;
     const frame = requestAnimationFrame(() => document.getElementById(`settings-${location.hash.slice(1)}`)?.scrollIntoView({ block: "start" }));
@@ -119,7 +123,7 @@ export function SettingsPage() {
   }, [location.hash]);
 
   const sectionMap: Record<Tab, () => ReactNode> = {
-    agents: () => <><AgentEndpointsSection /><LocalAgentSection /></>,
+    agents: () => <><AgentEndpointsSection /><LocalAgentSection /><ChatAgentSection /></>,
     keys: () => <><KeysSection /><ModelJudgeSection /></>,
     debug: () => <DataAndDebugSection />,
   };
@@ -197,7 +201,7 @@ export function SettingsPage() {
         </nav>
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
+      <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto rp-page">
         <div className="w-full max-w-4xl pb-16">
           <SectionBlock
             key={tab}
@@ -466,7 +470,7 @@ function ConnectionCheck({ label, configured, state, onCheck }: { label: string;
               <span className="min-w-0 break-words">
                 <span className="text-rp-ink">{result.message}</span>
                 {result.latencyMs !== null && <span className="ml-1.5 font-mono text-rp-ink-muted">{result.latencyMs} ms</span>}
-                <span className="ml-1.5 text-rp-ink-muted">· checked {new Date(result.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
+                <span className="ml-1.5 text-rp-ink-muted">· checked {clockWithSeconds(result.checkedAt)}{result.reusedUntil ? " (repeat checks within a few seconds reuse this answer)" : ""}</span>
                 {result.providerMessage && <span className="mt-0.5 block text-rp-ink-muted">{label} said: {result.providerMessage}</span>}
               </span>
             </span>
@@ -604,6 +608,7 @@ function KeysSection() {
                 description={provider.usage}
                 value={drafts[provider.key]}
                 saved={configured}
+                unknown={statuses ? undefined : statusError ? "Unknown" : "Checking…"}
                 sourceIsEnv={configured && status?.source === "env" ? true : fromEnv}
                 envVar={status?.env_var}
                 hint={hints?.[provider.key] ?? null}
@@ -639,7 +644,7 @@ function KeysSection() {
         <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
         <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
           <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
-          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
+          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs and the files of the project. If you allow it under Agent endpoints, they can also change files, run commands and replay runs.</li>
           <li>When a coding agent asks Run Phantom about a run, content of that run goes to OpenAI or Anthropic, even if the run used a local or another server. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
           <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
           <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
@@ -702,6 +707,21 @@ function formatBytes(bytes: number): string {
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+const KEPT_COPIES = <>Datasets, experiments, conversations and saved runs can hold copies of text from your runs. Those copies stay. To erase everything, run <code className="font-mono text-12 text-rp-ink">runphantom reset</code> in your terminal.</>;
+
+function ChatAgentSection() {
+  return (
+    <section id="settings-chat-agent" aria-labelledby="settings-chat-agent-heading" className="scroll-mt-6 border-t border-rp-line pt-6">
+      <h3 id="settings-chat-agent-heading" className="rp-subsection-title">Chat beside each page</h3>
+      <p className="settings-description mt-2">Claude Code and Codex can read your runs and the files of the project, and leave notes on runs. To let them do more, such as change files or replay a run, turn on the switch. A change counts from your next message.</p>
+      <div className="mt-3 space-y-3">
+        <AgentAccessSwitch provider="claude" />
+        <AgentAccessSwitch provider="codex" />
+      </div>
+    </section>
+  );
+}
+
 function DataAndDebugSection() {
   const queryClient = useQueryClient();
   const [summary, setSummary] = useState<DataSummary | null>(null);
@@ -733,6 +753,7 @@ function DataAndDebugSection() {
   }, [load]);
 
   useRunPhantomEvent("clear", load);
+  useRunPhantomEvent("runs_deleted", load);
 
   const resetChatOnboarding = useCallback(() => {
     try {
@@ -756,10 +777,10 @@ function DataAndDebugSection() {
   };
 
   const deleteAll = async () => {
-    await clearRuns();
+    await deleteAllRuns();
     await queryClient.invalidateQueries();
     window.dispatchEvent(new CustomEvent("runphantom:run-removed", { detail: { runIds: [] } }));
-    setNotice("Deleted all runs and their results. Saved runs and settings were kept.");
+    setNotice("Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept, with the text that they copied from runs.");
     await load();
   };
 
@@ -818,7 +839,8 @@ function DataAndDebugSection() {
           <div className="flex flex-col justify-between gap-3 rounded-lg border border-rp-danger-border bg-rp-surface p-4">
             <div>
               <p className="text-[14px] font-medium text-rp-ink">Delete all runs</p>
-              <p className="mt-1 text-[13px] leading-5 text-rp-ink-muted">Removes every captured run with its steps, notes, test sets, review queues and verification reports. Saved runs, prompts, keys and settings stay.</p>
+              <p className="mt-1 text-[13px] leading-5 text-rp-ink-muted">Removes every captured run with its steps, notes, review queue items and verification reports. Datasets, experiments, conversations, live checks, saved runs, prompts, keys and settings stay.</p>
+              <p className="mt-2 text-[13px] leading-5 text-rp-ink-muted">{KEPT_COPIES}</p>
             </div>
             <Button ref={deleteButton} type="button" variant="destructive-outline" className="self-start" disabled={!summary || summary.runs === 0} title={summary?.runs === 0 ? "There are no runs to delete" : undefined} onClick={() => { void load(); setConfirmOpen(true); }}>
               <Trash2 aria-hidden="true" />Delete all runs…
@@ -837,9 +859,10 @@ function DataAndDebugSection() {
           returnFocus={() => noticeRef.current ?? deleteButton.current}
         >
           <ul className="mt-4 space-y-1 rounded-sm border border-rp-line bg-rp-canvas p-3 text-[13px] text-rp-ink-soft">
-            <li><span className="font-medium text-rp-ink">Deleted:</span> {plural(summary?.runs ?? 0, "run")}, {plural(summary?.steps ?? 0, "step")}, notes, test sets, review queues, verification reports.</li>
-            <li><span className="font-medium text-rp-ink">Kept:</span> {plural(summary?.savedRuns ?? 0, "saved run")}, prompts, provider keys, agent endpoints.</li>
+            <li><span className="font-medium text-rp-ink">Deleted:</span> {plural(summary?.runs ?? 0, "run")}, {plural(summary?.steps ?? 0, "step")}, their notes, review queue items and verification reports.</li>
+            <li><span className="font-medium text-rp-ink">Kept:</span> {plural(summary?.savedRuns ?? 0, "saved run")}, datasets, experiments, conversations, live checks, prompts, provider keys, agent endpoints.</li>
           </ul>
+          <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft">{KEPT_COPIES}</p>
         </ConfirmDialog>
       </section>
 

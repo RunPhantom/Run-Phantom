@@ -8,6 +8,7 @@ import { plural } from "../../utils/helpers";
 import { runPath } from "../../utils/navigation";
 import { checkSentence } from "./check-text";
 import { usd } from "./judge-text";
+import { clock, moment } from "../../utils/dates";
 
 export const PATTERNS_PATH = `${LIVE_PATH}/patterns`;
 export const patternPath = (key: string, range: string) => withQuery(`${PATTERNS_PATH}/${encodeURIComponent(key)}`, range === "7" ? {} : { range });
@@ -67,14 +68,11 @@ export function trendNotes(trend: StandingTrendDetail, enabled: boolean, updated
   return notes;
 }
 
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const dayAndClock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-export const fullTime = (at: number) => new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeStyle: "medium" }).format(at);
 export function shortTime(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes >= 0 && minutes < 1) return "just now";
   if (minutes > 0 && minutes < 60) return `${minutes} min ago`;
-  return new Date(at).toDateString() === new Date(now).toDateString() ? `today at ${clock.format(at)}` : dayAndClock.format(at);
+  return new Date(at).toDateString() === new Date(now).toDateString() ? `today at ${clock(at)}` : moment(at);
 }
 
 export const runStatusWords = ({ status, notFinished }: Pick<StandingRun, "status" | "notFinished">) =>

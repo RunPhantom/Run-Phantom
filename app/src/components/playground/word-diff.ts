@@ -5,7 +5,7 @@ export interface DiffPart {
 
 /** LCS is O(n·m); beyond this many cells the diff falls back to a whole-text replacement. */
 const MAX_CELLS = 4_000_000;
-/** Shared runs this short between two changes are folded into one change, as diff-match-patch's semantic cleanup does. */
+/** Shared runs this short between two changes are folded into one change, so that a rewritten sentence does not fall apart into single words. */
 const MAX_ABSORBED_TOKENS = 2;
 
 /**

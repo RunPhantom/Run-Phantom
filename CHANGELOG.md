@@ -250,10 +250,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **Saved runs table.** Saved runs are a table with status, model and cost,
   with bulk export and removal.
   ([#184](https://github.com/RunPhantom/Run-Phantom/pull/184))
-- **Credits and changelog.** `CREDITS.md` names the open-source projects whose
-  ideas shaped recent features, with their licences, and this changelog lists
-  unreleased changes.
-  ([#186](https://github.com/RunPhantom/Run-Phantom/pull/186))
 - **Overview and run list API.** `GET /api/overview` returns KPIs and time
   buckets. `GET /api/runs` adds per-run duration, tokens, cost, tool calls and
   errors, with filters, sorting and cursor pages. It also accepts an exact
@@ -263,6 +259,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Changed
 
+- **The chat beside each page can only read until you allow more.** Claude Code and
+  Codex now start with their permission checks on. They can read your runs and the project,
+  and leave notes on runs. They change files, run commands, replay a run or use
+  evaluations only if you turn that on, when you connect them or in **Settings**. `RUNPHANTOM_CODEX_BYPASS_PERMISSIONS` now
+  needs `1` or `true` to turn the checks off.
 - **`runphantom setup` changes less.** It adds skills and tools only to the coding
   agents on this computer, names each file, and starts at login only with
   `--start-at-login` or a yes.
@@ -351,6 +352,89 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Replay and **Check my fix** start only the command in the `.runphantom/agents.yaml`
+  of a registered project. Before, a program on a local port could name a command for
+  itself, and Run Phantom ran it later. An agent that already runs still works without
+  registration.
+- `ask_agent` hides keys, passwords and similar values in a run before it sends the run
+  to OpenAI or Anthropic.
+- A damaged `secrets.json` no longer puts a part of its content into the log.
+- `~/.runphantom` is closed to other accounts whichever command comes first. After
+  `runphantom setup` or `runphantom replay register` it stayed open, and
+  `runphantom hooks install codex` then refused to work.
+- The team guide says that sign-in tries behind a proxy share one limit, and what to
+  limit in the proxy.
+- Commands on the page and in the terminal work as they are copied, also when Run Phantom
+  runs from its source folder. The commands on a dataset page and in **Check my fix** run
+  in your own project. The dialog for a stopped Run Phantom shows the command that starts
+  it again, with a copy button. **Copy CI command** is now **Copy check command**, because
+  it checks a result that is saved on this computer, and it names the command for a CI job.
+  The dialog also says when `RUNPHANTOM_DB_PATH` has to be set again, and start commands
+  in the terminal keep the port.
+- **Delete all runs** keeps your datasets, experiments, conversations and live checks. It
+  deleted them too and did not say so. Settings says that they can hold copies of text
+  from your runs. `runphantom reset` still deletes everything, and
+  now names it before it asks.
+- `runphantom eval` shows its verdicts in colour on a terminal: green for passed, red for
+  failed and blocked, yellow for unknown and not run. Pipes, files, reports and
+  `NO_COLOR` stay plain.
+- Starting or building from source no longer asks you to update the browser data of
+  Browserslist.
+- Dates in the terminal and in release reports are the dates on your clock, as on the
+  page. They were in UTC and could be a day off.
+- `runphantom eval` names the button that downloads the right dataset file when it gets
+  an exported revision.
+- The OpenAI and Anthropic example servers listen on this computer only.
+- When the trusted browser cannot open a page, it names the address that the page asked
+  for, why it was refused and what to do. This covers fonts and scripts from other
+  addresses, frames, redirects and the pairing snippet.
+- Steps that start in the same millisecond are listed in the order of their recorded
+  nanoseconds, on the page, in the terminal, in search and in exports.
+- `runphantom stop` also stops a daemon that runs in the foreground. When it cannot be
+  sure, it says so and ends with an error instead of **not running**.
+- `runphantom replay register` accepts a project folder behind a symlink, such as `/tmp`
+  on macOS. When `/health` names another folder, the error shows both.
+  It waits for a slow agent, uses the port of `RUNPHANTOM_PORT`, and ends an agent that
+  it could not register.
+- **Check my fix** finds the trace of a replay server that was built from the guide,
+  on every port. Run Phantom gives the server its trace address in the variables that
+  the guide and the snippets read. A replay without a trace leaves no empty failed run.
+- A step of more than 64 KB, for example with a long prompt, no longer hides the tokens
+  and the failed steps of a run, and its reply can be checked if the agent step or the
+  last model call shows it. An experiment still needs the question on one step around
+  the agent. If it stands only in the long prompt, as with OpenAI Agents, LangGraph or
+  the Vercel AI SDK without such a step, every check is **Could not check**. The tokens
+  of the Vercel AI SDK, which adds them up on a step around its requests, now count once
+  and can be limited too.
+- A reply that is longer than 16 KB or holds `[REDACTED]` says so, and so does a step
+  around the model calls that is too long to show the reply. The reason used to be that
+  no complete response was captured.
+- A NUL character in a dataset is named as the reason why it is refused, and no longer
+  called a text that is too long or empty.
+- **At most N calls** for each value of an argument now counts numbers too, so a second
+  refund for order `4471` is found whether the agent sends a number or a text. Such a
+  check could not decide anything before. It has a new version, also where the values are
+  texts, so regrade an approved baseline with such a check once before you compare.
+- A screen that cannot read its data says so and keeps saying it. **Verification**,
+  **Experiments**, **Reports**, **Review queues** and others switched between an error
+  and "Loading", or showed 0, "none" or "Not set" for something nobody had read.
+- **Review queues** has an **Open run** link and names the failed step beside the item.
+  If you approve without an answer, the message stands at the field and the cursor
+  goes there.
+- Every page has its own title in the browser tab, with the name of the run, dataset or
+  experiment that is open.
+- On a phone, a run shows its whole name, its model, model calls and tokens. The
+  trajectory leaves out a duration that does not fit instead of cutting it.
+- Dates and times follow the language of your browser on every screen.
+- A check has the same name in the results as in the case editor. Links to steps of the
+  same tool say which one they open, such as **Open issue_refund (step 3)**.
+- Lists of runs, checks and experiments in **Reports**, **Compare findings** and
+  **Verification** show the time and the question, so that two with one name can be
+  told apart. If there is nothing to choose, a link leads to where you can make it.
+- **Compare models** shows only what it needs, and leads to the settings when a key is
+  missing. A new tab in **Settings** starts at its top. The numbers on **Home** and
+  **Cost & usage** stay whole beside the chat, the columns in **Search** no longer
+  overlap, and an empty cost chart says how many calls have no price.
 - **No problems found** now says when not everything was checked. **Create regression
   case** starts with the check for the problem that the review found, and **Create
   check** offers the dataset of the same agent.

@@ -1,13 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { canStartAgent, discoverReplayAgents, ensureAgentEndpointDetailed, getAgentEndpoint } from "../agents-config";
-import { getRunWithSpans } from "../db";
+import { deleteRun, getRunWithSpans } from "../db";
 import { promoteLocalReplayRun, runReplay, type ReplaySink } from "../replay";
 import { getReplayTraces } from "../replay-map";
 import { changedSince } from "./late-steps";
 import { idsNamedIn, namesAnotherCall } from "./turn-evidence";
 import type { BatchRecord } from "./execution-batches";
-import { PROVE_COMMAND } from "./fix-brief";
+import { PROGRAM_IN_PROJECT } from "../source-paths";
 import { observationReplayUnavailable } from "../spans/normalized";
 import { compareCode, type CodeVersion } from "./code-change";
 import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-version";
@@ -53,7 +53,7 @@ const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, ca
 const DEFAULT_PORT = 5947;
 /** `gen_ai.agent.name` is not enough: a run can hold several agents, and only this attribute says which one to start again. */
 const UNNAMED_AGENT = "This run does not name its agent, so Run Phantom cannot run it again. Set the attribute runphantom.event.name on the first step of a run to the agent's name in .runphantom/agents.yaml. Then record the failure again.";
-const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
+const SETUP_HELP = "Run `runphantom replay register` in the repository of this agent. If it has no .runphantom/agents.yaml yet, open it in your coding agent and run /setup-agent-replay first. Then try again.";
 
 function runCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > L.MAX_RUNS) throw new EvaluationError(`Choose 1 to ${L.MAX_RUNS} runs`);
@@ -258,7 +258,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     const label = ownCommandOf(this.#db, original.result.runId), terminal = source.kind === "experiment" && original.terminalProblem === null
-      ? { command: `${PROVE_COMMAND} --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
+      ? { command: `${PROGRAM_IN_PROJECT} eval prove --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
     const unknown = label !== null ? `Your own command (${shown(label)}) made this run, so only you can start it again. ${terminal ? "Run it from your terminal." : "Choose a failed case from an experiment to get the command for your terminal."}`
       : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}${terminal ? " Or run your agent from your terminal." : ""}`;
     return { terminal, terminalProblem: original.terminalProblem, runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
@@ -497,6 +497,11 @@ export class FixCheckRunner {
           replayMetadata: JSON.stringify({ replay: { sourceRunId, mode: "local", model: null, overrides: { model: false, systemPrompt: false } } }) });
         this.#context.broadcast("spans", { runIds: [outcome.runId] });
       }
+    }
+    if (!outcome.runId && outcome.placeholder) {
+      // A replay adds an empty run for the page that waits for it. No page waits here, and it would stay under Runs as a failed run.
+      deleteRun(outcome.placeholder);
+      this.#context.broadcast("spans", { runIds: [outcome.placeholder] });
     }
     return outcome;
   }

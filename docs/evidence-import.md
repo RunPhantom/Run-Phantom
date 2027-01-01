@@ -18,9 +18,8 @@ Project routes and roles are a separate feature.
 `GET /capabilities` returns the exact `reader` identity (`parserVersion`,
 `policyVersion`, `configurationSha256`), transport limits and supported dialects.
 Use this identity in new import requests. The current parser is
-`runphantom-report-reader/1`, with policy `redaction/v1`. An unregistered parser,
-policy or configuration is refused. Reparse uses the currently registered reader;
-a second parser version has not been activated.
+`runphantom-report-reader/2`, with policy `redaction/v1`. An unregistered parser,
+policy or configuration is refused. Reparse uses the currently registered reader.
 
 Reviewed dialects are JUnit XML (`junit-xml/v1`), a bare in-toto statement
 (`in-toto-statement/v1`), a DSSE JSON envelope (`dsse-envelope/v1`) and a JSONL file
@@ -28,7 +27,9 @@ containing exactly one nonblank DSSE envelope (`dsse-envelope-jsonl/v1`).
 Attestations require `_type=https://in-toto.io/Statement/v1` and
 `predicateType=https://in-toto.io/attestation/test-result/v0.1`; envelopes require
 `payloadType=application/vnd.in-toto+json`. These dialect names identify selected
-Run Phantom reader contracts. Generic test-report JSON schemas are not admitted.
+Run Phantom reader contracts. Finding JSON (`runphantom-findings-json/v1`, kind
+`finding`) records findings and not that tests ran. Other JSON test reports are
+not accepted.
 
 ## Streaming binary transport
 
@@ -58,12 +59,13 @@ unknown fields or unsafe numbers. The request fields are:
 
 Each descriptor contains `sourceId`, `kind`, `dialect`, `shardId` (string or null),
 `artifactSha256` (64 lowercase hexadecimal digits) and `byteLength`. `kind` is
-`junit`, `json`, `jsonl` or `attestation`, consistent with its reviewed dialect.
+`junit`, `json`, `jsonl`, `attestation` or `finding`, consistent with its reviewed
+dialect.
 The request cannot supply filesystem paths, URLs or an expected-source roster.
 Actual source bytes must match the exact length and SHA-256 digest.
 
-For example, obtain `reader` from discovery, build a request for an existing run,
-then encode the frame:
+For example, obtain `reader` and `transport` from discovery, build a request for an
+existing run, then encode the frame:
 
 ```ts
 const bytes = new TextEncoder().encode(reportText);
@@ -202,7 +204,7 @@ source bytes; it validates encoded lengths before decoding. It accepts no caller
 URL or path. An import-only project credential will need the separately implemented
 project capability mapping; local service access does not establish that claim.
 
-## Timing and qualification boundaries
+## Timing
 
 Job status exposes bounded measurements made by the current daemon:
 `acquisitionWallMs`, `queueWallMs`, `workerLifetimeWallMs`, `publicationWallMs` and
@@ -210,14 +212,10 @@ Job status exposes bounded measurements made by the current daemon:
 always null. These measurements are bounded in memory and become unavailable
 after a restart; durable jobs and report interpretations remain available.
 Worker lifetime includes subprocess startup and teardown and is never labeled
-parser duration. Separate durable decode, parse, normalize, inventory and UI
-clocks remain an RX12 follow-up.
+parser duration. Separate times for decoding, parsing, normalizing, the inventory
+and the page are not measured.
 
-Source HTTP, actual MCP, real process cleanup and file-backed restart tests cover
-this service. The [external report workspace](evidence-workspace.md) adds real local
-file upload, current inventory editing, source review, minimized exports and
-separate retention controls. Project middleware/roles, finding comparisons,
-a second registered parser, rollback across installed versions, and native Windows
-signal behavior have separate qualification gates. Existing UI smoke journeys
-alone do not prove an evidence-upload UI. Installed checks must execute the copied
-application outside the checkout with its actual embedded worker and migrations.
+The [external report workspace](evidence-workspace.md) does the same in the app: it
+uploads local files, edits the expected sources, shows each source for review,
+exports a short form and controls what is kept. To compare the findings of two
+reports, open **Evaluations → Reports → Compare findings**.

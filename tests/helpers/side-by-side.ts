@@ -14,7 +14,7 @@ const groups: Record<string, string[]> = {
   "short files 1": [
     "claims-migration", "state-dir-permissions", "evaluation-w3-storage", "coding-hooks-cli-messages", "prompt-registry", "evaluation-run-review-shapes", "team-storage-limits",
     "evaluation-candidates", "pricing-analytics", "coding-hooks-management", "team-import-boundary", "verification-flow-repair-backend", "run-outline-limit", "evaluation-w3-b-context",
-    "evaluation-w3-g-judge", "runs-cli", "setup-command", "pricing-analytics-storage",
+    "evaluation-w3-g-judge", "runs-cli", "setup-command", "pricing-analytics-storage", "install-script",
   ],
   "short files 2": [
     "coding-hooks-replay-authority", "cli-dispatch", "prompt-registry-migration", "coding-hooks-projection", "external-evidence-supervisor", "typed-team-search", "review-queue-migration", "team-auth",
@@ -38,6 +38,7 @@ const groups: Record<string, string[]> = {
   "short files with deadlines 3": [
     "evaluation-w3-c-baselines", "qualification-browser-engines", "coding-hooks-cursor-runtime", "settings-data-api", "evaluation-run-review-judge",
     "evaluation-outdated-results", "verification-electron-terminal", "review-queue-server", "claims-store",
+    "agent-chat-access",
   ],
   "short files with deadlines 4": [
     "saved-runs-client", "qualification/assembly-executor", "coding-hooks-cursor-process", "change-context-git-fixture", "live-detail-identity", "team-review-queue-http",

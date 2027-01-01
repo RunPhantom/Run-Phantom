@@ -73,7 +73,7 @@ Each POST to the agent includes the literal input as `userMessage` and one
 user message, plus `executionId`, `caseId`, a fresh `replayRunId`, an empty
 `context` object and a `datasetExecution` object with attempt index, ID and
 limits. Return HTTP 2xx and a UTF-8 JSON object of at most 64 KiB, for example
-`{"status":"completed"}`. Before or soon after responding, export one fresh, finished trace
+`{"status":"completed"}`. Before responding, export one fresh, finished trace
 to this daemon’s `/v1/traces` with the supplied `replayRunId` in
 `runphantom.replay.run_id`, `runphantom.event.id` or both. An agent set up for
 replay already sends the first. Include the exact input and complete output.
@@ -107,9 +107,8 @@ Requests must use local access and uncompressed JSON up to 4 KiB.
 Cancellation and history still work if the agent is disabled.
 
 Finish or cancel all active jobs before deleting a dataset. Deletion removes
-its execution content. Clearing the workspace also stops active work and
-removes execution content. Both remove the attempt records of free runs and
-keep one small receipt per operation: its key, policy and request digests,
+its execution content and the attempt records of free runs. It
+keeps one small receipt per operation: its key, policy and request digests,
 endpoint and cost-account labels and creation time. The receipt stops a
 repeated operation key from dispatching again. Captured traces follow the
 normal trace retention rules.
@@ -117,8 +116,14 @@ normal trace retention rules.
 The profile holds up to 200 saved executions (4 MiB each, 32 MiB total) and
 5,000 attempts. Retries that a completed run did not need are not counted. At a
 limit, the daemon rejects new work and names the limit. Delete a dataset that
-has saved executions, or clear all runs, to make room. Receipts do not count
+has saved executions to make room. Receipts do not count
 toward a limit. `/capabilities` reports current use as `retained`.
+
+**Delete all runs** in Settings keeps datasets, saved executions and
+experiments. They hold copies of text from your runs, such as the input and the
+answer of a case, and those copies stay. An experiment also stays when you
+delete its dataset. `runphantom reset` erases everything: it deletes the whole
+local database, after it has asked you.
 
 The daemon reserves room for every check result before it sends a request, so
 a run that might not fit is refused while no agent has acted. If a very large

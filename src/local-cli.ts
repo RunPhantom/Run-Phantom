@@ -9,10 +9,12 @@ import { RUNPHANTOM_BIND_HOST } from "./local-access";
 import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { stopRunPhantomStartup } from "./runphantom-startup";
-import { registerReplayProject } from "./agents-config";
+import { registerReplayProject, setActiveDaemonPort } from "./agents-config";
 import { openInBrowser } from "./open-browser";
-import { PROGRAM, SOURCE_ENTRY } from "./source-paths";
-import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
+import { ensurePrivateFolder } from "./owner-file";
+import { PROGRAM, programWithPort, SOURCE_ENTRY } from "./source-paths";
+import { style } from "./terminal-style";
+import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon, type RecordedDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = pidFile(STATE_DIR);
@@ -50,14 +52,14 @@ function getConfiguredBindHost(): string {
 }
 
 function printRunPhantomAccess(port: number, opts: { pid?: number | null; logs?: boolean } = {}): void {
-  const style = (code: number, text: string) => process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
+  const dim = (text: string) => style(2, text, process.stdout.isTTY);
   console.log("");
-  console.log(`${style(36, "Run Phantom:")} ${style(4, `http://localhost:${port}`)}`);
-  if (opts.pid) console.log(style(2, `Stop: ${STOP_COMMAND}`));
-  if (opts.logs) console.log(style(2, `Logs: ${LOG_PATH}`));
+  console.log(`${style(36, "Run Phantom:", process.stdout.isTTY)} ${style(4, `http://localhost:${port}`, process.stdout.isTTY)}`);
+  if (opts.pid) console.log(dim(`Stop: ${STOP_COMMAND}`));
+  if (opts.logs) console.log(dim(`Logs: ${LOG_PATH}`));
   console.log("");
   console.log("env");
-  console.log("  " + style(2, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:${port}/v1/traces`));
+  console.log("  " + dim(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:${port}/v1/traces`));
   console.log("");
 }
 
@@ -286,12 +288,20 @@ async function cmdStart(args: string[]): Promise<number> {
   }
 }
 
-async function cmdStop(foundPort?: number): Promise<number> {
-  let found = await findRecordedDaemon(STATE_DIR, foundPort), startup: ReturnType<typeof stopRunPhantomStartup> | undefined;
+/** The recorded daemon, or else the one that `status` reports. A foreground daemon leaves no record. */
+async function findDaemon(): Promise<RecordedDaemon> {
+  const recorded = await findRecordedDaemon(STATE_DIR);
+  if (recorded.pid || recorded.strayPid) return recorded;
+  const selection = await selectConfiguredRunPhantomPort().catch(() => null);
+  return selection?.alreadyRunning ? findRecordedDaemon(STATE_DIR, selection.port) : recorded;
+}
+
+async function cmdStop(): Promise<number> {
+  let found = await findDaemon(), startup: ReturnType<typeof stopRunPhantomStartup> | undefined;
   if (!found.pid) {
     // The login service runs a daemon that no file names, so look again once it has stopped.
     startup = stopRunPhantomStartup();
-    if (found.doubt) found = await findRecordedDaemon(STATE_DIR, foundPort);
+    if (found.doubt) found = await findDaemon();
   }
   const { pid, doubt, strayPid } = found;
   if (!pid && startup?.ok && !startup.skipped) console.log(startup.message);
@@ -300,13 +310,13 @@ async function cmdStop(foundPort?: number): Promise<number> {
     return 1;
   }
   if (!pid) {
-    const stale = readPid(STATE_DIR);
-    if (!(startup?.ok && !startup.skipped) && (stale || !doubt)) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
     if (doubt) {
       // Both files stay, so that running `stop` again reaches the same answer.
-      console.error(`Nothing was signalled: ${doubt}. If it is Run Phantom, press Ctrl+C in its terminal; otherwise delete ${PORT_PATH}.`);
-      return 0;
+      console.error(`Run Phantom was not stopped: ${doubt}. If it is Run Phantom, it was started in the foreground: press Ctrl+C in its terminal.${fs.existsSync(PORT_PATH) ? ` Otherwise delete ${PORT_PATH}.` : ""}`);
+      return 1;
     }
+    const stale = readPid(STATE_DIR);
+    if (!(startup?.ok && !startup.skipped)) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
     try { fs.unlinkSync(PID_PATH); } catch {}
     try { fs.unlinkSync(PORT_PATH); } catch {}
     return 0;
@@ -357,7 +367,8 @@ This deletes local traces and saved data after confirmation.
     return 1;
   }
   // Asked before anything is stopped, so that a "no" changes nothing.
-  console.error("This will permanently delete the local Run Phantom database.");
+  console.error("This will permanently delete the local Run Phantom database: runs, datasets, experiments, conversations, live checks, prompts and saved runs.");
+  console.error("To delete only the runs, answer no and choose Delete all runs in Settings.");
   const answer = await askLine('Type "Y" to continue: ');
   if (answer?.trim().toLowerCase() !== "y") {
     console.error(answer === null ? "\nreset cancelled, because nobody answered. Nothing was deleted." : "reset cancelled");
@@ -368,7 +379,7 @@ This deletes local traces and saved data after confirmation.
   const dbPath = getDbPath(), found = await findRecordedDaemon(STATE_DIR);
   if (selection.alreadyRunning || found.pid || databaseInUse(dbPath)) {
     console.error("Run Phantom is running, stopping it first…");
-    await cmdStop(!found.pid && selection.alreadyRunning ? selection.port : undefined);
+    await cmdStop();
   }
   if (!await databaseReleased(dbPath) || (await findRecordedDaemon(STATE_DIR)).pid) {
     console.error(`A Run Phantom daemon is still using ${dbPath}; aborting reset. Stop it, then try again.`);
@@ -418,11 +429,11 @@ async function cmdStatus(): Promise<number> {
   if (pid) {
     const unhealthyPort = readPort(STATE_DIR) ?? requestedPort;
     console.log(`pid ${pid} alive but /health on :${unhealthyPort} not responding`);
-    console.log("hint: runphantom stop && runphantom start");
+    console.log(`hint: ${programWithPort()} stop && ${programWithPort()} start`);
     return 2;
   }
   console.log("not running");
-  console.log("hint: start it with `runphantom`, then open http://localhost:" + port);
+  console.log(`hint: start it with \`${programWithPort()} start\`, then open http://localhost:${port}`);
   return 1;
 }
 
@@ -512,6 +523,7 @@ FLAGS
 
   if (part === "guide") {
     const guide = (await (await import("./init-skills")).getSkillFiles()).find(file => file.sourceName === "instrument-agent")!.content;
+    // Not the PowerShell form: coding agents on Windows often run their commands in Git Bash.
     const program = `${hasExplicitPort() ? `${PORT_ENV}=${getConfiguredPort()} ` : ""}${PROGRAM}`;
     console.log(guide.replaceAll("`runphantom ", () => `\`${program} `));
     return 0;
@@ -693,7 +705,7 @@ DAEMON
     runphantom stop                  Stop the daemon.
     runphantom status                Show daemon health.
     runphantom serve                 Run in the foreground.
-    runphantom reset                 Delete local traces after confirmation.
+    runphantom reset                 Delete all local data, datasets too, after confirmation.
     runphantom mcp                   Serve MCP over stdio.
 
 RUNS
@@ -711,6 +723,7 @@ EVALUATIONS
     runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval play NAME        Play a saved conversation against a local agent, once or several times.
+    runphantom eval check            Decide again for saved results, also with limits for time and cost.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS
@@ -755,6 +768,7 @@ USAGE
         }
       }
       try {
+        setActiveDaemonPort((await selectConfiguredRunPhantomPort()).port);
         const result = await registerReplayProject(cwd);
         console.log("Registered replay project:");
         console.log(`  path: ${result.cwd}`);
@@ -830,13 +844,20 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       return 0;
     default:
       console.error(`unknown subcommand: ${verb}`);
-      console.error("run `runphantom --help` for usage.");
+      console.error(`run \`${PROGRAM} --help\` for usage.`);
       return 64;
   }
 }
 
+/** The commands that write to the state folder. `setup` makes the folder itself, because it writes nothing when it finds no coding agent. */
+function writesState([top, verb]: string[]): boolean {
+  return top === undefined || ["open", "connect", "start", "serve", "mcp", "sync"].includes(top)
+    || top === "replay" && verb === "register" || top === "hooks" && verb === "install";
+}
+
 (async () => {
-  const top = process.argv[2];
+  const top = process.argv[2], args = process.argv.slice(2);
+  if (writesState(args) && !args.some(arg => arg === "-h" || arg === "--help" || arg.startsWith("--print"))) ensurePrivateFolder(STATE_DIR);
   switch (top) {
     case undefined:
       process.exit(await cmdRunPhantomDefault());
@@ -886,7 +907,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       break;
     default:
       console.error(`unknown subcommand: ${top}`);
-      console.error("run `runphantom --help` for usage.");
+      console.error(`run \`${PROGRAM} --help\` for usage.`);
       process.exit(64);
   }
 })().catch((err) => {

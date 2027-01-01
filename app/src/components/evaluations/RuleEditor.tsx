@@ -1,9 +1,7 @@
 import { fieldClassName } from "../ui/input";
 import type { Rule } from "../../api/evaluations";
 import type { NewCodeRule, RubricRule } from "../../../../src/evaluations/protocol";
-import { checkFor, isNewCodeRule } from "../../../../src/evaluations/checks";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
-import { rubricLabel } from "./rule-forms/rubric";
 
 export const textareaClass = `${fieldClassName} min-h-20 resize-y py-2 leading-5`;
 /** A check as shared projects edit it. They do not support the kinds that have their own form in the case editor. */
@@ -36,19 +34,5 @@ export function buildRule(draft: RuleDraft): Rule {
     case "budget": return { kind: "budget", metric: draft.metric, max: number(draft.max, "Maximum") };
     case "errors": { const max = number(draft.max, "Maximum errors"); if (!Number.isInteger(max)) throw new Error("Maximum errors must be a whole number."); return { kind: "errors", max }; }
     case "rubric": { const threshold = number(draft.threshold, "Passing score"); if (threshold > 1) throw new Error("Passing score must be from 0 to 1."); if (!draft.model.trim() || !draft.rubric.trim()) throw new Error("Model and rubric are required."); return { kind: "rubric", provider: draft.provider, model: draft.model.trim(), rubric: draft.rubric, threshold }; }
-  }
-}
-export function ruleLabel(rule: Rule): string {
-  if (isNewCodeRule(rule)) return checkFor(rule.kind).label(rule);
-  switch (rule.kind) {
-    case "output": return `Output ${rule.operation === "equals" ? "equals" : rule.operation === "contains" ? "contains" : "does not contain"} ${JSON.stringify(rule.value)}`;
-    case "json": return "Output is valid JSON";
-    case "jsonPath": return `JSON ${rule.path || "root"} equals ${JSON.stringify(rule.equals)}`;
-    case "toolCount": return `${rule.name} attempts${rule.groupBy ? " per " + rule.groupBy : ""} ≤ ${rule.max}`;
-    case "tools": return `${({ sequence: "Ordered tools", required: "Required tools", forbidden: "Forbidden tools", exact: "Exact path", unordered: "Same calls in any order", allowed: "Only allowed tools" })[rule.operation]}: ${rule.names.join(", ")}`;
-    case "toolArgument": return `${rule.match === "all" ? "Every" : "At least one"} ${rule.name} call: argument ${rule.path || "root"} equals ${JSON.stringify(rule.equals)}`;
-    case "budget": return `${({ inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration (ms)", costUsd: "Cost (USD)", toolCalls: "Recorded tool calls" })[rule.metric]} ≤ ${rule.max}`;
-    case "errors": return `Recorded error spans ≤ ${rule.max}`;
-    case "rubric": return rubricLabel(rule);
   }
 }

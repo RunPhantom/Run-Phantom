@@ -59,10 +59,10 @@ export async function answersWithout(pid: number, probe: () => Promise<boolean>)
 }
 
 export interface StoppedAgents { stopped: Array<{ eventName: string; pid: number }>; running: Array<{ eventName: string; pid: number }> }
-/** Stops the agents that Run Phantom started, or only the one with this name. A number that now belongs to another process is left alone. */
-export async function stopStartedAgents(stateDir: string, only?: string): Promise<StoppedAgents> {
+/** Stops the agents that Run Phantom started, or only those with this name or process ID. A number that now belongs to another process is left alone. */
+export async function stopStartedAgents(stateDir: string, only?: string | number): Promise<StoppedAgents> {
   const result: StoppedAgents = { stopped: [], running: [] };
-  await Promise.all(startedAgents(stateDir).filter(({ eventName }) => only === undefined || eventName === only).map(async ({ eventName, identity, pid }) => {
+  await Promise.all(startedAgents(stateDir).filter(({ eventName, pid }) => only === undefined || eventName === only || pid === only).map(async ({ eventName, identity, pid }) => {
     if ((await processFacts(pid))?.identity === identity) {
       signalGroup(pid, "SIGTERM");
       if (!await ended(pid, 3_000)) signalGroup(pid, "SIGKILL");

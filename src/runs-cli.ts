@@ -1,19 +1,21 @@
 import { Daemon, EVALUATIONS, plural, Stop } from "./evaluations/cli";
 import type { ReviewArea, RunReview } from "./evaluations/run-review/types";
+import { localDate } from "./local-date";
 import type { ComparisonField, RunComparison } from "./run-comparison-protocol";
 import { RUN_STATUS_FILTER_VALUES } from "./run-status";
 import type { RunSearchResult } from "./run-search";
 import { ERROR_KEYS, errorMessage } from "./stats/run-facts";
 import type { RunListRow } from "./stats/runs-list";
+import { PROGRAM, PROGRAM_IN_PROJECT, programWithPort } from "./source-paths";
 
 const HELP = `runphantom runs: read captured runs in the terminal.
 
 USAGE
-    runphantom runs [--failed] [--status S] [--agent NAME] [--model NAME]
+    ${PROGRAM} runs [--failed] [--status S] [--agent NAME] [--model NAME]
         [--since 30m|12h|7d] [--search TEXT] [--limit N] [--json]
-    runphantom runs show RUN [--step STEP] [--json]
-    runphantom runs review RUN [--json]
-    runphantom runs compare RUN RUN [--json]
+    ${PROGRAM} runs show RUN [--step STEP] [--json]
+    ${PROGRAM} runs review RUN [--json]
+    ${PROGRAM} runs compare RUN RUN [--json]
 
 RUN is a run id, the start of one, last or last-failed.
 STEP is a step id or the start of one, as show prints it.
@@ -93,7 +95,7 @@ const statusText = (run: RunListRow) => STATUS[run.run_status] ?? run.run_status
 
 function started(at: number): string {
   const date = new Date(at), two = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  return `${localDate(at)} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
 function table(rows: string[][], right: ReadonlySet<number>): string[] {
@@ -185,7 +187,7 @@ async function listRuns(args: readonly string[], daemon: Daemon, now: number, wi
   const { runs, total } = page;
   if (flags.json) return json({ runs, total, ...(searched === null ? {} : { searched_first: searched }) });
   const note = searched === null ? "" : ` Only the best ${searched} matches of the search were looked at.`;
-  if (!runs.length && !values.size && !flags.failed) return "No runs yet. Connect an agent with `runphantom connect`, then run it.\n";
+  if (!runs.length && !values.size && !flags.failed) return `No runs yet. Connect an agent with \`${programWithPort(PROGRAM_IN_PROJECT)} connect\`, then run it.\n`;
   if (!runs.length) return `No runs match.${note}\n`;
   const ids = shortIds(runs.map(run => run.id));
   const rows = [["RUN", "STARTED", "STATUS", "AGENT", "TIME", "TOKENS", "COST", "INPUT"],
@@ -281,7 +283,7 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
     })];
     out.push("", ...table(rows, new Set([2])).map(text => clip(text, width)));
     if (tree.length > LIMIT.steps) out.push(`${LIMIT.steps} of ${count(tree.length)} steps.`);
-    out.push("", `Read a step: runphantom runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
+    out.push("", `Read a step: ${programWithPort()} runs show ${argument(run.id)} --step ${argument(short.get((shown[0] ?? outline.spans[0]).id)!)}`);
   }
   return `${out.join("\n")}\n`;
 }
@@ -407,7 +409,7 @@ export async function cmdRuns(args: readonly string[], url: string): Promise<num
     return 0;
   } catch (error) {
     if (!(error instanceof UsageError) && !(error instanceof Stop)) throw error;
-    await write(process.stderr, `${plainText(error.message)}\n${error instanceof UsageError ? "Run `runphantom runs --help` for usage.\n" : ""}`);
+    await write(process.stderr, `${plainText(error.message)}\n${error instanceof UsageError ? `Run \`${PROGRAM} runs --help\` for usage.\n` : ""}`);
     return error instanceof UsageError ? 64 : 1;
   }
 }

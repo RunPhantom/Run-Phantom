@@ -8,6 +8,7 @@ import { EvidenceInventoryEditor } from "../components/evaluations/EvidenceInven
 import { checkEvidenceFiles, prepareEvidenceUpload, type EvidenceCapabilities, type EvidenceFileDraft } from "../components/evaluations/evidence-upload";
 import { useAccount, useProject, useTeam, useTeamPages } from "./context";
 import { Action, Badge, Empty, ErrorNotice, Field, Heading, Input, Loading, More, Select } from "./common";
+import { moment } from "../utils/dates";
 import "../components/evaluations/evidence-workspace.css";
 
 type Capabilities = EvidenceCapabilities & { access: EvidenceCapability[] };
@@ -36,7 +37,7 @@ export function EvidencePage() {
     <section className="team-section team-report-attachment" aria-label="Report attachment">
       <h2>Attach to existing work</h2><div className="evidence-grid">
         <Field label="Context type"><Select value={kind} onChange={event => choose(event.target.value)}><option value="run">Captured run</option><option value="inspection">Run inspection</option><option value="check">Frozen check</option></Select></Field>
-        <Field label="Evidence attachment"><Select value={attachment?.id ?? ""} disabled={choices.isPending || !!choices.error} onChange={event => choose(kind, event.target.value)}><option value="">Choose existing {kind === "check" ? "check" : "run"}</option>{items.map(item => <option key={item.id} value={item.id}>{"displayName" in item ? item.displayName || item.name : item.name}</option>)}</Select></Field>
+        <Field label="Evidence attachment"><Select value={attachment?.id ?? ""} disabled={choices.isPending || !!choices.error} onChange={event => choose(kind, event.target.value)}><option value="">Choose existing {kind === "check" ? "check" : "run"}</option>{items.map(item => <option key={item.id} value={item.id}>{"displayName" in item ? `${item.displayName || item.name} · ${moment(item.startedAt ?? item.firstSeenAt)}` : `${item.name} · ${moment(item.createdAt)}`}</option>)}</Select></Field>
       </div><ErrorNotice error={choices.error} retry={() => void choices.refetch()} />{choices.isPending && <Loading text="Loading project attachments…" />}
       <More available={choices.hasNextPage} busy={choices.isFetchingNextPage} onClick={() => void choices.fetchNextPage()} />
       {params.get("attachment") && !selected && !choices.isPending && !choices.error && <p role="status" className="team-muted">The selected attachment is not in the loaded project list. Load more or choose existing work.</p>}

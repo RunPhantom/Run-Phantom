@@ -11,6 +11,7 @@ import { isAgentProvider, providerLabel, type AgentProviderId } from "../utils/a
 import { buildSlashItems, type SlashItem } from "./slash-items";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import { AcpProviderState } from "./AcpProviderState";
+import { AgentAccessSwitch } from "./AgentAccessSwitch";
 import { Markdown } from "./Markdown";
 import { escapeEmptyOrderedListMarkers } from "../utils/markdown-normalize";
 import { RunPhantomMark } from "./RunPhantomMark";
@@ -1675,7 +1676,7 @@ function ChatList({
     <div className="flex-1 min-h-0 overflow-hidden">
       {showProviderIntro ? (
         <div className="flex h-full min-h-0 flex-col">
-          <div className="flex flex-1 items-center justify-center px-6 py-8">
+          <div className="flex min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-12">
             <AgentConnectCard
               provider={provider}
               selectedProvider={introProvider}
@@ -1685,7 +1686,7 @@ function ChatList({
               onProviderChange={onProviderIntroChoice}
             />
           </div>
-          <div className="h-[210px] overflow-y-auto border-t border-[color:var(--rp-border)] px-4 py-3">
+          <div className="h-[210px] shrink-0 overflow-y-auto border-t border-[color:var(--rp-border)] px-4 py-3">
             <div className="rp-eyebrow mb-2 normal-case tracking-[0.04em]">
               Your Recent {providerLabel(introProvider)} Chats
             </div>
@@ -1752,7 +1753,7 @@ function AgentConnectCard({
   onProviderChange: (provider: AgentProviderId) => void;
 }) {
   return (
-    <section className="w-full max-w-[340px] text-center">
+    <section className="m-auto w-full max-w-[340px] text-center">
       <div className="font-display text-[22px] font-semibold tracking-[-0.03em] text-rp-ink">Connect your coding agent</div>
       <p className="mx-auto mt-2 max-w-[300px] text-sm leading-relaxed text-[color:var(--rp-ink-muted)]">
         Ask questions about traces and resume chats from your terminal.
@@ -1783,6 +1784,7 @@ function AgentConnectCard({
           );
         })}
       </div>
+      {selectedProvider !== "opencode" && <div className="mt-3"><AgentAccessSwitch key={selectedProvider} provider={selectedProvider} /></div>}
       <button
         type="button"
         disabled={busy}

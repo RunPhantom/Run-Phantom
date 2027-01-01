@@ -1,5 +1,6 @@
 import type { ElementType, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { usePageName } from "../../hooks/use-page-title";
 
 type HeadingLevel = "h1" | "h2" | "h3" | "h4";
 
@@ -36,14 +37,17 @@ export function Num({ className, children }: { className?: string; children: Rea
   return <span className={cn("rp-num", className)} data-numeric>{children}</span>;
 }
 
-export function PageHeader({ eyebrow, title, description, actions, titleId, className }: {
+export function PageHeader({ eyebrow, title, pageName, description, actions, titleId, className }: {
   eyebrow?: ReactNode;
   title: ReactNode;
+  /** For the browser tab, when the title does not say what is open. */
+  pageName?: string;
   description?: ReactNode;
   actions?: ReactNode;
   titleId?: string;
   className?: string;
 }) {
+  usePageName(pageName ?? (typeof title === "string" ? title : null));
   return (
     <header className={cn("flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6", className)}>
       <div className="min-w-0">

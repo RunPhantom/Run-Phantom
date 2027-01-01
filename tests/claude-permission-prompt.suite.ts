@@ -90,7 +90,7 @@ test("side-pane Claude Code is launched with Run Phantom's permission prompt too
     expect(args.filter((arg) => arg === "--permission-prompt-tool")).toHaveLength(1);
     expect(flagValue(args, "--permission-prompt-tool")).toBe(PROMPT_TOOL);
     // The prompt tool also enables plan mode, which bypassPermissions would enter unasked.
-    expect(flagValue(args, "--disallowedTools")).toBe("EnterPlanMode,ExitPlanMode");
+    expect(flagValue(args, "--disallowedTools")).toStartWith("EnterPlanMode,ExitPlanMode,");
     expect(runPhantomServer(args).env).toMatchObject({ RUNPHANTOM_URL: UNREACHABLE_DAEMON, RUNPHANTOM_PERMISSION_PROMPT_TOOL: "1" });
     const settings = JSON.parse(flagValue(args, "--settings")!) as { hooks: { PreToolUse: Array<{ matcher: string }> } };
     expect(settings.hooks.PreToolUse.map((hook) => hook.matcher)).toEqual(["AskUserQuestion"]);
@@ -123,6 +123,8 @@ test("the permission prompt tool is served only to the side pane and never grant
       for (const [toolName, input] of requests) {
         const decision = await decide(client, toolName, input);
         expect(decision).toEqual({ behavior: "deny", message: expect.stringContaining(toolName) });
+        const namesSwitch = String(decision.message).includes('"Let Claude Code change files and run commands without asking"');
+        expect(namesSwitch).toBe(toolName !== "AskUserQuestion");
       }
     } finally {
       await close();

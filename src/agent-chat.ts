@@ -38,6 +38,8 @@ export interface AgentCliChatInput {
   sessionId?: string | null;
   userMessageId?: string | null;
   resumeSessionId?: string | null;
+  /** The saved choice of the user. Missing means that permission checks stay on. */
+  allowChanges?: boolean;
   abortSignal?: AbortSignal;
 }
 
@@ -55,36 +57,98 @@ export interface AgentCliChatResult {
   stderr: string;
 }
 
-export const RUN_PHANTOM_MCP_TOOLS = [
-  { name: "get_current_run", description: "resolve the focused Run Phantom run and selected span" },
-  { name: "query_traces", description: "run read-only SQL over local trace tables" },
-  { name: "get_span_payload", description: "read raw input or output payload slices for a span" },
-  { name: "annotate", description: "create durable run or span annotations" },
-  { name: "get_run_outline", description: "summarize a run's structure before reading payloads" },
-  { name: "ask_agent", description: "ask the captured agent context about a trace" },
-  { name: "replay_run", description: "replay a run through the registered local agent" },
-  { name: "search_run", description: "search a run's span payloads, attributes, and live events" },
-  { name: "get_span_context", description: "read nearby span skeletons around a span of interest" },
-  { name: "show_in_ui", description: "open runs, filters, or drafted notes in the Run Phantom UI" },
-] as const;
+/** Every tool of the MCP server is in one of these lists; tests/agent-chat-access.suite.ts fails until a new one is. */
+export const RUN_PHANTOM_MCP_TOOLS = {
+  /** Reads, leaves a note on a run or moves the Run Phantom page. */
+  withChecks: [
+    "get_current_run", "query_traces", "get_span_payload", "get_run_outline", "get_span_context", "search_run", "search_runs", "search_span_hits", "search_suggestions",
+    "get_fix_brief", "eval_compare", "app_observe", "browser_observe", "annotate", "show_in_ui",
+  ],
+  /** Starts a program, acts in a page, calls a paid model or changes saved work. */
+  withSwitch: [
+    "replay_run", "ask_agent", "app_session", "app_act", "app_assert", "app_flow", "browser_session", "browser_input", "browser_artifact",
+    "eval_dataset", "eval_run", "eval_review", "eval_evidence",
+  ],
+} as const;
 
 const STATE_PATH = path.join(os.homedir(), ".runphantom", "agent-provider.json");
 
-export function getAgentProvider(): AgentProviderId {
-  const envProvider = parseAgentProvider(process.env.RUNPHANTOM_AGENT_PROVIDER);
-  if (envProvider) return envProvider;
+interface AgentState { provider: AgentProviderId; allow_changes: Record<SwitchableProviderId, boolean> }
+
+function readState(): AgentState {
+  let saved: { provider?: unknown; allow_changes?: { claude?: unknown; codex?: unknown } | null } | null = null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_PATH, "utf8")) as { provider?: unknown };
-    return parseAgentProvider(parsed.provider) ?? "claude";
-  } catch {
-    return "claude";
-  }
+    saved = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
+  } catch {}
+  return {
+    provider: parseAgentProvider(saved?.provider) ?? "claude",
+    allow_changes: { claude: saved?.allow_changes?.claude === true, codex: saved?.allow_changes?.codex === true },
+  };
+}
+
+function writeState(state: AgentState): void {
+  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
+  fs.writeFileSync(STATE_PATH, JSON.stringify({ ...state, updated_at: new Date().toISOString() }, null, 2) + "\n");
+}
+
+export function getAgentProvider(): AgentProviderId {
+  return parseAgentProvider(process.env.RUNPHANTOM_AGENT_PROVIDER) ?? readState().provider;
 }
 
 export function setAgentProvider(provider: AgentProviderId): AgentProviderId {
-  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-  fs.writeFileSync(STATE_PATH, JSON.stringify({ provider, updated_at: new Date().toISOString() }, null, 2) + "\n");
+  writeState({ ...readState(), provider });
   return provider;
+}
+
+/** OpenCode has no switch: its permission requests are always denied (acp-sessions.ts). */
+export type SwitchableProviderId = Exclude<AgentProviderId, "opencode">;
+
+export interface AgentAccess {
+  allowed: boolean;
+  /** The environment variable that decides instead of the switch. */
+  variable: string | null;
+}
+
+export function getAllowChanges(provider: AgentProviderId): boolean {
+  return provider !== "opencode" && readState().allow_changes[provider];
+}
+
+export function setAllowChanges(provider: SwitchableProviderId, allowed: boolean): void {
+  const state = readState();
+  writeState({ ...state, allow_changes: { ...state.allow_changes, [provider]: allowed } });
+}
+
+const CLAUDE_MODES_WITH_CHECKS = ["default", "manual", "plan", "dontAsk"];
+
+export function agentAccess(provider: SwitchableProviderId, allowChanges: boolean): AgentAccess {
+  if (provider === "claude") {
+    const mode = process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE;
+    if (mode) return { allowed: !CLAUDE_MODES_WITH_CHECKS.includes(mode), variable: "RUNPHANTOM_CLAUDE_PERMISSION_MODE" };
+    return { allowed: allowChanges, variable: null };
+  }
+  const bypass = process.env.RUNPHANTOM_CODEX_BYPASS_PERMISSIONS;
+  const sandbox = process.env.RUNPHANTOM_CODEX_SANDBOX;
+  if (bypass === "1" || bypass === "true") return { allowed: true, variable: "RUNPHANTOM_CODEX_BYPASS_PERMISSIONS" };
+  if (sandbox) return { allowed: sandbox !== "read-only", variable: "RUNPHANTOM_CODEX_SANDBOX" };
+  if (bypass) return { allowed: false, variable: "RUNPHANTOM_CODEX_BYPASS_PERMISSIONS" };
+  return { allowed: allowChanges, variable: null };
+}
+
+export function claudePermissionMode(allowChanges: boolean): string {
+  return process.env.RUNPHANTOM_CLAUDE_PERMISSION_MODE || (allowChanges ? "bypassPermissions" : "default");
+}
+
+/** Only this opens all Run Phantom tools. A mode or sandbox that lets the agent write files does not. */
+export function bypassesChecks(provider: SwitchableProviderId, allowChanges: boolean): boolean {
+  if (provider === "claude") return claudePermissionMode(allowChanges) === "bypassPermissions";
+  const access = agentAccess("codex", allowChanges);
+  return access.allowed && access.variable !== "RUNPHANTOM_CODEX_SANDBOX";
+}
+
+export function allowChangesHint(provider: SwitchableProviderId): string {
+  const { variable } = agentAccess(provider, false);
+  if (variable) return `the environment variable ${variable} decides this: the user can remove it and restart Run Phantom to choose in Settings, Agent endpoints`;
+  return `the user can allow it in Run Phantom under Settings, Agent endpoints, with the switch "Let ${agentProviderLabel(provider)} change files and run commands without asking"`;
 }
 
 export function parseAgentProvider(value: unknown): AgentProviderId | null {
@@ -94,7 +158,7 @@ export function parseAgentProvider(value: unknown): AgentProviderId | null {
 export function defaultAgentLoadout(provider: AgentProviderId): AgentLoadout {
   if (provider === "opencode") return { tools: [], mcps: [], skills: [], plugins: [], slash_commands: [] };
   return {
-    tools: RUN_PHANTOM_MCP_TOOLS.map((tool) => `runphantom.${tool.name}`),
+    tools: [...RUN_PHANTOM_MCP_TOOLS.withChecks, ...(bypassesChecks(provider, getAllowChanges(provider)) ? RUN_PHANTOM_MCP_TOOLS.withSwitch : [])].map(name => `runphantom.${name}`),
     mcps: ["runphantom"],
     skills: [],
     plugins: [],
@@ -113,6 +177,7 @@ export function agentAnnotationSource(provider: AgentProviderId): AgentAnnotatio
 export interface RunPhantomSidepanelPromptInput {
   provider: AgentProviderId;
   localMcpName: string;
+  allowChanges?: boolean;
   runId?: string | null;
 }
 
@@ -122,6 +187,7 @@ export function runPhantomSidepanelPrompt(input: RunPhantomSidepanelPromptInput)
     ...baseSidepanelInstructions(input.localMcpName),
     ...prioritizationInstructions(input.provider),
     providerCapabilities(input.provider),
+    ...(bypassesChecks(input.provider, input.allowChanges === true) ? [] : [checksInstruction(input.provider)]),
     runInstruction(input.runId),
   ].join(" ");
 }
@@ -155,6 +221,12 @@ function providerCapabilities(provider: AgentProviderId): string {
   return provider === "claude"
     ? "You may also use the user's normal Claude Code tools, skills, memories, and MCP servers when relevant."
     : "You may also use your normal Codex workspace capabilities when relevant.";
+}
+
+function checksInstruction(provider: SwitchableProviderId): string {
+  return "The permission checks of this chat are on, and you cannot ask for permission here. " +
+    "The Run Phantom tools that replay a run, ask the captured agent, act in an app or a browser, or work with datasets, evaluations and reviews are switched off. " +
+    `If the user wants one of these, or if a step is refused, do not look for another way. Say what you cannot do, and that ${allowChangesHint(provider)}.`;
 }
 
 function runInstruction(runId?: string | null): string {

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { usePolledQuery } from "../../hooks/use-polled-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Plus, ScanSearch } from "lucide-react";
 import { liveApi, type StandingCheck } from "../../api/evaluations-f";
@@ -65,7 +66,7 @@ function EmptyChecks({ onReview, onCreate, button }: { onReview: () => void; onC
 }
 
 function RepeatedErrors() {
-  const failures = useQuery({ queryKey: failuresKey(7), queryFn: ({ signal }) => liveApi.failures(7, signal), refetchInterval: 60_000 });
+  const failures = usePolledQuery({ queryKey: failuresKey(7), queryFn: ({ signal }) => liveApi.failures(7, signal), refetchInterval: 60_000 });
   const repeated = failures.data?.groups.filter(group => group.runs > 1 && group.state !== "resolved").slice(0, 3) ?? [];
   if (!repeated.length) return null;
   return <section aria-labelledby="live-repeated" className="evaluation-panel">

@@ -12,6 +12,8 @@ import { useMounted } from "../../hooks/use-mounted";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { OwnCommand } from "./OwnCommand";
+import { useLocalService } from "../../shell/otlp";
+import { projectCommand } from "../connect/connect-snippets";
 import { saveFile } from "./save-file";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
@@ -53,10 +55,11 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
     }
     await openLatest(`Every case now has a stable key. Saved as revision ${next.version}.`);
   });
+  const { data: service } = useLocalService();
   const download = () => perform(async () => {
     const file = await executionApi.exportFile(datasetId);
     saveFile(`${file.key}.json`, formatDatasetFile(file));
-    setNotice(`Saved ${file.key}.json. Keep it beside your code and run it with: runphantom eval run ${file.key}.json --agent NAME --allow-side-effects`);
+    setNotice(`Saved ${file.key}.json. Keep it beside your code and run it with: ${projectCommand(service ?? { port: null, runtime: "source" }, `eval run ${file.key}.json`, "--agent NAME --allow-side-effects")}`);
   });
   const compare = (chosen: File) => perform(async () => {
     setCompared(null);

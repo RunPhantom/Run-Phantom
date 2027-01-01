@@ -61,6 +61,18 @@ test("removes the program from the folder that the README names, and says where 
   expect((await run(process.execPath)).warnings.join("\n")).not.toContain("kept the program");
 }, 60_000);
 
+test("removes the program from the folder that was given to install.sh, and nothing beside it", async () => {
+  const folder = path.join(home, "my tools"), target = path.join(folder, "runphantom"), mark = path.join(folder, ".runphantom-installed"), other = path.join(folder, "other");
+  const run = (dryRun: boolean) => runUninstall({ homeDir: home, cwd: home, execPath: target, dryRun, platform: "linux", runCommand: () => ({ status: 0 }) });
+  mkdirSync(folder); for (const name of [target, mark, other]) writeFileSync(name, "");
+  expect((await run(true)).removed).toContain(`would remove Run Phantom binary: ${target}`);
+  expect([target, mark, other].map(name => existsSync(name))).toEqual([true, true, true]);
+  const { removed, warnings } = await run(false);
+  expect(removed).toContain(`removed Run Phantom binary: ${target}`);
+  expect(warnings.join("\n")).not.toContain("kept the program");
+  expect([target, mark, other].map(name => existsSync(name))).toEqual([false, false, true]);
+}, 60_000);
+
 test("leaves no link to a deleted skill, and a dry run names each path once", async () => {
   const shared = path.join(home, ".agents", "skills", "instrument-agent"), link = path.join(home, ".claude", "skills", "instrument-agent");
   mkdirSync(shared, { recursive: true }); mkdirSync(path.dirname(link), { recursive: true }); symlinkSync(shared, link, "junction");

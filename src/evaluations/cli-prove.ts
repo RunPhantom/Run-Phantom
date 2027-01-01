@@ -8,7 +8,9 @@ import { askInTerminal } from "./ask";
 import { COMMAND_LIMITS as C } from "./command-run-protocol";
 import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
 import { FIX_CHECK_LIMITS as L, TERMINAL_HINT, type FixCheckPlan, type FixCheckRepeat, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
-import { PROGRAM } from "../source-paths";
+import { startCommand } from "../source-paths";
+import { verdict } from "../terminal-style";
+import { say } from "./cli";
 
 export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
        runphantom eval prove --experiment ID --case ID [options] -- <command> [arguments]
@@ -103,7 +105,7 @@ async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     let response: Response;
     try { response = await io.fetch(`${url}/api/evaluations/fix-checks${path}`, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
-    catch { throw new Refused(`Run Phantom does not answer at ${url}. Start it with: ${PROGRAM} start`); }
+    catch { throw new Refused(`Run Phantom does not answer at ${url}. Start it with: ${startCommand(url)}`); }
     const value = await response.json().catch(() => null) as { error?: unknown } | null;
     if (!response.ok || !value) throw new Refused(plain(typeof value?.error === "string" ? value.error : `Run Phantom answered with status ${response.status}`));
     return value as T;
@@ -130,9 +132,9 @@ async function prove(options: Options, io: ProveIo): Promise<0 | 1 | 2> {
   return conclude(view, runs, io);
 }
 /** One line for one new run. A failed run names each failed check, because its number alone does not say what to change. */
-export function repeatLine({ status, problem, runId, checks }: FixCheckRepeat, index: number, runs: number, url: string): string {
+export function repeatLine({ status, problem, runId, checks }: FixCheckRepeat, index: number, runs: number, url: string, isTTY = process.stderr.isTTY): string {
   const reasons = problem !== null ? [problem] : status === "fail" ? checks.filter(check => check.status === "fail").map(check => check.reason) : [];
-  return `Run ${index + 1} of ${runs}: ${status === "pass" ? "passed" : status === "fail" ? "failed" : "could not be checked"}${reasons.length ? `. ${plain(reasons.join(" "))}` : ""}${runId ? `  ${url}/runs/${encodeURIComponent(runId)}` : ""}`;
+  return `Run ${index + 1} of ${runs}: ${status === "pass" ? verdict("passed", isTTY) : status === "fail" ? "failed" : "could not be checked"}${reasons.length ? `. ${plain(reasons.join(" "))}` : ""}${runId ? `  ${url}/runs/${encodeURIComponent(runId)}` : ""}`;
 }
 /** Says the answer and turns it into an exit code. */
 export function conclude(view: FixCheckView, runs: number, io: Pick<ProveIo, "out">): 0 | 1 | 2 {
@@ -153,6 +155,6 @@ export async function proveFromTerminal(args: readonly string[], defaultUrl: str
   const signals: NodeJS.EventEmitter = process;
   signals.once("SIGINT", interrupt).once("SIGTERM", interrupt);
   const ask = isatty(0) && isatty(2) ? (question: string) => askInTerminal(question, { signal: stop.signal }) : null;
-  try { return await runProve(args, { out: line => console.log(line), err: line => console.error(line), ask, fetch, signal: stop.signal }, defaultUrl); }
+  try { return await runProve(args, { out: line => console.log(line), err: say, ask, fetch, signal: stop.signal }, defaultUrl); }
   finally { signals.off("SIGINT", interrupt).off("SIGTERM", interrupt); }
 }

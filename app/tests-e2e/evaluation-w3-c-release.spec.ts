@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { approve, call, captureRun, createDataset, editDataset, gradeRuns, noSidewaysScroll, seedShop } from "./evaluation-w3-c-fixture";
@@ -56,9 +57,9 @@ test("the gate lists what is not met, opens those cases and writes limits into t
   await expect(comparison(page).getByRole("group", { name: "Case evidence" })).toContainText("Never refund twice");
   await line.getByLabel("Most extra tokens per case").fill("100");
   await expect(needs).toContainText("Tokens rise by at most 100 per case");
-  await line.getByRole("button", { name: "Copy CI command" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`bun scripts/check-evaluation.ts --experiment ${after.id} --baseline approved --url ${url} --max-token-increase 100 --format markdown`);
-  const limit = gate(page).getByLabel("Most extra tokens per case"), copy = gate(page).getByRole("button", { name: "Copy CI command" });
+  await line.getByRole("button", { name: "Copy check command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`bun --cwd="${path.resolve(import.meta.dirname, "../..")}" src/index.ts eval check --experiment ${after.id} --baseline approved --url ${url} --max-token-increase 100 --format markdown`);
+  const limit = gate(page).getByLabel("Most extra tokens per case"), copy = gate(page).getByRole("button", { name: "Copy check command" });
   for (const text of ["1e3", "-5", "2.5", "many"]) { await limit.fill(text); await expect(gate(page).getByRole("status").first()).toHaveText("Most extra tokens per case is not a valid limit. Use a plain number of 0 or more, without decimals."); await expect(copy).toBeDisabled(); }
   await limit.fill("100"); await expect(copy).toBeEnabled();
 });

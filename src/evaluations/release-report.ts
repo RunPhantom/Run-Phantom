@@ -3,6 +3,7 @@ import { decideGate, ESTIMATED_SIDES, OUTDATED, removedSentence } from "./gate";
 import type { Comparison, Status } from "./protocol";
 import { changedNote, reportCostNote, type EvaluationReport } from "./report";
 import { EvaluationError, fields, object } from "./validation";
+import { localDate } from "../local-date";
 
 export const RELEASE_METRICS = [
   { key: "durationMs", label: "Duration (ms)", flag: "--max-duration-increase-ms" },
@@ -60,7 +61,7 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
   const decision = result?.decision ?? "noDecision", reasons = result?.reasons ?? report.gate.reasons;
   const lines = [`Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`];
   if (report.changedRuns?.length) lines.push("", changedNote(report.changedRuns));
-  if (report.baselineFile) lines.push("", `Compared with the baseline file that was approved on ${new Date(report.baselineFile.approvedAt).toISOString().slice(0, 10)}.`);
+  if (report.baselineFile) lines.push("", `Compared with the baseline file that was approved on ${localDate(report.baselineFile.approvedAt)}.`);
   if (evidence && evidence.passes > 1) lines.push("", `Each case ran ${evidence.passes} times. The requirements below count every run.`);
   if (evidence?.removedCases.length) lines.push("", `${removedSentence(evidence.removedCases.length)}. The JSON and JUnit reports name them.`);
   if (evidence && result?.requirements.length) {

@@ -1,8 +1,8 @@
 # Agent guide
 
-This repository is Run Phantom, a source-first local debugger for AI-agent
-runs. The repo is intended for development, verification, and packaging work
-against the current source tree.
+This repository is Run Phantom, a debugger and evaluation tool for AI agents
+that runs on the user's own machine. The repo is intended for development,
+verification, and packaging work against the current source tree.
 
 Run Phantom is owned and maintained by Divyam Talwar, who holds all rights in
 the software. It is released under the MIT terms in `LICENSE`.

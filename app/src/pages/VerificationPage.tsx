@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../hooks/use-polled-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Copy, Play, Unplug, ArrowUpRight } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -20,9 +21,11 @@ import { ReportContext } from "../components/verification/ReportContext";
 import { PerformanceEvidence } from "../components/verification/PerformanceEvidence";
 import { buildPredicate, describePredicate, emptyCheck, Field, PredicateEditor, Select, type CheckDraft } from "../components/verification/PredicateEditor";
 import { verificationApi, type AppCommand, type CommandResult, type CreatedSession, type FlowStep, type Predicate, type RuntimeEvent, type VerificationReport, type VerificationStatus } from "../api/verification";
+import { runOptionLabel } from "../components/evaluations/EvaluationOverview";
 import { useRuns } from "../hooks/use-runs";
-import { ago, plural, runDisplayName } from "../utils/helpers";
+import { ago, plural } from "../utils/helpers";
 import { relativeTargets } from "../../../src/verification/protocol";
+import { clockWithSeconds, fullTime } from "../utils/dates";
 
 function stateSummary(value: unknown, depth = 0): string {
   if (value === null) return "null";
@@ -61,7 +64,7 @@ function Report({ report }: { report: VerificationReport }) {
   return <article className="rp-fade-rise min-w-0 space-y-3 rounded-lg border border-rp-line bg-rp-surface p-5 sm:p-6" aria-label={`${report.name}: ${report.status}`}>
     <div className="flex flex-wrap items-start justify-between gap-3"><h3 className="min-w-0 break-words text-[15px] font-semibold leading-6 text-rp-ink">{report.name}</h3><Status status={report.status} /></div>
     <p className="break-words text-[13px] leading-[1.7] text-rp-ink-muted">{report.reason}</p>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><time className="rp-meta" dateTime={new Date(report.createdAt).toISOString()}>{new Date(report.createdAt).toLocaleString()}</time>{report.runId && <Link className={cn(textLink, "text-[12px]")} to={`/runs/${encodeURIComponent(report.runId)}`}>View linked run<ArrowUpRight aria-hidden="true" className="size-3" /></Link>}</div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><time className="rp-meta" dateTime={new Date(report.createdAt).toISOString()}>{fullTime(report.createdAt)}</time>{report.runId && <Link className={cn(textLink, "text-[12px]")} to={`/runs/${encodeURIComponent(report.runId)}`}>View linked run<ArrowUpRight aria-hidden="true" className="size-3" /></Link>}</div>
     <ReportContext context={report.context} report={report} />
     {report.evidence.some(event => event.type === "network.body") && <BusinessEvidence events={report.evidence} enabled connected={false} retained />}
     {report.evidence.length > 0 && <details className="border-t border-rp-line-muted pt-3"><summary className={summary}>Evidence ({report.evidence.length})</summary><ul className="mt-2 divide-y divide-rp-line-muted text-[12px] text-rp-ink">{report.evidence.map((event, index) => <li className="break-words py-2" key={`${event.t}-${index}`}><span className="rp-meta mr-2">{event.type}</span><span>{eventSummary(event)}</span>{event.truncated && <span className="ml-1 text-rp-warning">(partial capture)</span>}</li>)}</ul></details>}
@@ -116,9 +119,9 @@ export function VerificationPage() {
   const linkedRunId = searchParams.get("runId") ?? "";
   const queryClient = useQueryClient();
   const runs = useRuns();
-  const sessions = useQuery({ queryKey: ["verification", "sessions"], queryFn: verificationApi.sessions, refetchInterval: 1000 });
-  const flows = useQuery({ queryKey: ["verification", "flows"], queryFn: verificationApi.flows, refetchInterval: 2000 });
-  const reports = useQuery({ queryKey: ["verification", "reports", linkedRunId], queryFn: () => verificationApi.reports(linkedRunId || undefined), refetchInterval: 2000 });
+  const sessions = usePolledQuery({ queryKey: ["verification", "sessions"], queryFn: verificationApi.sessions, refetchInterval: 1000 });
+  const flows = usePolledQuery({ queryKey: ["verification", "flows"], queryFn: verificationApi.flows, refetchInterval: 2000 });
+  const reports = usePolledQuery({ queryKey: ["verification", "reports", linkedRunId], queryFn: () => verificationApi.reports(linkedRunId || undefined), refetchInterval: 2000 });
   const [reportStatus, setReportStatus] = useState<VerificationStatus | "all">("all");
   const [reportSearch, setReportSearch] = useState("");
   const [origin, setOrigin] = useState("");
@@ -129,7 +132,7 @@ export function VerificationPage() {
   const [setup, setSetup] = useState<CreatedSession | null>(null);
   const [performanceOptIn, setPerformanceOptIn] = useState(false);
   const session = sessions.data?.find(item => item.id === selectedId) ?? sessions.data?.[0];
-  const observation = useQuery({ queryKey: ["verification", "events", session?.id], queryFn: () => verificationApi.observe(session!.id), enabled: !!session, refetchInterval: 1000 });
+  const observation = usePolledQuery({ queryKey: ["verification", "events", session?.id], queryFn: () => verificationApi.observe(session!.id), enabled: !!session, refetchInterval: 1000 });
   const [action, setAction] = useState<"snapshot" | "click" | "fill" | "state">("snapshot");
   const [selector, setSelector] = useState("");
   const [fillValue, setFillValue] = useState("");
@@ -288,13 +291,13 @@ export function VerificationPage() {
         tone={reports.isSuccess && verdictCount("fail") > 0 ? "danger" : undefined} />
       <SummaryTile label="Latest result" to={sectionLink("reports")}
         value={latestReport ? latestReport.status === "pass" ? "Pass" : latestReport.status === "fail" ? "Fail" : "Inconclusive" : "—"}
-        detail={latestReport ? <span title={latestReport.reason}>{latestReport.name} · {ago(latestReport.createdAt)}</span> : "After your first check"}
+        detail={latestReport ? <span title={latestReport.reason}>{latestReport.name} · {ago(latestReport.createdAt)}</span> : reports.isError ? "Reports unavailable" : reports.isLoading ? "Loading reports…" : "After your first check"}
         tone={latestReport ? latestReport.status === "pass" ? "success" : latestReport.status === "fail" ? "danger" : "warning" : undefined} />
       <SummaryTile label="Saved flows" to={sectionLink("flows")}
         value={flows.isSuccess ? String(flows.data.length) : "—"}
         detail={flows.isSuccess ? flows.data.length ? `${flows.data.reduce((sum, flow) => sum + flow.steps.length, 0)} steps to replay` : "Save a check to replay" : flows.isError ? "Flows unavailable" : "Loading flows…"} />
     </ul>
-    <WorkspaceNavigation ready={!sessions.isLoading} sessionId={session?.id} connected={connected} reports={reports.isSuccess ? reports.data.length : undefined} />
+    <WorkspaceNavigation ready={!sessions.isLoading} known={!!sessions.data} sessionId={session?.id} connected={connected} reports={reports.isSuccess ? reports.data.length : undefined} />
 
     <div className="sr-only" role="status" aria-live="polite">{busy || notice}</div>
     {queryError && <div role="alert" className="rp-fade-rise flex flex-wrap items-center justify-between gap-3 rounded-md border border-rp-danger-border bg-rp-danger-soft px-4 py-3 text-[13px] text-rp-danger"><span className="min-w-0 break-words">{queryError.message}</span><Button variant="destructive-outline" size="sm" onClick={() => void refresh()}>Retry refresh</Button></div>}
@@ -305,7 +308,7 @@ export function VerificationPage() {
       <PairProgress steps={pairSteps} />
       <form onSubmit={pair} className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <Field label="App origin" hint="Where your app runs locally, including the port."><Input required type="url" placeholder="http://localhost:3000" value={origin} onChange={event => setOrigin(event.target.value)} /></Field>
-        <Field label="Link to run (optional)" hint="Results also show up on this run."><Select value={runId} onChange={event => setRunId(event.target.value)}><option value="">No linked run</option>{runId && !runs.data?.some(run => run.id === runId) && <option value={runId}>Run from link</option>}{runs.data?.map(run => <option key={run.id} value={run.id}>{runDisplayName(run)}</option>)}</Select></Field>
+        <Field label="Link to run (optional)" hint="Results also show up on this run."><Select value={runId} onChange={event => setRunId(event.target.value)}><option value="">No linked run</option>{runId && !runs.data?.some(run => run.id === runId) && <option value={runId}>Run from link</option>}{runs.data?.map(run => <option key={run.id} value={run.id}>{runOptionLabel(run)}</option>)}</Select></Field>
         <Button type="submit" disabled={!!busy || !origin.trim()} className="md:mt-6">Pair app</Button>
       </form>
       <div className="space-y-2 border-t border-rp-line-muted pt-4">
@@ -323,7 +326,7 @@ export function VerificationPage() {
 
     <section aria-label="Application session" className={cn("min-w-0", session && !sessions.isLoading && !sessions.isError && "space-y-4 rounded-lg border border-rp-wash-border bg-rp-wash p-5 sm:p-6")}>
       {sessions.isLoading ? <div className="flex min-h-[72px] items-center gap-3 rounded-lg border border-rp-line bg-rp-surface px-5"><span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-rp-ink-faint motion-reduce:animate-none" /><p className="text-[13px] text-rp-ink-muted" role="status">Loading app sessions…</p></div> : sessions.isError ? <p className="rounded-lg border border-rp-danger-border bg-rp-danger-soft px-5 py-4 text-[13px] text-rp-danger">App sessions could not load. Refresh the connection list before pairing or selecting an app.</p> : !session ? <div id="verification-connect-first" tabIndex={-1} className="min-w-0"><EmptyPanel compact eyebrow="Not connected yet" title="Connect your first app" description={<><p>Enter your app's address above and add the snippet to it. Once it connects you can inspect elements, run actions and check what happened.</p><p className="mt-2">Saved flows, snapshots, the trusted browser and past reports are below and work without a connection.</p></>} /></div> : <>
-        <div className="flex flex-wrap items-end gap-3"><div className="min-w-[180px] max-w-lg flex-1"><Field label="Active session"><Select className="bg-rp-surface" value={session.id} onChange={event => setSelectedId(event.target.value)} disabled={!!busy}>{sessions.data?.map(item => <option key={item.id} value={item.id}>{item.origin} · {item.connected ? "Connected" : "Disconnected"} · {new Date(item.createdAt).toLocaleTimeString()}</option>)}</Select></Field></div><StatusPill role="status" status={connected ? "success" : "warning"} live={connected} className="mb-2.5">{connected ? "Connected" : "Disconnected"}</StatusPill><Button variant="outline" disabled={!!busy} onClick={() => void perform("Disconnecting app…", "session", async current => { await verificationApi.disconnect(session.id); if (!current()) return; if (setup?.id === session.id) setSetup(null); setSelectedId(""); await refresh(); if (current()) setNotice("Session disconnected. Its saved reports are retained."); })}><Unplug aria-hidden="true" />Disconnect</Button></div>
+        <div className="flex flex-wrap items-end gap-3"><div className="min-w-[180px] max-w-lg flex-1"><Field label="Active session"><Select className="bg-rp-surface" value={session.id} onChange={event => setSelectedId(event.target.value)} disabled={!!busy}>{sessions.data?.map(item => <option key={item.id} value={item.id}>{item.origin} · {item.connected ? "Connected" : "Disconnected"} · {clockWithSeconds(item.createdAt)}</option>)}</Select></Field></div><StatusPill role="status" status={connected ? "success" : "warning"} live={connected} className="mb-2.5">{connected ? "Connected" : "Disconnected"}</StatusPill><Button variant="outline" disabled={!!busy} onClick={() => void perform("Disconnecting app…", "session", async current => { await verificationApi.disconnect(session.id); if (!current()) return; if (setup?.id === session.id) setSetup(null); setSelectedId(""); await refresh(); if (current()) setNotice("Session disconnected. Its saved reports are retained."); })}><Unplug aria-hidden="true" />Disconnect</Button></div>
         {operationAlert("session")}
         {session.runId && <Link className={cn(textLink, "min-h-9 text-[13px]")} to={`/runs/${encodeURIComponent(session.runId)}`}>Open linked run<ArrowUpRight aria-hidden="true" className="size-3" /></Link>}
         {!connected && <p className="max-w-[70ch] text-[13px] leading-[1.7] text-rp-ink-muted">The app is not connected. Load it with the setup snippet, or pair again if you no longer have the snippet. A check run now is saved as Inconclusive.</p>}

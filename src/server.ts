@@ -12,7 +12,9 @@ import { randomUUID } from "crypto";
 import { normalizeOtelId } from "./ids";
 import { searchRuns, RunSearchError } from "./run-search";
 import { hasProviderSummaryConsent, PROVIDER_SUMMARY } from "./summary-protocol";
-import { scrubSecretText } from "./verification/redaction";
+import { withoutLogins } from "./evaluations/judge-request";
+import { mask } from "./evaluations/run-review/private";
+import { REDACTED_VALUE, scrubSecretText } from "./verification/redaction";
 import { searchSpanHits, searchSuggestions, localSearchScope, SearchResourceError } from "./local-search-resources";
 import { getRunComparison, RunComparisonError } from "./run-comparison";
 import { publicCaptureMetadata } from "./spans/adapters/capture-visibility";
@@ -42,6 +44,7 @@ import {
   cacheSavedRun,
   getCachedRun,
   deleteCachedRun,
+  deleteAllRuns,
   deleteRun,
   eraseDeletedContent,
   getSpanMeta,
@@ -102,12 +105,15 @@ import { AcpMcpError, AcpVerificationGrants } from "./acp-mcp";
 import { runClaudeCliChat } from "./claude-cli-chat";
 import { runCodexCliChat } from "./codex-cli-chat";
 import {
+  agentAccess,
   agentAnnotationSource,
   agentProviderLabel,
   defaultAgentLoadout,
   getAgentProvider,
+  getAllowChanges,
   parseAgentProvider,
   setAgentProvider,
+  setAllowChanges,
   resolveRunPhantomMcpCommand,
   type AgentProviderId,
 } from "./agent-chat";
@@ -138,7 +144,7 @@ import {
   type AnnotationSource,
 } from "./annotations";
 import { replayDefaultDemoTraces } from "./demo-traces";
-import { SOURCE_ROOT } from "./source-paths";
+import { PROGRAM_FILE, SOURCE_ROOT } from "./source-paths";
 import { IS_PACKAGED_RUNTIME } from "./version";
 import { createVerificationService } from "./verification/service";
 import { createVerificationRouter, verifyVerificationChangeRequest } from "./verification/router";
@@ -1345,9 +1351,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   // Health check endpoint — used by SDKs to auto-detect a running debugger
   app.get("/health", (req, res) => {
-    // The app shows commands with this folder in them. Another computer has no use for it.
-    const folder = !IS_PACKAGED_RUNTIME && isLoopbackRemoteAddress(req.socket.remoteAddress) ? { folder: SOURCE_ROOT } : {};
-    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source", ...folder });
+    // The app shows commands with this path in them. The path of the database stays out, because nobody signs in here. Another computer has no use for it.
+    const place = !isLoopbackRemoteAddress(req.socket.remoteAddress) ? {} : { ...(IS_PACKAGED_RUNTIME ? { program: PROGRAM_FILE } : { folder: SOURCE_ROOT }), windows: process.platform === "win32", ownDatabase: !!process.env.RUNPHANTOM_DB_PATH?.trim() };
+    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source", ...place });
   });
 
   app.get("/demo-chat", (_req, res) => {
@@ -2249,6 +2255,25 @@ export async function createServer(port: number, options: { comparisons?: Compar
     } finally { if (!shutdownTask) acpTransitioning = false; }
   });
 
+  const currentAccess = () => ({
+    claude: agentAccess("claude", getAllowChanges("claude")),
+    codex: agentAccess("codex", getAllowChanges("codex")),
+  });
+
+  app.get("/api/agent/access", (_req, res) => {
+    res.json(currentAccess());
+  });
+
+  app.post("/api/agent/access", (req, res) => {
+    const { provider, allowed } = (req.body ?? {}) as Record<string, unknown>;
+    if ((provider !== "claude" && provider !== "codex") || typeof allowed !== "boolean") {
+      res.status(400).json({ error: "provider must be 'claude' or 'codex', and allowed must be true or false" });
+      return;
+    }
+    setAllowChanges(provider, allowed);
+    res.json(currentAccess());
+  });
+
   app.get("/api/agent/sessions", (req, res) => {
     const cwd = cwdFromRequestOrActive(req, res);
     if (!cwd) return;
@@ -2387,6 +2412,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
         cwd,
         runId: typeof run_id === "string" ? run_id : null,
         resumeSessionId: providerSessionId,
+        allowChanges: getAllowChanges(requestProvider),
       };
       let verificationMcp: import("./acp-sessions").AcpMcpServer[] = [];
       if (acpScope) {
@@ -2816,6 +2842,19 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }).catch(() => res.status(500).json({ error: "Run deletion failed" }));
   });
 
+  app.delete("/api/runs", (_req, res) => {
+    const runs = evidenceDatabase.query("SELECT id FROM runs").all() as { id: string }[], ids = runs.map(run => run.id);
+    const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id IS NOT NULL").all() as { id: string }[];
+    void evidenceImports.invalidateAttachments(evidenceOwner, [...ids.flatMap(id => [{ kind: "run" as const, id }, { kind: "inspection" as const, id }]), ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
+      extensions.runsDeleting(ids);
+      deleteAllRuns();
+      eraseDeletedContent({ rebuild: true });
+      broadcast("runs_deleted", {});
+      broadcast("spans", {});
+      res.json({ ok: true });
+    }).catch(() => res.status(500).json({ error: "The runs could not be deleted" }));
+  });
+
   app.patch("/api/runs/:id", (req, res) => {
     const body = req.body;
     if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.name !== "string") {
@@ -3183,7 +3222,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
     const changingProvider = requestedModel !== null
       && provider !== detectProvider(continuation.model, continuation.provider);
-    const providerMessages = continuation.messages.map((message) => changingProvider
+    const providerMessages = continuation.messages.map(maskProviderMessage).map((message) => changingProvider
       ? cleanCrossProviderTextMessage(message)
       : cleanProviderMessage(message));
     if (providerMessages.some((message) => message === null)) {
@@ -3210,7 +3249,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
       return;
     }
 
-    const framedQuestion = buildAgentAskQuestion({ question, run, spans });
+    const systemPrompt = maskForProvider(continuation.systemPrompt);
+    const framedQuestion = maskForProvider(buildAgentAskQuestion({ question, run, spans }));
     const contextMessages = [
       // The providers refuse a message without content, and Anthropic also one that holds only spaces.
       ...providerMessages.filter(message => typeof message?.content === "string" ? message.content.trim() : message?.content?.length),
@@ -3223,12 +3263,12 @@ export async function createServer(port: number, options: { comparisons?: Compar
     };
     if (provider === "openai") {
       requestBody.messages = [
-        { role: "system", content: continuation.systemPrompt },
+        { role: "system", content: systemPrompt },
         ...contextMessages,
       ];
       requestBody.max_completion_tokens = 4096;
     } else {
-      requestBody.system = continuation.systemPrompt;
+      requestBody.system = systemPrompt;
       requestBody.messages = contextMessages;
       requestBody.max_tokens = 4096;
     }
@@ -3565,7 +3605,8 @@ function extractAgentAskContinuation(spans: any[]): AgentAskContinuation | null 
 
 function previewText(value: unknown, limit: number): string | null {
   if (value == null) return null;
-  const text = contentToText(value).replace(/\s+/g, " ").trim();
+  // Masked before it is cut, because half a key is no longer recognised as one.
+  const text = maskForProvider(contentToText(value)).replace(/\s+/g, " ").trim();
   if (!text) return null;
   return text.length > limit ? `${text.slice(0, limit)}...` : text;
 }
@@ -3589,6 +3630,26 @@ const ALLOWED_PROVIDER_CONTENT_KEYS: Record<string, Set<string>> = {
   tool_result: new Set(["type", "tool_use_id", "content", "is_error"]),
   thinking: new Set(["type", "thinking", "signature"]),
 };
+
+const maskForProvider = <T>(value: T): T => withoutLogins(mask(value, REDACTED_VALUE));
+
+/** Hides secrets in the text of a captured message. IDs, names and images stay as they are. */
+function maskProviderMessage(message: any): any {
+  return message && typeof message === "object" ? { ...message, content: maskProviderContent(message.content) } : message;
+}
+
+function maskProviderContent(content: any): any {
+  if (!Array.isArray(content)) return maskForProvider(content);
+  return content.flatMap((part: any) => {
+    const type = part?.type;
+    if (type === "text") return { ...part, text: maskForProvider(part.text) };
+    if (type === "tool_use") return { ...part, input: maskForProvider(part.input) };
+    if (type === "tool_result") return { ...part, content: maskProviderContent(part.content) };
+    // The provider signed this text and refuses a changed one.
+    if (type === "thinking") return maskForProvider(part.thinking) === part.thinking ? part : [];
+    return ["image", "image_url", "input_image"].includes(type) ? part : maskForProvider(part);
+  });
+}
 
 function cleanProviderMessage(message: any): Record<string, any> {
   const clean: Record<string, any> = {};

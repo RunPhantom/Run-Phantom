@@ -116,7 +116,9 @@ test("a reviewer can download the full comparison and enforce per-case limits in
     await page.setViewportSize({ width, height: 920 });
     await region.getByRole("combobox", { name: "Compare candidate" }).focus();
     await page.keyboard.press("Tab");
-    await expect(region.getByRole("button", { name: "Copy CI command", exact: true })).toBeFocused();
+    await expect(region.getByRole("button", { name: "Copy check command", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(region.getByRole("link", { name: "runphantom eval exec", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(region.locator("summary").filter({ hasText: /^Details$/ })).toBeFocused();
     await page.keyboard.press("Tab");

@@ -4,7 +4,7 @@ A judge check asks a model whether a run met your requirements. Use a code check
 
 ## Write a judge check
 
-Choose **Model judge** as the rule type of a case. There are three ways to judge:
+In a case, choose **Add check**, then **A model judges the response**. There are three ways to judge:
 
 | Choice | What the judge answers | What it sees |
 |---|---|---|
@@ -109,7 +109,7 @@ Write `~/.runphantom/local-judge.json` yourself. Run Phantom reads it and never 
 - The model must answer in the OpenAI chat format.
 - Local answers are not priced and never reused. This is not available on Windows.
 
-**Settings → Keys → Model judge** shows whether it is ready. **Try 3 examples** sends three invented conversations to the local model.
+**Settings → Provider API keys → Model judge** shows whether it is ready. **Try 3 examples** sends three invented conversations to the local model.
 
 ## Try a changed rubric
 

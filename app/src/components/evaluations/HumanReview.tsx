@@ -6,6 +6,7 @@ import type { FinishedReview, ReviewDraft as Draft } from "./drafts";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { textareaClass } from "./RuleEditor";
+import { fullTime } from "../../utils/dates";
 
 const empty: Draft = { rating: "", note: "" };
 
@@ -107,7 +108,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
     </div> : reviews && <details>
       <summary className="rp-disclosure cursor-pointer text-13">Review history ({reviews.length})</summary>
       <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id} className="[overflow-wrap:anywhere]">
-        <strong>{names.get(review.caseId) ?? "Case"}: {review.rating}</strong> · {new Date(review.createdAt).toLocaleString()}
+        <strong>{names.get(review.caseId) ?? "Case"}: {review.rating}</strong> · {fullTime(review.createdAt)}
         <p className="whitespace-pre-wrap">{review.note || "No note"}</p>
       </li>)}</ol>
     </details>}

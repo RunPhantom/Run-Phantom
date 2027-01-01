@@ -309,6 +309,7 @@ test("settings pricing deep link explains cost sources and keeps the consent che
 test("settings data shows where runs live, downloads a backup and deletes runs only after confirmation", async ({ page, local }, testInfo) => {
   await seedRunPhantomFixtures(local.url);
   await saveRunPhantomRun(local.url, FIXTURE_PRIMARY_RUN_ID);
+  expect((await page.request.post(`${local.url}/api/evaluations/datasets`, { data: { name: "My refund cases" } })).status()).toBe(201);
   const before = await (await page.request.get(`${local.url}/api/data`)).json() as { runs: number; steps: number; savedRuns: number; dbPath: string };
   expect(before.runs).toBeGreaterThan(0);
   await page.goto(`${local.url}/settings#data`);
@@ -333,7 +334,8 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   const remove = panel.getByRole("button", { name: "Delete all runs…", exact: true });
   await remove.click();
   const dialog = page.getByRole("alertdialog", { name: `Delete ${runs(before.runs)}?`, exact: true });
-  await expect(dialog).toContainText(`Kept: ${before.savedRuns} saved run`);
+  await expect(dialog).toContainText(new RegExp(`Kept: ${before.savedRuns} saved runs?, datasets, experiments, conversations, live checks, prompts`));
+  await expect(dialog).toContainText("can hold copies of text from your runs. Those copies stay. To erase everything, run runphantom reset");
   await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -343,7 +345,7 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   await remove.click();
   await dialog.getByRole("button", { name: `Delete ${runs(before.runs)}`, exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const deleted = panel.getByRole("status").filter({ hasText: "Deleted all runs and their results." });
+  const deleted = panel.getByRole("status").filter({ hasText: "Deleted all runs. Datasets, experiments, conversations, live checks, saved runs and settings were kept, with the text that they copied from runs." });
   await expect(deleted).toBeVisible();
   await expect(deleted).toBeFocused();
   const after = await (await page.request.get(`${local.url}/api/data`)).json() as { runs: number; savedRuns: number };
@@ -351,6 +353,8 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   await expect(stored.getByRole("listitem").filter({ hasText: /^Runs/ })).toContainText("0");
   await expect(remove).toBeDisabled();
   await screenshot(page, "settings-data-desktop");
+  await page.goto(`${local.url}/evaluations`);
+  await expect(page.getByText("My refund cases").first()).toBeVisible();
 });
 
 test("the privacy note and the key descriptions name the features that send content away", async ({ page, local }) => {

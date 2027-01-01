@@ -26,7 +26,7 @@ account identifier, with no email verification or delivery service in this mode.
 | Role | Project capabilities |
 | --- | --- |
 | Viewer | Read traces, span evidence, notes, metrics, and saved checks/reports. |
-| Editor | Viewer capabilities; create checks, add notes, and delete their own notes. |
+| Editor | Viewer capabilities; create checks, add notes and delete their own notes; create and edit prompts; import external reports; work with [review queues](../../docs/team-review-queues.md) and create datasets. |
 | Admin | Editor capabilities; manage members, invitations, and ingestion keys; view audit history; delete individual live traces. |
 
 The instance owner can create projects. Every project read still requires an
@@ -77,9 +77,8 @@ standard OTLP path.
 For short-lived agents, flush or shut down the producer's tracer provider before
 exit. An exporter-reported span end or `OK` status is evidence about telemetry
 lifecycle, not proof that the entire streamed answer or agent task completed.
-These SDK constraints come from the pinned source inspection in the
-[source audit](../../RESEARCH.md);
-they are not a claim that every SDK configuration was executed against this service.
+These limits come from reading the code of those SDKs. We did not run every SDK
+configuration against this service.
 
 Ingestion applies a fixed credential-redaction policy before persistence. It
 handles recognized credential fields and patterns, nested structures, URLs, and
@@ -126,6 +125,10 @@ on a dedicated HTTPS hostname. Configure that HTTPS public origin and the exact
 proxy socket IPs; preserve its Host header. A nonloopback listener refuses startup
 without both settings. Forwarded headers cannot grant network trust. Cookies are
 host-scoped, so separate ports on one hostname do not provide cookie isolation.
+Behind a proxy, everybody shares one limit of ten sign-in, setup and invitation
+requests a minute, so one stranger can keep the others from signing in. Limit
+`/api/team/login`, `/api/team/setup` and `/api/team/invites/accept` per client
+address in the proxy.
 Production sessions use Secure, HttpOnly, SameSite=Strict cookies. Loopback HTTP
 uses a separate development cookie name.
 

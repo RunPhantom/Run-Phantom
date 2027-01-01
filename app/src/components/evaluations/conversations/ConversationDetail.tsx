@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePolledQuery } from "../../../hooks/use-polled-query";
 import { Download, Play, Save } from "lucide-react";
 import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
 import { evaluationsApi } from "../../../api/evaluations";
@@ -182,7 +183,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   useRunPhantomEvent("clear", () => { if (dirty) setTimeout(() => notify("The workspace was cleared. The conversation you were writing was removed.", CONVERSATIONS_PATH)); });
   useRegisterShortcuts([{ id: "conversation-save", keys: "mod+s", description: "Save the conversation", scope: "Conversation", allowInInputs: true, when: () => !readOnly, handler: event => { event.preventDefault(); void saveOnly(); } }], [readOnly]);
 
-  const history = useQuery({ queryKey: ["evaluations", "conversation-history", base?.scenarioId], queryFn: ({ signal }) => conversationsApi.history(base!.scenarioId, signal), enabled: !!base, retry: false, refetchInterval: HISTORY_REFRESH_MS, refetchOnWindowFocus: true });
+  const history = usePolledQuery({ queryKey: ["evaluations", "conversation-history", base?.scenarioId], queryFn: ({ signal }) => conversationsApi.history(base!.scenarioId, signal), enabled: !!base, retry: false, refetchInterval: HISTORY_REFRESH_MS, refetchOnWindowFocus: true });
   const selected = params.get("play") ?? history.data?.items[0]?.id ?? "", play = usePlay(selected);
   const show = useCallback((run: ConversationRecord) => {
     queryClient.setQueryData(playKey(run.id), run);

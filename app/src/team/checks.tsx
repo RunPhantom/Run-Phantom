@@ -3,7 +3,8 @@ import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { buttonVariants } from "../components/ui/button";
 import { downloadTeamJson, projectApi, projectPath, type Check, type CheckReport, type CheckSummary, type DeterministicRule, type RunSummary } from "../api/team";
-import { buildRule, emptyRule, ruleLabel, type RuleDraft } from "../components/evaluations/RuleEditor";
+import { checkSentence } from "../components/evaluations/check-text";
+import { buildRule, emptyRule, type RuleDraft } from "../components/evaluations/RuleEditor";
 import { isSharedRule } from "../../../src/team/protocol";
 import { useProject, useTeam, useTeamPages, useTeamQuery } from "./context";
 import { Action, Badge, DateTime, Empty, ErrorNotice, Evidence, Field, Heading, Input, Loading, More, Select, Textarea, useDebouncedValue, useTask } from "./common";
@@ -70,7 +71,7 @@ function CheckDetail() {
   return <div className="team-page"><Link className="team-text-link" to={`${projectPath(project.id)}/checks`}>← Saved checks</Link><ErrorNotice error={check.error} retry={() => void check.refetch()} />{check.isPending && <Loading />}
     {check.data && !check.error && <div className="team-section"><Heading title={check.data.name} action={<Action disabled={task.busy} onClick={() => void task.run(() => client.request<CheckReport>(`${base}/report`), report => downloadTeamJson(report, `runphantom-team-check-${checkId}.json`))}>Download check report</Action>}><Badge value={check.data.status} /> · {check.data.author.email} · <DateTime value={check.data.createdAt} /></Heading><ErrorNotice error={task.error} />
       <dl className="team-facts">{Object.entries(check.data.counts).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className="team-muted">Frozen reference: {check.data.referenceRunId} · Evaluator v{check.data.evaluationVersion} · Snapshot v{check.data.snapshotVersion}</p><p className="team-muted">Reports include verdicts and bounded reasons. Captured payloads stay in the authorized workspace.</p>
-      <section className="team-section"><h2>Definition</h2><ol className="list-decimal pl-5 space-y-2">{check.data.definition.rules.map((rule, index) => <li key={index}>{ruleLabel(rule)}</li>)}</ol></section>
+      <section className="team-section"><h2>Definition</h2><ol className="list-decimal pl-5 space-y-2">{check.data.definition.rules.map((rule, index) => <li key={index}>{checkSentence(rule)}</li>)}</ol></section>
       {check.data.results.map(result => <section className="team-section" key={result.runId}><div className="team-inline"><h2>Candidate <Link to={`${projectPath(project.id)}/traces/${encodeURIComponent(result.runId)}`}>{result.runId}</Link></h2><Badge value={result.status} /></div><p className="team-muted">Reference input: {result.inputMatch}</p>{result.ruleResults.map((rule, index) => <div className="team-note" key={index}><div className="team-inline"><Badge value={rule.status} /><strong>Rule {index + 1}</strong></div><p>{rule.reason}</p>{(rule.redacted || rule.truncated) && <p className="team-muted">Evidence was {rule.redacted ? "redacted" : "truncated"}.</p>}</div>)}<details><summary className="cursor-pointer py-3">Frozen candidate evidence</summary><Evidence title="Captured input" value={result.snapshot.input} /><Evidence title="Captured output" value={result.snapshot.output.value} unavailable={!result.snapshot.output.complete} /></details></section>)}
     </div>}
   </div>;

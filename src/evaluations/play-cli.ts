@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { MAX_PASSES, runsVerdict } from "./batch-fold";
 import { decodeCaseFile } from "./case-import";
-import { assertNewReport, Daemon, EVALUATIONS, number, parseFlags, plural, print, say, Stop, stop, type Kind } from "./cli";
+import { assertNewReport, Daemon, EVALUATIONS, number, parseFlags, plural, print, say, Stop, stop, WORDS, type Kind } from "./cli";
 import { CONVERSATION_LIMITS as C, conversationFromScenario, parseScenarioV2, type ConversationRecord, type ScenarioSummary } from "./conversation-protocol";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
@@ -11,6 +11,7 @@ import { EVALUATION_LIMITS, type ConversationRequest, type ScenarioRevision, typ
 import { MAX_REPORT_BYTES, xml } from "./report";
 import { parseScenario, SCENARIO_FORMAT } from "./scenario";
 import { EvaluationError } from "./validation-primitives";
+import { verdict } from "../terminal-style";
 import { redactText } from "../verification/serialization";
 
 /** Half of what the daemon keeps. Very long transcripts can still push out the first ones, and then the last read ends without a result. */
@@ -104,7 +105,6 @@ function problems(plays: readonly ConversationRecord[]): string[] {
   }
   return [...seen].map(([text, times]) => plays.length > 1 ? `${text} (${plural(times, "play")})` : text);
 }
-const WORDS: Record<Status, string> = { pass: "passed", fail: "FAILED", inconclusive: "unknown" };
 
 function jsonReport(agent: string, needed: number, results: readonly Played[], passed: boolean): string {
   return `${JSON.stringify({ format: PLAY_REPORT, passed, agent, runs: results[0].plays.length, needed, conversations: results.map(({ target, revision, plays }) => ({
@@ -192,7 +192,7 @@ async function play(all: string[], defaultUrl: string, signal: AbortSignal): Pro
   const verdicts = results.map(({ plays }) => verdictOf(plays, needed)), passed = verdicts.every(status => status === "pass");
   if (format === "text") print(results.map(({ target, revision, plays }, index) => {
     const first = plays.find(item => (item.verdict ?? "inconclusive") === verdicts[index]) ?? plays[0], shown = verdicts[index] === "pass" ? plays.find(item => item.verdict !== "pass") : first;
-    return `  ${WORDS[verdicts[index]]}  ${plain(target.name)}${runs > 1 ? ` (${count(plays, "pass")} of ${runs} plays passed)` : ""}\n${problems(plays).map(line => `          ${plain(line)}\n`).join("")}${shown ? `          ${daemon.origin}/evaluations/conversations/${encodeURIComponent(revision.scenarioId)}?play=${encodeURIComponent(shown.id)}\n` : ""}`;
+    return `  ${verdict(WORDS[verdicts[index]], process.stdout.isTTY)}  ${plain(target.name)}${runs > 1 ? ` (${count(plays, "pass")} of ${runs} plays passed)` : ""}\n${problems(plays).map(line => `          ${plain(line)}\n`).join("")}${shown ? `          ${daemon.origin}/evaluations/conversations/${encodeURIComponent(revision.scenarioId)}?play=${encodeURIComponent(shown.id)}\n` : ""}`;
   }).join(""));
   else {
     const report = format === "json" ? jsonReport(agent, needed, results, passed) : junitReport(needed, results);
@@ -201,7 +201,7 @@ async function play(all: string[], defaultUrl: string, signal: AbortSignal): Pro
     else print(report);
   }
   const total = (status: Status) => verdicts.filter(item => item === status).length;
-  const line = passed ? `Passed. ${targets.length === 1 ? "The conversation" : `All ${targets.length} conversations`} passed.`
+  const line = passed ? `${verdict("Passed.", (format === "text" ? process.stdout : process.stderr).isTTY)} ${targets.length === 1 ? "The conversation" : `All ${targets.length} conversations`} passed.`
     : `Not passed. ${[[total("fail"), "failed"], [total("inconclusive"), "could not be decided"], [total("pass"), "passed"]].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(", ")}.`;
   if (format === "text") print(`\n${line}\n`); else say(line);
   return passed ? 0 : 1;

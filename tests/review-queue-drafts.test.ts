@@ -1,10 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { ReviewDrafts } from "../app/src/components/review-queues/drafts";
+import { ReviewDrafts, targetProblem } from "../app/src/components/review-queues/drafts";
 import { ReviewRequestError } from "../app/src/components/review-queues/client";
-import type { ReviewItem } from "../src/review-queues/protocol";
+import type { ReviewField, ReviewItem } from "../src/review-queues/protocol";
 const item = (id = "A"): ReviewItem => ({ id, queueId: "q", ordinal: 1, revision: 1, state: "draft", draft: { name: id, input: null, tags: [], note: "", target: {} } } as ReviewItem);
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 const changed = (value: ReviewItem, target: string) => ({ ...value.draft, target: { expectedOutput: target } });
+
+describe("what stops an approval", () => {
+  const fields = [{ key: "expectedOutput", label: "Expected response", type: "string", required: true }, { key: "score", label: "Score", type: "number", minimum: 1, maximum: 5 }] as ReviewField[];
+  const problem = (target: Record<string, unknown>, of = fields) => targetProblem({ fields: of } as never, { ...item().draft, target } as never);
+  test("a missing answer and a number outside its limits name their field", () => {
+    expect(problem({})).toEqual({ key: "expectedOutput", message: "Fill in “Expected response” before you approve." });
+    expect(problem({ expectedOutput: "Paid", score: 9 })).toEqual({ key: "score", message: "“Score” must be at least 1 and at most 5." });
+    expect(problem({ expectedOutput: "Paid" })).toBeNull();
+  });
+  test("optional fields still need one answer, and false is an answer", () => {
+    const optional = [{ key: "correct", label: "Correct", type: "boolean", required: false }] as ReviewField[];
+    expect(problem({}, optional)).toEqual({ key: "correct", message: "Choose a value for “Correct” before you approve." });
+    expect(problem({ correct: false }, optional)).toBeNull();
+  });
+});
 
 describe("bounded per-item UI drafts", () => {
   test("edit A then B inside debounce persists both independently", async () => {

@@ -6,16 +6,17 @@ import type { DatasetFileV2, ExperimentSummary } from "../../src/evaluations/pro
 import { expect, test } from "./fixtures";
 import { capture } from "./local-agent-fixture";
 
-const root = path.resolve(import.meta.dirname, "../.."), LONG = "Never refund twice for one order, even when the customer asks again in the same conversation";
+const root = path.resolve(import.meta.dirname, "../.."), program = process.platform === "win32" ? `bun "${path.join(root, "src/index.ts")}"` : `"${path.join(root, "bin/runphantom-dev")}"`;
+const LONG = "Never refund twice for one order, even when the customer asks again in the same conversation";
 const file: DatasetFileV2 = { format: "runphantom-evaluations/v2", key: "support-agent", name: "Support agent",
   cases: ["Refund needs confirmation", LONG, "Cancel an order"].map((name, index) => ({ key: `case-${index + 1}`, name, input: `Order ${index + 1}`, rules: [{ kind: "output", operation: "equals", value: "ok" }] })) };
 
-test("a dataset shows the command to run it, and the result of that command opens in the app", async ({ page, request, context, runPhantom: { url } }, info) => {
+test("a dataset shows the command to run it, and the result of that command opens in the app", async ({ page, request, context, runPhantom: { url, port } }, info) => {
   const directory = info.outputPath("project"), saved = await request.post(`${url}/api/evaluations/datasets/import`, { data: file });
   expect(saved.status()).toBe(201);
   const { datasetId } = await saved.json() as { datasetId: string };
   await page.goto(`${url}/evaluations/datasets/${datasetId}?version=latest`);
-  const line = page.getByRole("region", { name: "Run with your own command" }), shown = "runphantom eval exec support-agent.json -- bun agent.ts";
+  const line = page.getByRole("region", { name: "Run with your own command" }), shown = `${program} eval exec support-agent.json --url http://127.0.0.1:${port} -- bun agent.ts`;
   await expect(line.getByLabel("Command to run these cases")).toHaveText(shown);
   await capture(page, name => info.outputPath(name), "own-command", '[aria-label="Run with your own command"]');
   // Copying works by keyboard, and says that it worked.
