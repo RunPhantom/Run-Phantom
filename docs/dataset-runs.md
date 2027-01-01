@@ -193,7 +193,7 @@ runphantom eval baseline evals/support.json        # show the approved baseline 
 ```
 
 `runphantom` is the installed command. The [README](../README.md#install) shows
-how to build it once.
+how to install it.
 
 `eval run` talks to a daemon that is already running and never starts one.
 Before it sends anything it prints the agent, the number of calls and the

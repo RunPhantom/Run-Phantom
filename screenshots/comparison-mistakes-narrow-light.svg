@@ -75,7 +75,7 @@
 <text x="420" y="607" font-size="18" font-weight="600" fill="#12151E" text-anchor="end" class="n">36</text>
 <text x="64" y="653" font-size="13" font-weight="400" fill="#586075" text-anchor="start">One plain model call, no tool: 33</text>
 <text x="40" y="721" font-size="19" font-weight="400" fill="#12151E" text-anchor="start" class="d">Out of the box</text>
-<text x="40" y="743" font-size="13.5" font-weight="400" fill="#586075" text-anchor="start">Ready-made checks that we picked for each tool.</text>
+<text x="40" y="743" font-size="13.5" font-weight="400" fill="#586075" text-anchor="start">A selection of each tool's ready-made checks.</text>
 <text x="40" y="778" font-size="12.5" font-weight="400" fill="#586075" text-anchor="start" class="m">1</text>
 <text x="64" y="778" font-size="15.5" font-weight="500" fill="#12151E" text-anchor="start">AgentEvals<tspan dx="8" font-size="12.5" font-weight="400" fill="#586075">★ 0.8k</tspan></text>
 <rect x="64" y="787" width="356" height="14" rx="4" fill="#ECEFF7"/>

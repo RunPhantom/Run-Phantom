@@ -81,7 +81,7 @@
 <text x="64" y="633" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="start" class="m">0</text>
 <text x="420" y="633" font-size="11.5" font-weight="400" fill="#A2AABC" text-anchor="end" class="m">100</text>
 <text x="40" y="705" font-size="19" font-weight="400" fill="#EBEEF6" text-anchor="start" class="d">Out of the box</text>
-<text x="40" y="727" font-size="13.5" font-weight="400" fill="#A2AABC" text-anchor="start">Ready-made checks that we picked for each tool.</text>
+<text x="40" y="727" font-size="13.5" font-weight="400" fill="#A2AABC" text-anchor="start">A selection of each tool's ready-made checks.</text>
 <text x="40" y="762" font-size="12.5" font-weight="400" fill="#A2AABC" text-anchor="start" class="m">1</text>
 <text x="64" y="762" font-size="15.5" font-weight="500" fill="#EBEEF6" text-anchor="start">AgentEvals<tspan dx="8" font-size="12.5" font-weight="400" fill="#A2AABC">★ 0.8k</tspan></text>
 <rect x="64" y="771" width="356" height="8" rx="4" fill="#1C2232"/>

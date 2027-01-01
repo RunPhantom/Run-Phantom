@@ -11,7 +11,7 @@ runphantom eval exec support.json --stop-after-usd 1 -- python agent.py
 ```
 
 `runphantom` is the installed command. The [README](../README.md#install) shows
-how to build it once. Run Phantom has to be running already.
+how to install it. Run Phantom has to be running already.
 
 `support.json` is a dataset file. Open a dataset in **Evaluations → Datasets** and
 choose **Download file** under **Repository file** to get one. If you see

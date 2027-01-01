@@ -436,14 +436,12 @@ first. See [Decide a release](./docs/evaluation-experiments.md#the-release-gate)
 | `runphantom eval baseline` | Saves the approved baseline beside a dataset file, with `--apply`. |
 | `runphantom eval prove` | Runs one failed case again and says whether it is fixed. |
 | `runphantom eval play` | Plays a [saved conversation](./docs/evaluation-conversations.md) against a registered local agent, up to ten times. |
+| `runphantom eval check` | Decides again for results that are already saved. With `--baseline` it can also [limit time, tokens and cost](./src/evaluations/release-gates.md). |
 
 `--baseline file` compares with an approved baseline that is
 [kept in your repository](./docs/dataset-runs.md#keep-the-approved-baseline-in-your-repository),
 so CI and every colleague get the same decision. `--baseline approved` uses the one
 of this machine. Without either, every case must pass.
-
-`bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
-are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).
 
 </details>
 
@@ -466,12 +464,14 @@ TypeScript, Python, OpenTelemetry, curl and coding agents such as
 [Cursor](./docs/cursor-hooks.md). **Send a test span** shows whether the
 connection works.
 
-To see a real agent with tools, run the bundled example in a second terminal. It
-calls the provider you choose, and one question costs well under a cent with the
-default model:
+To see a real agent with tools, run the example from the source in a second terminal.
+It needs Git and [Bun](https://bun.sh) 1.4.0 or newer, also if you installed Run Phantom
+with one line. It calls the provider you choose, and one question costs well under a cent
+with the default model:
 
 ```bash
-cd examples/tool-agent
+git clone --depth 1 https://github.com/RunPhantom/Run-Phantom   # skip this if you have the source
+cd Run-Phantom/examples/tool-agent
 export OPENAI_API_KEY=...   # or ANTHROPIC_API_KEY or GEMINI_API_KEY
 bun agent.ts --provider openai --prompt "Where is order A1002?"
 ```
@@ -489,9 +489,9 @@ The [examples](./examples/README.md) also cover Python, Go and Rust.
   OpenAI, also when they hold names or addresses.
 - **A live check that asks a model asks you once.** After that it sends new runs on its own,
   within the daily limits that you set.
-- **Provider keys stay in the local service.** The page never gets a saved key back. If you
-  add an Anthropic key, opening a run asks Anthropic for its list of models. This request
-  holds nothing from the run.
+- **Provider keys stay in the local service.** The page never gets a saved key back. If Run
+  Phantom has an Anthropic key, also one from your shell, opening a run asks Anthropic for
+  its list of models. This request holds nothing from the run.
 - **There is no login.** Everybody with an account on the same computer can reach the port,
   read the runs and start programs as you, so do not run Run Phantom on a shared server.
 - **In the chat beside each page**, Claude Code and Codex can read your runs and the files of
@@ -506,9 +506,11 @@ as a **separate service with its own database**, and people get a role in each
 project: viewer, editor or admin.
 
 ```bash
-bun run build
-bun src/index.ts team serve   # then open http://127.0.0.1:5949/team
+runphantom team serve   # then open http://127.0.0.1:5949/team
 ```
+
+From source, run `bun run build` once and then `bun src/index.ts team serve`, in the Run
+Phantom folder.
 
 The [team guide](./src/team/README.md) covers the first login, invitations, keys
 for sending traces, HTTPS, backups and storage limits.
