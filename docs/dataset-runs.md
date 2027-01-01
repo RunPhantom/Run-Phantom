@@ -185,15 +185,15 @@ in CI. Add `--stop-after-usd` if your agent calls a paid model.
 
 ## Decide a release from the command line
 
-```bash
-runphantom eval sync evals/support.json            # show the differences
-runphantom eval sync evals/support.json --apply    # save the file
-runphantom eval run evals/support.json --agent checkout --allow-side-effects
-runphantom eval baseline evals/support.json        # show the approved baseline and its file
-```
+| Command | What it does |
+| --- | --- |
+| `runphantom eval sync evals/support.json` | Shows the differences. |
+| `runphantom eval sync evals/support.json --apply` | Saves the file. |
+| `runphantom eval run evals/support.json --agent checkout --allow-side-effects` | Runs the cases and decides. |
+| `runphantom eval baseline evals/support.json` | Shows the approved baseline and its file. |
 
 `runphantom` is the installed command. The [README](../README.md#install) shows
-how to build it once.
+how to install it.
 
 `eval run` talks to a daemon that is already running and never starts one.
 Before it sends anything it prints the agent, the number of calls and the
