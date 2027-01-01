@@ -153,18 +153,34 @@ test("a dry run writes nothing into the folder of the database", async () => {
 
 for (const [platform, parts, asked] of [
   ["darwin", ["Library", "LaunchAgents", "com.runphantom.daemon.plist"], "launchctl bootout"],
-  ["linux", [".config", "systemd", "user", "runphantom.service"], "systemctl --user disable --now"],
-] as const) test(`says that the start at login was removed only when it was there, on ${platform}`, async () => {
+  ["linux", [".config", "systemd", "user", "runphantom.service"], "systemctl --user disable --now runphantom.service"],
+] as const) test(`says that the start at login was removed or stopped only when it was there, on ${platform}`, async () => {
   const unit = path.join(home, ...parts), calls: string[] = [];
-  const startup = async (dryRun: boolean, status = 1) => (await runUninstall({ homeDir: home, cwd: home, dryRun, execPath: process.execPath, platform,
-    runCommand: (command, args) => { calls.push([command, ...args].join(" ")); return { status: args.includes("bootout") ? status : 0 }; } })).removed.filter(item => /startup/.test(item));
+  let loaded = false, endsWithDaemon = false;
+  // systemd cannot disable a service without its file, and then does not stop it either.
+  const system = (command: string, args: string[]) => {
+    calls.push([command, ...args].join(" "));
+    const was = loaded, verb = args.find(item => ["print", "bootout", "is-active", "stop", "disable"].includes(item));
+    if (!verb) return { status: 0 };
+    if (verb === "disable" && !existsSync(unit)) return { status: 1 };
+    if (["bootout", "stop", "disable"].includes(verb) || endsWithDaemon) loaded = false;
+    return { status: was ? 0 : 1 };
+  };
+  const startup = async (dryRun: boolean) => (await runUninstall({ homeDir: home, cwd: home, dryRun, execPath: process.execPath, platform, runCommand: system })).removed.filter(item => /startup/.test(item));
   const none = "no Run Phantom startup registration to remove";
   expect(await startup(true)).toEqual([none]);
-  expect(calls).toEqual([]);
+  expect(calls.join("\n")).not.toMatch(/bootout|stop|disable|reload/);
   expect(await startup(false)).toEqual([none]);
-  // A service can still be loaded after somebody deleted its file, so the system is asked either way.
   expect(calls.join("\n")).toContain(asked);
-  if (platform === "darwin") expect(await startup(false, 0)).toEqual(["Run Phantom startup service stopped."]);
+  // A service can still be loaded after somebody deleted its file.
+  loaded = true;
+  expect(await startup(true)).toEqual(["would stop Run Phantom startup service"]);
+  expect(loaded).toBe(true);
+  expect(await startup(false)).toEqual(["Run Phantom startup service stopped."]);
+  expect(loaded).toBe(false);
+  // It can also end with the daemon, which is stopped first.
+  loaded = endsWithDaemon = true;
+  expect(await startup(false)).toEqual(["Run Phantom startup service stopped."]);
   mkdirSync(path.dirname(unit), { recursive: true }); writeFileSync(unit, "");
   expect(await startup(true)).toEqual([`would remove Run Phantom startup registration (${unit})`]);
   expect(existsSync(unit)).toBe(true);
@@ -173,14 +189,24 @@ for (const [platform, parts, asked] of [
 }, 60_000);
 
 test("a missing record of a setup is no warning, and one that cannot be read is", async () => {
-  const note = "no record of a setup for coding agents, so every known place was checked";
-  for (const dryRun of [true, false]) {
+  const note = `no record of a setup for coding agents, so only your home folder and the current folder ${home} were checked. If you set it up inside another project, `;
+  for (const [dryRun, next] of [[true, "run uninstall in that project's folder instead"], [false, "install Run Phantom again if this removed it, then run uninstall once in that project's folder"]] as const) {
     const { removed, warnings } = await uninstall(false, dryRun);
-    expect(removed).toContain(note);
+    expect(removed).toContain(note + next);
     expect(warnings.join("\n")).not.toContain("registry");
   }
   write("install-registry.json");
   const { removed, warnings } = await uninstall(false, true);
-  expect(removed).not.toContain(note);
+  expect(removed.join("\n")).not.toContain("no record of a setup");
   expect(warnings.join("\n")).toContain(`could not read install registry at ${file("install-registry.json")}`);
+}, 60_000);
+
+test("without a record of a setup, one inside a project is found only from that project's folder", async () => {
+  const project = path.join(home, "shop"), settings = path.join(project, ".mcp.json");
+  mkdirSync(project); writeFileSync(settings, JSON.stringify({ mcpServers: { runphantom: { command: "runphantom", args: ["mcp"] }, other: { command: "other" } } }));
+  const from = (cwd: string) => runUninstall({ homeDir: home, cwd, execPath: process.execPath, platform: "linux", runCommand: () => ({ status: 1 }) });
+  await from(home);
+  expect(readFileSync(settings, "utf8")).toContain("runphantom");
+  await from(project);
+  expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ mcpServers: { other: { command: "other" } } });
 }, 60_000);

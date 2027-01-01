@@ -101,3 +101,9 @@ test("a judge for a person's own command always needs a cost limit that can pay 
   expect(asked({ perRun: 1, original: 0, limit: { perRunUsd: 0.01, minimumUsd: 0.02, targets: [] } }, 0.05)()).toBe(2);
   expect(asked({ perRun: 1, original: 0, minimumUsd: 0.02 }, 0)).toThrow("$0.0200");
 });
+
+test("the help names the key as well as the ID of a case", async () => {
+  const { code, text } = await prove(["--help"]);
+  expect([code, text.match(/--case ID\|KEY/g)?.length]).toEqual([0, 3]);
+  expect(text).toMatch(/--case ID\|KEY {2,}The failed case: its ID, or its key in the dataset file\./);
+});
