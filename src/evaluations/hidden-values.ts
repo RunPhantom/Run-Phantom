@@ -2,6 +2,7 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { OTLP_EVIDENCE_LIMITS, type EvidenceAttribute, type EvidenceValue, type OtlpEvidence } from "../spans/otlp-evidence";
 import { redactNestedText, redactText } from "../verification/serialization";
 import { holdsMask } from "./checks/masks";
+import { declaresOnly, isFields, type Fields } from "./declared-fields";
 import { receiptOf } from "./long-attributes";
 import { UNAVAILABLE_EVIDENCE, type SnapshotSpan } from "./protocol";
 import { isSensitiveName, sanitizeSnapshotText } from "./snapshot-text";
@@ -11,8 +12,6 @@ import { isSensitiveName, sanitizeSnapshotText } from "./snapshot-text";
  * names are harmless, each only in its own place, because an agent uses the same names for credentials.
  */
 type Place = "evidence" | "step" | "model" | "frame" | "metadata" | "tools" | "logprobs";
-type Fields = Record<string, unknown>;
-const isFields = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Counts of tokens have names that look like credentials, so only a number counts as one. */
 const USAGE = /(?:^|[._-])(?:input|output|prompt|completion|candidates|total|max|min|cached?|reasoning|thinking|read|write|creation|audio|text|image|num|new|budget|prediction)_tokens(?:$|[._-])|(?:^|[._-])tokens?_(?:count|usage|detail)s?$/i;
@@ -30,18 +29,6 @@ const TOOL_VALUE = /(?:^|\.)(?:arguments|args|input|parameters|content|result|re
 const TOOL_MESSAGE = /tool_?(?:result|call_response)|(?:function|tool)_call_output/i;
 const LOGPROBS = /^(?:top_)?logprobs(?:_?result)?$/i;
 const DECLARED = new Set(["properties", "$defs", "definitions"]);
-/** What a schema can say about a field without giving it a value. A `$ref` is not among them, because its definition stands elsewhere. */
-const isText = (value: unknown) => typeof value === "string", isNumber = (value: unknown) => typeof value === "number", isFlag = (value: unknown) => typeof value === "boolean";
-const isKind = (value: unknown): boolean => isText(value) && /^(?:string|number|integer|boolean|object|array|null)$/i.test(value as string) || Array.isArray(value) && value.every(isKind);
-const isSchema = (value: unknown): boolean => isFlag(value) || isFields(value) && Object.entries(value).every(([key, inner]) => SCHEMA_WORDS.get(key)?.(inner) ?? false);
-const areSchemas = (value: unknown): boolean => Array.isArray(value) ? value.every(isSchema) : isFields(value) && Object.values(value).every(isSchema);
-const SCHEMA_WORDS = new Map<string, (value: unknown) => boolean>([
-  ["type", isKind], ["default", value => value === null], ["required", value => Array.isArray(value) && value.every(isText)], ["items", value => isSchema(value) || Array.isArray(value) && areSchemas(value)],
-  ...["title", "description", "format", "pattern"].map(key => [key, isText] as const), ...["nullable", "uniqueItems"].map(key => [key, isFlag] as const),
-  ...["minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"].map(key => [key, isNumber] as const), ...["additionalProperties", "additionalItems", "contains", "propertyNames", "not"].map(key => [key, isSchema] as const),
-  ...["properties", "patternProperties", "$defs", "definitions", "anyOf", "oneOf", "allOf", "prefixItems"].map(key => [key, areSchemas] as const),
-]);
-const declaresOnly = (value: unknown): boolean => isFields(value) && ["type", "anyOf", "oneOf", "allOf"].some(key => Object.hasOwn(value, key)) && isSchema(value);
 
 /** How JSON begins, also inside a quoted text. A text that begins so and cannot be parsed was cut or broken, and what it lost is not known. */
 const JSON_START = /^(?:"\s*)?(?:\{\s*\\*["}]|\[\s*(?:\\*[[{"\]]|(?:-?\d[\d.]*|true|false|null)\s*,))/;

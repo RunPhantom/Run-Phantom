@@ -45,8 +45,9 @@ if (process.platform !== "win32") test("a lock file that an uninstall deletes wh
     if (!replaced && this.filename === lockPath) { replaced = true; rmSync(lockPath); writeFileSync(lockPath, ""); }
     return run.apply(this, args);
   });
-  // SQLite on macOS often notices by itself that its file is gone, and refuses before the owner looks.
-  try { expect(await acquireCodingHookOwner(file).catch((error: CodingHookOwnerRefusal) => error.reason)).toBeOneOf(process.platform === "darwin" ? ["unavailable", "occupied"] : ["occupied"]); } finally { spy.mockRestore(); }
+  // SQLite on macOS often notices by itself that its file is gone, and then refuses before the owner looks.
+  const refusals = process.platform === "darwin" ? ["unavailable", "occupied"] : ["occupied"];
+  try { expect(refusals).toContain(await acquireCodingHookOwner(file).then(() => "owned", (error: CodingHookOwnerRefusal) => error.reason)); } finally { spy.mockRestore(); }
   expect(replaced).toBe(true);
   await (await acquireCodingHookOwner(file)).release();
 });

@@ -1,5 +1,5 @@
 import { hasDuplicateJsonKeys } from "../json-keys";
-import { isSensitiveKey } from "../verification/redaction";
+import { isMeasured, isSensitiveKey } from "../verification/redaction";
 import { redactText } from "../verification/serialization";
 import { isCardRecord } from "./card-records";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE } from "./protocol";
@@ -22,7 +22,7 @@ function secretStructure(value: unknown, isHarmless?: IsHarmless, depth = 0, bud
   if (depth > 16 || ++budget.nodes > 5000) return true;
   if (typeof value === "string") return redactText(value) !== value || UNAVAILABLE_EVIDENCE.test(value);
   if (!value || typeof value !== "object") return false;
-  return Object.entries(value).some(([key, inner]) => isSensitiveName(key) && !isHarmless?.(key, inner) || secretStructure(inner, isHarmless, depth + 1, budget));
+  return Object.entries(value).some(([key, inner]) => isSensitiveName(key) && !isMeasured(key, inner) && !isHarmless?.(key, inner) || secretStructure(inner, isHarmless, depth + 1, budget));
 }
 /** What JSON can start with. Most texts are words, and the error for each of them takes longer than everything else here. */
 const JSON_START = /^\s*(?:[[{"\d-]|true|false|null)/;

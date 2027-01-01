@@ -2,10 +2,16 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
-## Unreleased
+## 0.1.2
 
 ### Fixed
 
+- **Fewer passwords reach a model.** A run review, a model judge, a run summary and an
+  agent that is asked about a run now hide passwords, keys and tokens by the same rule. It
+  also finds them in YAML, in code, in JSON inside JSON and in text that was cut. No rule
+  finds every secret, so look at what you send.
+- A model judge also reads a run whose text gives a limit of tokens, such as "Set
+  max_tokens: 4096." Such a run could not be judged before.
 - `runphantom uninstall` and its `--dry-run` name a start at login only when there was one.
 - `runphantom uninstall` no longer warns when `runphantom setup` was never used. It says
   that every known place was checked.
