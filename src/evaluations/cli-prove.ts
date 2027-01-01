@@ -12,8 +12,8 @@ import { startCommand } from "../source-paths";
 import { verdict } from "../terminal-style";
 import { say } from "./cli";
 
-export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
-       runphantom eval prove --experiment ID --case ID [options] -- <command> [arguments]
+export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID|KEY [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
+       runphantom eval prove --experiment ID --case ID|KEY [options] -- <command> [arguments]
 
 Runs your agent again on the input of one failed case, from the code on disk, and grades every new run with the same checks.
 It never switches your branch. Without a command it uses the agent that this project registered for replay.
@@ -21,6 +21,7 @@ It never switches your branch. Without a command it uses the agent that this pro
 With a command after -- it starts that command in this terminal and this folder, once per run, as runphantom eval exec does. Use the
 command that made the failed run. The input of the case arrives on standard input. No replay setup is needed.
 
+  --case ID|KEY         The failed case: its ID, or its key in the dataset file.
   --runs N              How many times to run it, 1 to ${L.MAX_RUNS}. Default ${L.DEFAULT_RUNS}, because one good run does not prove a fix.
   --allow-side-effects  Your agent may call paid models and change real data. Without this the command asks, and refuses
                         when nobody can answer.

@@ -32,7 +32,7 @@ USAGE
         [--min-pass-rate R] [--must-pass TAG]...
         [--format json|junit|markdown] [--output FILE] [--url URL]
     runphantom eval baseline <file> [--apply] [--approved-by NAME] [--url URL]
-    runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects]
+    runphantom eval prove --experiment ID --case ID|KEY [--runs N] [--allow-side-effects]
         [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
     runphantom eval play <conversation>... --agent NAME --allow-side-effects [options]
