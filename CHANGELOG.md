@@ -1,9 +1,10 @@
 # Changelog
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
-Run Phantom has no tagged releases yet, so everything below is unreleased.
 
-## Unreleased
+## 0.1.0
+
+The first release. It holds everything below.
 
 ### Added
 

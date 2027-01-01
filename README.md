@@ -322,8 +322,26 @@ changed since.
 
 ## Install
 
-By hand it takes four commands. You need Git and [Bun](https://bun.sh) 1.4.0 or
-newer.
+On macOS or Linux, paste this line into a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RunPhantom/Run-Phantom/main/install.sh | sh
+```
+
+It downloads one program of 30 to 42 MB, checks it and puts it into `~/.local/bin`. It
+needs no Git, no Bun and no `sudo`, and it starts nothing. Then type the lines that it
+prints at the end. They start Run Phantom and open
+**[http://localhost:5947](http://localhost:5947)**. Traces go to
+`http://127.0.0.1:5947/v1/traces`.
+
+To update, run the same line again, then `runphantom stop` and `runphantom`. Your runs,
+cases and settings are kept. To remove it, run `runphantom uninstall`. It asks first, and
+`--dry-run` only lists what would go. Your runs stay unless you add `--wipe`.
+
+### From source
+
+Take this way on Windows, on Alpine and other systems with musl, or to change the code. You
+need Git and [Bun](https://bun.sh) 1.4.0 or newer.
 
 ```bash
 git clone https://github.com/RunPhantom/Run-Phantom.git
@@ -332,8 +350,8 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open **[http://localhost:5948](http://localhost:5948)**. Stop it with `Ctrl+C`.
-Traces go to `http://127.0.0.1:5947/v1/traces`.
+Open **[http://localhost:5948](http://localhost:5948)**. Stop it with `Ctrl+C`, also before
+you start `runphantom`, because both use port 5947.
 
 <p align="center">
   <img src="./screenshots/install.gif" width="1000" alt="The installation in a terminal: git clone, cd, bun install and bun run dev, until it says Run Phantom is ready. In the browser, Load sample runs brings three runs into the list. The one with a tool error opens, and its header says that run_tests failed.">
@@ -342,38 +360,29 @@ Traces go to `http://127.0.0.1:5947/v1/traces`.
 </p>
 
 <details>
-<summary><strong>The <code>runphantom</code> command, updates, removal and Windows</strong></summary>
+<summary><strong>Another folder or version, your own build, and Windows</strong></summary>
 
 <br>
 
-To use the `runphantom` command in the folder of your own agent, build it once
-on macOS or Linux:
+Options of the install line go after `sh -s --`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RunPhantom/Run-Phantom/main/install.sh | sh -s -- --install-dir "$HOME/bin"
+curl -fsSL https://raw.githubusercontent.com/RunPhantom/Run-Phantom/main/install.sh | sh -s -- --version 0.1.0
+```
+
+To build the `runphantom` command from your copy of the source, on macOS or Linux:
 
 ```bash
 bun run install:local --install-dir="$HOME/.local/bin"
-export PATH="$HOME/.local/bin:$PATH"   # add this line to your shell configuration
-runphantom                             # starts Run Phantom and opens http://localhost:5947
 ```
 
-Stop `bun run dev` before you start `runphantom`, because both use port 5947.
+To update a copy of the source, run `git pull` and `bun install --frozen-lockfile`, and
+build the command again if you use it.
 
-To update, get the new source and build it again. Your runs, cases and settings
-are kept.
-
-```bash
-runphantom stop
-git pull
-bun install --frozen-lockfile
-bun run install:local --install-dir="$HOME/.local/bin"
-runphantom
-```
-
-To remove it, run `runphantom uninstall`. It asks first, and `--dry-run` only
-lists what would go. Your runs stay unless you add `--wipe`.
-
-Without the installed command, for example on Windows, run `bun run build` once
-in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
-instead of `runphantom`, in the folder of your own agent.
+On Windows, and wherever you do not want the command, run `bun run build` once in the Run
+Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts` instead of `runphantom`,
+in the folder of your own agent.
 
 </details>
 
@@ -545,7 +554,7 @@ for sending traces, HTTPS, backups and storage limits.
 | --- | --- |
 | [All guides](./docs/README.md) | Guides for capture, evaluation, verification and shared projects. |
 | [Settings, commands and shortcuts](./docs/reference.md) | Ports, provider keys, the command line and the keyboard. |
-| [Changelog](./CHANGELOG.md) | What changed. There is no tagged release yet. |
+| [Changelog](./CHANGELOG.md) | What changed in each release. |
 | [Contributing](./CONTRIBUTING.md) | How to set up the repository and run its checks. Good first tasks are labelled [`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue). |
 | [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions) | Questions and ideas. |
 | [Security](./SECURITY.md) | How to report a security problem in private. |
