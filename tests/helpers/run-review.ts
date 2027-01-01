@@ -49,7 +49,7 @@ export function captureScene({ id = "run", user = "How many packs of agarose are
     model(`ask-${from}`, together.map(({ step, call }) => ({ type: "tool_call", id: call, name: step.tool, arguments: step.args ?? {} })), "tool_calls");
     for (const { step, index, call, result } of together) {
       if (!step.unrecorded && !step.unanswered) spans.push({ id: `tool-${index}`, parent, name: `execute_tool ${step.tool}`, type: "TOOL_CALL", status: step.error ? "ERROR" : "OK", start: at, end: at + 5,
-        attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": step.tool, "gen_ai.tool.call.id": call, "gen_ai.tool.call.arguments": JSON.stringify(step.args ?? {}), "gen_ai.tool.call.result": typeof result === "string" ? result : JSON.stringify(result) } });
+        attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": step.tool, "gen_ai.tool.call.id": call, "gen_ai.tool.call.arguments": JSON.stringify(step.args ?? {}), "gen_ai.tool.call.result": typeof result === "string" ? result : JSON.stringify(result), ...(step.error ? { "otel.status.message": step.error } : {}) } });
       at += 10;
       if (!step.unanswered) input.push({ role: "tool", parts: [{ type: "tool_call_response", id: call, response: typeof result === "string" ? result : JSON.stringify(result) }] });
     }
