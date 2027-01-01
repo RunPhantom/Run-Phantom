@@ -15,8 +15,10 @@ type ControlledWindow = Window & { daemonSockets: ControlledSocket[] };
 // Hold only the daemon handshake. HTTP, verification sockets and other WebSockets
 // retain their real implementations; no application state or React hooks are mocked.
 async function holdDaemonHandshake(page: Page) {
-  await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  // The clock runs until it is paused. On a slow machine "now" can already be in its past.
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   await page.addInitScript(() => {
     const NativeWebSocket = window.WebSocket;
     const sockets: ControlledSocket[] = [];
@@ -118,6 +120,8 @@ test("without an earlier answer the offline dialog names no command", async ({ p
   await page.clock.runFor(200);
   await expect(offlineDialog(page)).toContainText("Start Run Phantom again the way you started it.");
   await expect(offlineDialog(page).getByRole("button")).toHaveCount(0);
+  // The dialog takes the focus in the frame after it is drawn, and that frame needs the paused clock.
+  await page.clock.runFor(50);
   await expect(offlineDialog(page)).toBeFocused();
 });
 
