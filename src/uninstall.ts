@@ -21,6 +21,8 @@ import {
 import { findOwnedMcpEntries, removeOwnedMcpEntries } from "./install/owned-mcp";
 import {
   disableRunPhantomStartup,
+  NO_STARTUP,
+  runPhantomStartupFile,
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
@@ -299,12 +301,13 @@ function loadEntries(opts: {
   registryFile: string;
   homeDir: string;
   cwd: string;
+  removed: string[];
   warnings: string[];
 }): { entries: InstallRegistryEntry[]; registryLoaded: boolean } {
   try {
     const registry = loadInstallRegistry(opts.registryFile);
     if (registry.installs.length === 0) {
-      opts.warnings.push("install registry is empty; falling back to best-effort cleanup");
+      opts.removed.push("no record of a setup for coding agents, so every known place was checked");
       return { entries: fallbackEntries(opts.homeDir, opts.cwd), registryLoaded: false };
     }
     return { entries: registry.installs, registryLoaded: true };
@@ -375,9 +378,10 @@ function removeMcpForEntry(
   }
 }
 
-function removeStartup(opts: RunUninstallOptions & { removed: string[]; failures: string[] }): void {
+function removeStartup(opts: RunUninstallOptions & { homeDir: string; removed: string[]; failures: string[] }): void {
   if (opts.dryRun) {
-    opts.removed.push("would remove Run Phantom startup registration");
+    const file = runPhantomStartupFile(opts.platform ?? process.platform, opts.homeDir);
+    opts.removed.push(file && present(file) ? `would remove Run Phantom startup registration (${file})` : NO_STARTUP);
     return;
   }
   const result = disableRunPhantomStartup({
@@ -565,7 +569,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   removeStartup({ ...opts, homeDir, dryRun, removed, failures });
 
-  const { entries, registryLoaded } = loadEntries({ registryFile, homeDir, cwd, warnings });
+  const { entries, registryLoaded } = loadEntries({ registryFile, homeDir, cwd, removed, warnings });
   for (const entry of entries) {
     removeMcpForEntry(entry, homeDir, { dryRun, removed, failures });
     await removeSkillsForEntry(entry, { dryRun, removed, failures });

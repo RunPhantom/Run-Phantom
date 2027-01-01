@@ -2,6 +2,18 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
+## Unreleased
+
+### Fixed
+
+- `runphantom uninstall` and its `--dry-run` name a start at login only when there was one.
+- `runphantom uninstall` no longer warns when `runphantom setup` was never used. It says
+  that every known place was checked.
+- `runphantom eval prove --case` also takes the key of the case in the dataset file, and
+  says what to use when no case matches.
+- `runphantom eval run` and `runphantom eval play` name the policy file when it is missing
+  or switched off. When it is missing, they also link to the guide.
+
 ## 0.1.1
 
 ### Changed

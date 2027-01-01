@@ -5,7 +5,7 @@ import { shellEnvironment } from "./command-environment";
 import { findProgram } from "./command-process";
 import { COMMAND_LIMITS as C } from "./command-run-protocol";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
-import { YOUR_COMMAND, type CommandFixCheckRequest, type FixCheckPlan, type FixCheckView } from "./fix-loop-protocol";
+import { noResultOf, resultOf, YOUR_COMMAND, type CommandFixCheckRequest, type FixCheckPlan, type FixCheckView } from "./fix-loop-protocol";
 import type { Experiment } from "./protocol";
 import { EvaluationError } from "./validation-primitives";
 
@@ -27,16 +27,19 @@ async function prove(args: readonly string[], words: string[], defaultUrl: strin
   if (!words[0]) stop("Put your command after --, for example: -- bun agent.ts");
   if (words.includes(YOUR_COMMAND)) stop(`Replace ${YOUR_COMMAND} with the command that starts your agent, for example: -- bun agent.ts`);
   if (/^\w+=/.test(words[0])) stop("Set variables before runphantom, or start your command with env, such as: -- env NAME=value bun agent.ts");
-  const options = parse(args, defaultUrl), { source, runs } = options, limits: Flags = { file: "", text: new Map(Object.entries(options.command)), on: new Set(), lists: new Map() };
+  const options = parse(args, defaultUrl), { runs } = options, limits: Flags = { file: "", text: new Map(Object.entries(options.command)), on: new Set(), lists: new Map() };
   const stopAfterUsd = number(limits, "--stop-after-usd", 0, C.MAX_STOP_USD), timeout = number(limits, "--call-timeout", C.MIN_RUN_SECONDS, C.MAX_RUN_SECONDS) ?? C.DEFAULT_RUN_SECONDS, wait = number(limits, "--trace-wait", 0, L.MAX_TRACE_WAIT_MS / 1000);
   if (stopAfterUsd === 0) stop("--stop-after-usd must be above 0.");
   const daemon = new Daemon(options.url), cwd = process.cwd(), env = shellEnvironment(cwd), found = findProgram(words[0], cwd, env);
   daemon.interrupt = interrupt.signal;
   if ("problem" in found) return stop(found.problem);
   await daemon.connect();
+  const { experimentId, caseId: named } = options.source, failed = await daemon.find<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(experimentId)}`) ?? stop("This experiment was not found on this machine.");
+  const saved = resultOf(failed.results, named);
+  if (!saved && failed.status === "completed") stop(plain(noResultOf(named)));
+  const source = { ...options.source, caseId: saved?.caseId ?? named }, item = saved?.case;
   const plan = await daemon.find<FixCheckPlan>(`${EVALUATIONS}/fix-checks/plan`, { source }) ?? stop("This experiment or its case was not found on this machine.");
   if (!plan.terminal) return stop(plain(plan.terminalProblem ?? plan.problem ?? "This case cannot be run again."));
-  const failed = await daemon.read<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(source.experimentId)}`), item = failed.results.find(result => result.caseId === source.caseId)?.case;
   if (!item || item.input === null) return stop("This case has no input to give to your command.");
 
   say(`${plain(item.name)}: ${plural(runs, "run")} of your command`);

@@ -1,6 +1,6 @@
 /** What the daemon, the page and the command exchange about fixing one failed run. The browser loads this file. */
 import type { ChangedFile, CodeChange } from "./code-change";
-import type { JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } from "./protocol";
+import type { CaseResult, JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } from "./protocol";
 
 export const FIX_CHECK_LIMITS = { DEFAULT_RUNS: 5, MAX_RUNS: 10, BODY_BYTES: 64 * 1024, CALL_MS: 10 * 60_000, RECORDS: 100 } as const;
 
@@ -28,6 +28,9 @@ export type FixCheckSource =
   | { kind: "experiment"; experimentId: string; caseId: string }
   | { kind: "case"; runId: string; datasetId: string; caseId: string }
   | { kind: "rules"; runId: string; rules: Rule[] };
+/** `named` is the ID of a case or its key in the dataset file. An ID wins, because a key may look like the ID of another case. */
+export const resultOf = (results: readonly CaseResult[], named: string) => results.find(item => item.caseId === named) ?? results.find(item => item.case.key === named);
+export const noResultOf = (named: string) => `No case ${named} has a result in this experiment. Use the ID of the case or its key in the dataset file. Or open the failed case and choose Check my fix, which shows the whole command.`;
 export interface FixCheckRequest {
   source: FixCheckSource; runs: number; operationKey: string; allowSideEffects: true;
   /** One of these when a check uses a model judge. */

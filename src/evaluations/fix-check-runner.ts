@@ -14,7 +14,7 @@ import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-ver
 import { codeChangeView, readRunCode, saveRunCode } from "./code-version-store";
 import type { ExtensionContext } from "./extensions/types";
 import { comparisonProblem, fixCheck, LATE_STEPS, NOT_FAILED, PENDING, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
-import { FIX_CHECK_LIMITS as L, YOUR_COMMAND, type CheckSource, type CommandFixCheckRequest, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
+import { FIX_CHECK_LIMITS as L, noResultOf, resultOf, YOUR_COMMAND, type CheckSource, type CommandFixCheckRequest, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
 import { callCeiling } from "./judge-consent";
 import { missingKey, planCheck } from "./judge-estimate";
 import { scoreGap } from "./judge";
@@ -205,8 +205,8 @@ export class FixCheckRunner {
     if (source.kind === "experiment") {
       const experiment = getExperiment(source.experimentId);
       if (experiment.status !== "completed") throw new EvaluationError("That experiment has not finished", 409);
-      const saved = experiment.results.find(item => item.caseId === source.caseId);
-      if (!saved) throw new EvaluationError("That case has no result in this experiment", 404);
+      const saved = resultOf(experiment.results, source.caseId);
+      if (!saved) throw new EvaluationError(noResultOf(source.caseId), 404);
       // Checked by an older version of a check, its answer cannot be compared with a new one. The saved evidence can be read again.
       const checks = saved.case.rules.map((rule, index) => saved.checks[index]?.evaluatorVersion === evaluatorVersion(rule) ? saved.checks[index]
         : isRubric(rule) ? null : saved.inputMatch === "match" ? evaluateRule(rule, saved.snapshot, { frozenEvidence: true }) : saved.checks[index]);
@@ -258,7 +258,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     const label = ownCommandOf(this.#db, original.result.runId), terminal = source.kind === "experiment" && original.terminalProblem === null
-      ? { command: `${PROGRAM_IN_PROJECT} eval prove --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
+      ? { command: `${PROGRAM_IN_PROJECT} eval prove --experiment ${source.experimentId} --case ${original.result.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
     const unknown = label !== null ? `Your own command (${shown(label)}) made this run, so only you can start it again. ${terminal ? "Run it from your terminal." : "Choose a failed case from an experiment to get the command for your terminal."}`
       : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}${terminal ? " Or run your agent from your terminal." : ""}`;
     return { terminal, terminalProblem: original.terminalProblem, runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
@@ -291,7 +291,7 @@ export class FixCheckRunner {
     if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`Allow at least ${price(minimum)} for the model judge. ${original.judge.original ? "It reads the original run first, and grading" : "Grading"} a new run needs at least ${price(original.runUsd)}.`);
     const judge = original.result.case.rules.some(isRubric) ? this.#context.evaluations.chooseJudge(id, [original.result.case], request) : null;
     const { result } = original, before = this.#failedBefore(result);
-    const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
+    const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source.kind === "experiment" ? { ...request.source, caseId: result.caseId } : request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
       progress: { step: original.unanswered.length ? "original" : "agent", repeat: 0, startedAt: Date.now() }, repeats: [], result: unread(fixCheck({ original: { result, signature: null, code: null }, planned: request.runs, repeats: [], before }), original.unanswered.length > 0),
       code: null, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null, evidence: {}, outputSpanId: original.outputSpanId, oneVersion: false, expected: expectedOf(result) };
     this.#db.transaction(() => {

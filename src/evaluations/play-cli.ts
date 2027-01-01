@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { MAX_PASSES, runsVerdict } from "./batch-fold";
 import { decodeCaseFile } from "./case-import";
-import { assertNewReport, Daemon, EVALUATIONS, number, parseFlags, plural, print, say, Stop, stop, WORDS, type Kind } from "./cli";
+import { assertNewReport, Daemon, EVALUATIONS, notReady, number, parseFlags, plural, print, say, Stop, stop, WORDS, type Kind } from "./cli";
 import { CONVERSATION_LIMITS as C, conversationFromScenario, parseScenarioV2, type ConversationRecord, type ScenarioSummary } from "./conversation-protocol";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
@@ -160,9 +160,9 @@ async function play(all: string[], defaultUrl: string, signal: AbortSignal): Pro
 
   const daemon = new Daemon(text.get("--url") ?? defaultUrl);
   await daemon.connect();
-  const targets = await findTargets(daemon, wanted, files), { reason, endpoints } = await daemon.read<ExecutionCapabilities>(`${EVALUATIONS}/executions/capabilities`);
-  const endpoint = endpoints.find(item => item.name === agent);
-  if (!endpoint?.available) return stop(`The agent ${agent} is not ready. ${endpoint?.reason || reason || "It is not in the local policy file."}`);
+  const targets = await findTargets(daemon, wanted, files), capabilities = await daemon.read<ExecutionCapabilities>(`${EVALUATIONS}/executions/capabilities`);
+  const endpoint = capabilities.endpoints.find(item => item.name === agent);
+  if (!endpoint?.available) return notReady(agent, capabilities);
   for (const { name, path, script, saved } of targets) {
     if (!path || saved && Bun.deepEquals(saved.scenario, script)) continue;
     if (!saved) { say(`${plain(path)}: new conversation “${plain(name)}”.`); continue; }

@@ -436,6 +436,8 @@ await play({
     for (const text of ["Case 2: 5 runs of your command", "may call paid models and change real data", "side effects can happen 5 times", "There is no cost limit", directory]) assert.ok(asked.err.includes(text), text);
     await prove(2, [...proof, ...GO], /no-such-program.*not found/, ["no-such-program"]); await prove(2, [...proof, ...GO], /Replace YOUR_COMMAND with the command/, ["YOUR_COMMAND"]); await prove(2, ["--experiment", crypto.randomUUID(), "--case", original.caseId, ...GO], /was not found on this machine/); await prove(2, [...proof, "--stop-after-usd", "1"], /needs your command after --/, []);
     await prove(2, ["--experiment", failed.id, "--case", failed.results[0].caseId, ...GO], /did not fail a check/);
+    await prove(2, ["--experiment", failed.id, "--case", "nobody", ...GO], /No case nobody has a result in this experiment\. .*Check my fix/);
+    const keyed = await prove(2, ["--experiment", failed.id, "--case", "case-2"], /Your own command/, []); assert.ok(keyed.err.includes(`--case ${original.caseId} `), keyed.err);
     assert.equal(calls().length, sent);
   },
 
@@ -447,8 +449,11 @@ await play({
     forget(); plan({ "Order 2": [{}, { output: "no" }] }); await prove(1, [...proof, ...GO, "--runs", "2"], /Still failing 1 of 2/);
     plan({}); const fixed = await prove(0, [...proof, ...GO, "--runs", "2"], /Fixed 2 of 2/); assert.match(fixed.err, /Run 2 of 2: passed {2}http/);
     // The page of the failed run shows the same answers.
-    const { checks } = await api<FixLoopOverview>(`/api/evaluations/fix-checks?runId=${original.runId}`);
-    assert.deepEqual(checks.map(item => item.result.headline), ["Fixed 2 of 2", "Still failing 1 of 2", "Still failing 2 of 2"]);
+    const checks = async () => (await api<FixLoopOverview>(`/api/evaluations/fix-checks?runId=${original.runId}`)).checks;
+    assert.deepEqual((await checks()).map(item => item.result.headline), ["Fixed 2 of 2", "Still failing 1 of 2", "Still failing 2 of 2"]);
+    // The key in the dataset file names the same case, and the record keeps its ID.
+    await prove(0, ["--experiment", failed.id, "--case", "case-2", ...GO, "--runs", "1"], /Fixed 1 of 1/);
+    assert.deepEqual((await checks())[0].source, { kind: "experiment", experimentId: failed.id, caseId: original.caseId });
   },
 
   async provedLater() {

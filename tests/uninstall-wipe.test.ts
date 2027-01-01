@@ -150,3 +150,37 @@ test("a dry run writes nothing into the folder of the database", async () => {
   expect((await uninstall(false, true)).removed).toContain("would remove 1 owned Claude hook installations");
   expect(state()).toEqual(before);
 }, 60_000);
+
+for (const [platform, parts, asked] of [
+  ["darwin", ["Library", "LaunchAgents", "com.runphantom.daemon.plist"], "launchctl bootout"],
+  ["linux", [".config", "systemd", "user", "runphantom.service"], "systemctl --user disable --now"],
+] as const) test(`says that the start at login was removed only when it was there, on ${platform}`, async () => {
+  const unit = path.join(home, ...parts), calls: string[] = [];
+  const startup = async (dryRun: boolean, status = 1) => (await runUninstall({ homeDir: home, cwd: home, dryRun, execPath: process.execPath, platform,
+    runCommand: (command, args) => { calls.push([command, ...args].join(" ")); return { status: args.includes("bootout") ? status : 0 }; } })).removed.filter(item => /startup/.test(item));
+  const none = "no Run Phantom startup registration to remove";
+  expect(await startup(true)).toEqual([none]);
+  expect(calls).toEqual([]);
+  expect(await startup(false)).toEqual([none]);
+  // A service can still be loaded after somebody deleted its file, so the system is asked either way.
+  expect(calls.join("\n")).toContain(asked);
+  if (platform === "darwin") expect(await startup(false, 0)).toEqual(["Run Phantom startup service stopped."]);
+  mkdirSync(path.dirname(unit), { recursive: true }); writeFileSync(unit, "");
+  expect(await startup(true)).toEqual([`would remove Run Phantom startup registration (${unit})`]);
+  expect(existsSync(unit)).toBe(true);
+  expect(await startup(false)).toEqual([`Run Phantom startup registration removed. (${unit})`]);
+  expect(existsSync(unit)).toBe(false);
+}, 60_000);
+
+test("a missing record of a setup is no warning, and one that cannot be read is", async () => {
+  const note = "no record of a setup for coding agents, so every known place was checked";
+  for (const dryRun of [true, false]) {
+    const { removed, warnings } = await uninstall(false, dryRun);
+    expect(removed).toContain(note);
+    expect(warnings.join("\n")).not.toContain("registry");
+  }
+  write("install-registry.json");
+  const { removed, warnings } = await uninstall(false, true);
+  expect(removed).not.toContain(note);
+  expect(warnings.join("\n")).toContain(`could not read install registry at ${file("install-registry.json")}`);
+}, 60_000);
