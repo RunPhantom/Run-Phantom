@@ -62,7 +62,7 @@
   <tr><td>"I have cancelled your order."</td><td>The reply says it was done, but <code>cancel_order</code> was never called</td></tr>
 </table>
 
-<p align="center"><sub>Three made-up runs, real findings. <a href="./docs/run-review.md">Free rules</a> found them, without a model or a key. The rules look only for well-known problems: alone, they missed most of the faulty runs in our test. The scores above need a model.</sub></p>
+<p align="center"><sub>Three made-up runs, real findings. <a href="./docs/run-review.md">Free rules</a> found them, without a model or a key. They look for well-known problems. The scores above come from the review with a model, which uses your own key.</sub></p>
 
 **If nobody checks, you find out when a customer writes.** Run Phantom records what your
 agent really did, shows the step that went wrong and turns it into a test. If the next
@@ -194,7 +194,7 @@ which runs are good and which are faulty.
 - **The score** is the average of faulty runs caught and good runs passed. The model
   `gpt-6-luna` decided for every tool, each tool judged every run three times, and the
   majority counts.
-- **The details:** who made the test, how it ran and what it does not show are in the
+- **The details:** the method, every setup and the limits are in the
   [full report](./docs/comparison.md).
 
 ### The same question: first of seven, with the fewest mistakes
