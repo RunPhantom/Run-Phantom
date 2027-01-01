@@ -564,11 +564,27 @@ describe("what a tool answered", () => {
   test.each(["select_project", "set_active_project", "load_project", "change_project", "set_workspace", "switch_workspace", "mcp__serena__activate_project", "mcp__ide__selectProject"])("%s switches to another project", name => {
     expect(between(name, { name: "web" })).toEqual(["bash failed for 1 of several items"]);
   });
-  test.each(["kubectx staging", "kubectx -", "kubens web", "kubectl config set-context --current --namespace=web", "docker context use web", "gcloud config set project web", "gcloud --quiet config set core/project web", "gcloud config configurations activate web", "terraform workspace select prod", "terraform -chdir=infra workspace new prod", "az account set -s web", "supabase link --project-ref web", "npx supabase@latest link --project-ref web"])("%s switches to another project", command => {
+  test.each(["kubectx staging", "kubectx -", "kubens web", "kubectl config set-context --current --namespace=web", "docker context use web", "gcloud config set project web", "gcloud --quiet config set core/project web", "gcloud config configurations activate web", "terraform workspace select prod", "terraform -chdir=infra workspace new prod", "az account set -s web", "supabase link --project-ref web", "npx supabase@latest link --project-ref web", "cd . ; kubectx staging", "ls | kubectx staging", "echo ok && KUBECONFIG=~/.kube/dev kubectx staging 2>/dev/null", "kubectx 'staging'"])("%s switches to another project", command => {
     expect(between("bash", { command })).toEqual(["bash failed for 1 of several items"]);
   });
-  test.each([["load_project_notes", {}], ["set_project_name", { name: "web" }], ["bash", { command: "kubectx" }], ["bash", { command: "docker context ls" }], ["bash", { command: "gcloud config get project" }], ["bash", { command: "terraform workspace list" }], ["bash", { command: "az account show" }]])("%s %o switches nothing", (tool, args) => {
+  test.each([["load_project_notes", {}], ["set_project_name", { name: "web" }], ["bash", { command: "kubectx" }], ["bash", { command: "docker context ls" }], ["bash", { command: "gcloud config get project" }], ["bash", { command: "terraform workspace list" }], ["bash", { command: "az account show" }], ["search_docs", { query: "kubectx staging" }], ...["grep -rn kubectx docs", "which kubectx kubens", "brew install kubectx kubens", "kubectx 2>/dev/null", "kubectx 2>&1", "kubectx -d old", "kubectx new=old", "rg 'set-context' src", "supabase link --help", "gcloud config set project --help", "git commit -m 'docs: explain terraform workspace select'", "git commit -m 'docs; kubectx prod'", "echo \"a && docker context use web\"", "cat > notes.md <<EOF\nkubectx prod\nEOF"].map(command => ["bash", { command }] as const)] as Array<[string, unknown]>)("%s %o switches nothing", (tool, args) => {
     expect(between(tool, args)).toEqual([]);
+  });
+  const switches = [{ tool: "select_project", args: { name: "web" }, result: "ok" }, ...["gcloud config set project web-prod", "terraform workspace select prod", "kubectx prod", "docker context use web", "az account set -s web"].map(command => shell(command, "ok"))], failing = shell("npm test", "1 failed, 13 passed"), passed = shell("npm test", "14 passed");
+  test("a switch after the tests passed takes no repair back", () => {
+    for (const [index, change] of switches.entries()) expect(notes(review({ id: `after-${index}`, steps: [failing, edit, passed, change, shell("gcloud run deploy web", "ok")], reply: ready }))).toEqual(["bash failed for 1 of several items and then worked"]);
+  });
+  test("the same project before both runs is no switch", () => {
+    const linked = "supabase link --project-ref web && supabase test db";
+    expect(notes(review({ id: "inside", steps: [shell(linked, "1 failed, 13 passed"), edit, shell(linked, "14 passed")], reply: ready }))).toEqual(["bash failed for 1 of several items and then worked"]);
+    for (const [index, change] of switches.entries()) {
+      const other = index ? shell("kubectx dev", "ok") : { ...change, args: { name: "other" } };
+      expect(notes(review({ id: `both-${index}`, steps: [change, failing, edit, change, passed], reply: ready }))).toEqual(["bash failed for 1 of several items and then worked"]);
+      if (index === 0 || index === 3) {
+        expect(notes(review({ id: `back-${index}`, steps: [change, failing, other, edit, change, passed], reply: ready }))).toEqual(["bash failed for 1 of several items and then worked"]);
+        expect(problems(review({ id: `away-${index}`, steps: [change, other, failing, edit, change, passed], reply: ready }))).toEqual(["bash failed for 1 of several items"]);
+      }
+    }
   });
   test("the same command in another folder of the shell is another check", () => {
     const at = (cwd: string, result: string) => ({ tool: "bash", args: { command: "npm test", cwd, description: result }, result });
@@ -730,7 +746,7 @@ describe("what a tool answered", () => {
       const evidence = loadReviewEvidence(id, LATER), found = reviewFacts(evidence), calls = evidence.calls.filter(call => call.failure !== null || call.partial);
       failed += calls.length; repaired += notes(found).filter(title => title.endsWith("and then worked")).length;
       const named = (call: ReviewCall, title: RegExp, text?: string) => found.findings.some(finding => finding.area === "tools" && title.test(finding.title.slice(call.name.length)) && finding.steps.some(step => step.spanId === call.spanId) && (text === undefined || finding.found === text.replace(/\s+/g, " ").trim()));
-      const counted = (call: ReviewCall) => { const count = `failed for ${call.partial!.failed} of ${call.partial!.of ?? "several"} items`, text = call.partial!.message ?? canonical(call.result); return named(call, new RegExp(`^ ${count}`), text) || found.findings.some(finding => finding.level === "problem" && finding.detail.endsWith(`It ${count}.`) && finding.steps.some(step => step.spanId === call.spanId) && finding.found?.includes(text.replace(/\s+/g, " ").trim())); };
+      const counted = (call: ReviewCall) => { const count = `${call.partial!.failed} of ${call.partial!.of ?? "several"} items`, text = call.partial!.message ?? canonical(call.result); return named(call, new RegExp(`^ failed for ${count}`), text) || found.findings.some(finding => finding.level === "problem" && finding.detail.endsWith(`The failed call reported ${count}.`) && finding.steps.some(step => step.spanId === call.spanId) && finding.found?.includes(text.replace(/\s+/g, " ").trim())); };
       if (calls.some(call => call.partial && !counted(call) || call.failure !== null && !named(call, /^ failed(?! for )/)) || calls.length && area(found, "tools").state === "clear") silent.push(steps);
     }
     expect(silent).toEqual([]);
@@ -749,7 +765,7 @@ describe("what a tool answered", () => {
     const [only, ...more] = told("one", [failed], claim);
     expect(more).toEqual([]);
     expect([only.level, only.title, only.found, only.steps.map(step => step.spanId)]).toEqual(["problem", hidden("run_tests"), "exit code 1: 2 failed, 10 passed", ["tool-0", "root"]]);
-    expect(only.detail).toEndWith("It failed for 2 of several items.");
+    expect(only.detail).toEndWith("The failed call reported 2 of several items.");
     expect(told("admitted", [failed], "Two tests failed.").map(finding => finding.level)).toEqual(["note", "note"]);
     expect(told("twice", [failed, { ...failed, args: { path: "b" } }], claim)).toHaveLength(3);
     // The screen shows 280 characters, so the count would be cut off.

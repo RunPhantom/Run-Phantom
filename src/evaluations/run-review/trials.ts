@@ -20,17 +20,32 @@ export function namesTrial(failed: string, later: string): boolean {
 }
 
 /** After one of these a command runs on other code, or in another folder. A word too many only keeps a finding. */
-const SWITCHES_CODE = /\b(?:git|gh)\b[^;&|\n]{0,200}\b(?:stash|checkout|co|switch|reset|restore|bisect|revert)\b|\bworktree\b|\b(?:checkout|switch|change|reset|restore)\b.{0,20}\b(?:branch|commit|revision|checkpoint)\b|\buse[ -]context\b|\bset-context\b|\bdocker context use\b|\bkube(?:ctx|ns) (?:-(?!\S)|[^\s&|;<>-])|\bgcloud\b[^;&|\n]{0,200}\bconfig (?:set (?:core\/)?project|configurations activate)\b|\b(?:terraform|tofu)\b[^;&|\n]{0,200}\bworkspace (?:select|new)\b|\baz account set\b|\bsupabase(?:@\S{1,20})? link\b|\b(?:activate|open|switch)\b.{0,20}\b(?:project|workspace)\b/i, CHANGES_FOLDER = /\b(?:cd|pushd|popd|chdir|(?:set|push|pop)-location)\b|\b(?:change|set) (?:\w{1,20} )?(?:dir|directory|folder|cwd)\b/i;
+const SWITCHES_CODE = /\b(?:git|gh)\b[^;&|\n]{0,200}\b(?:stash|checkout|co|switch|reset|restore|bisect|revert)\b|\bworktree\b|\b(?:checkout|switch|change|reset|restore)\b.{0,20}\b(?:branch|commit|revision|checkpoint)\b|\buse[ -]context\b|\b(?:activate|open|switch)\b.{0,20}\b(?:project|workspace)\b/i, CHANGES_FOLDER = /\b(?:cd|pushd|popd|chdir|(?:set|push|pop)-location)\b|\b(?:change|set) (?:\w{1,20} )?(?:dir|directory|folder|cwd)\b/i;
 /** The whole end of a tool name, because `load_project_notes` and `set_project_name` switch nothing. */
-const SWITCHES_PROJECT = /\b(?:select|set|load|change|use) (?:(?:to|active|current|default) )?(?:project|workspace)$/;
+const PROJECT_TOOL = /\b(?:select|set|load|change|use) (?:(?:to|active|current|default) )?(?:project|workspace)$/;
+/** Matched from the start of a command, because a search or a commit message can hold the same words. */
+const PROJECT_COMMAND = /^(?:(kubectl) (?:-\S+ )*config set-context (?:\S+ )*--current\b|(kube(?:ctx|ns)) (?:-|[^\s=-][^\s=]*)$|(docker) context use \S|(gcloud) (?:-\S+ )*config (?:set (?:core\/)?project|configurations activate) \S|(terraform|tofu) (?:-\S+ )*workspace (?:select|new) |(az) account set |(?:(?:npx|bunx) (?:-\S+ )*)?(supabase)(?:@\S+)? link\b)/;
+/** What the call switches, each with its new value. Two calls with the same value leave the project as it was. */
+function projectsIn(name: string, args: unknown): Array<[what: string, value: string]> {
+  if (PROJECT_TOOL.test(words(name).join(" "))) return [["tool", canonical(args)]];
+  const command = isRunner(name) ? commandIn(args) : undefined;
+  if (!command || command.length > 20_000) return [];
+  // A separator inside quotes starts no command, and neither does a line of a here-document.
+  const plain = command.split("<<")[0].replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, text => text.slice(1, -1).replace(/[;&|<>\s]/g, "_")).replace(/\d?&?>{1,2}(?:&\d|[ \t]*[^\s;&|]+)/g, " ");
+  return plain.split(/[;&|\n]/).flatMap((part): Array<[string, string]> => {
+    const parts = part.trim().split(/\s+/), start = parts.findIndex(word => !/^\w+=/.test(word)), text = start < 0 ? "" : parts.slice(start).join(" ");
+    const what = /\s(?:--help|-h)(?!\S)/.test(text) ? undefined : PROJECT_COMMAND.exec(text)?.slice(1).find(Boolean);
+    return what ? [[what, text]] : [];
+  });
+}
 /** The failing test may be gone with it. */
 const REMOVES = /(?<!-)\b(?:rm(?:dir|tree)?(?:sync)?|rimraf|unlink\w{0,10}|mv|del|erase|ri|trash|os\.remove|(?:re)?move-item)\b|\s-delete\b|\bgit\b[^;&|\n"']{0,200}\sclean(?!\S)/i;
 /** The same for a tool that is no shell. Only whole words of its name and whole values count, because an edit holds code such as `del cache[key]`. */
 const TAKES_AWAY = /"(?:delete|remove|unlink|erase|trash|move|rename|rm|rmdir|del|clean)(?:[ _-]?(?:files?|paths?|tests?|folders?|dir(?:ectory)?))?"|\*\*\* (?:Delete File|Move to):|\+\+\+ \/dev\/null/i;
 /** Tools such as `git_stash` count as well, and so does a shell whose input was not recorded. */
-export function moves({ name, args, argsKnown }: ReviewCall): { code: boolean; folder: boolean; removes: boolean } {
+export function moves({ name, args, argsKnown }: ReviewCall): { code: boolean; folder: boolean; removes: boolean; projects: ReturnType<typeof projectsIn> } {
   const all = words(name), git = all.includes("git") || all.includes("gh"), text = `${all.join(" ")} ${git ? canonical(args) : commandIn(args) ?? (isRunner(name) ? canonical(args) : "")}`, unknown = !argsKnown && isRunner(name);
-  return { code: unknown || SWITCHES_CODE.test(text) || SWITCHES_PROJECT.test(all.join(" ")), folder: unknown || CHANGES_FOLDER.test(text), removes: unknown || REMOVES.test(text) || TAKES_AWAY.test(canonical([all, args])) };
+  return { code: unknown || SWITCHES_CODE.test(text), folder: unknown || CHANGES_FOLDER.test(text), removes: unknown || REMOVES.test(text) || TAKES_AWAY.test(canonical([all, args])), projects: projectsIn(name, args) };
 }
 /** What does not change the work of a command. Other pipes stay, because `head` and `grep` may cut off the failure. */
 const ONLY_SHOWS = /\s2>\s?(?:&1|\/dev\/null)(?=\s|$)|\s?\|\s*tail(?:\s+-(?:n\s?)?\d+)?(?=\s*(?:$|[;&]))|\s?;\s*echo\s+["']?[a-z_ :=]*\$\?["']?(?=\s*(?:$|;))/gi;
