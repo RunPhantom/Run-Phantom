@@ -32,7 +32,7 @@ USAGE
         [--min-pass-rate R] [--must-pass TAG]...
         [--format json|junit|markdown] [--output FILE] [--url URL]
     runphantom eval baseline <file> [--apply] [--approved-by NAME] [--url URL]
-    runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects]
+    runphantom eval prove --experiment ID --case ID|KEY [--runs N] [--allow-side-effects]
         [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
     runphantom eval play <conversation>... --agent NAME --allow-side-effects [options]
@@ -374,6 +374,14 @@ export function sayJudges(cases: DatasetFileV2["cases"], { maxCalls, maxCostUsd 
   say(`  Up to ${maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
 }
 
+/** Ends the command with the reason why this agent cannot be called, and with the way on when nobody has set that up. */
+export function notReady(agent: string, { endpoints, reason, policyFile }: Pick<ExecutionCapabilities, "endpoints" | "reason" | "policyFile">, otherwise = ""): never {
+  const start = `The agent ${agent} is not ready.`;
+  if (policyFile.state === "missing") stop(`${start} Local agents are not set up for dataset runs yet: ${policyFile.path} does not exist. How to allow an agent: https://github.com/RunPhantom/Run-Phantom/blob/main/docs/dataset-execution.md${otherwise}`);
+  if (policyFile.state === "disabled") stop(`${start} Dataset execution is switched off in ${policyFile.path}.`);
+  stop(`${start} ${endpoints.find(item => item.name === agent)?.reason || reason || "It is not in the local policy file."}`);
+}
+
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
   // A report that cannot be saved and a looser flag must be found before anything is sent.
@@ -386,11 +394,11 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   printDifference(preview);
   if (preview.datasetId !== null && differs(preview) && !flags.on.has("--apply")) stop("The saved dataset differs from the file. Add --apply to save the file as a new revision, or update the file.");
 
-  const { reason, endpoints } = await daemon.read<ExecutionCapabilities>(`${EVALUATIONS}/executions/capabilities`);
+  const capabilities = await daemon.read<ExecutionCapabilities>(`${EVALUATIONS}/executions/capabilities`);
   const digests = new Map([plan.agent, plan.baselineAgent].flatMap(name => {
     if (!name) return [];
-    const endpoint = endpoints.find(item => item.name === name);
-    return endpoint?.available ? [[name, endpoint.policyDigest] as const] : stop(`The agent ${name} is not ready. ${endpoint?.reason || reason || "It is not in the local policy file."}`);
+    const endpoint = capabilities.endpoints.find(item => item.name === name);
+    return endpoint?.available ? [[name, endpoint.policyDigest] as const] : notReady(name, capabilities, "\nOr start your own command with runphantom eval exec, which needs no policy file.");
   }));
   const calls = dataset.cases.length * plan.runs, before = plan.baselineAgent ? dataset.cases.length : 0;
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);

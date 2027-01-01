@@ -26,6 +26,8 @@ export interface RunPhantomStartupResult {
 }
 
 export interface RunPhantomStartupDisableOptions {
+  /** Whether the service was loaded before the caller stopped the daemon, which can end it too. */
+  wasLoaded?: boolean;
   platform?: NodeJS.Platform;
   homeDir?: string;
   runCommand?: (cmd: string, args: string[]) => { status: number | null; error?: unknown };
@@ -37,8 +39,8 @@ export interface RunPhantomStartupStopOptions {
   runCommand?: (cmd: string, args: string[]) => { status: number | null; error?: unknown };
 }
 
-function defaultRunCommand(cmd: string, args: string[]): { status: number | null; error?: unknown } {
-  const result = spawnSync(cmd, args, { stdio: "ignore" });
+function defaultRunCommand(cmd: string, args: string[], timeout?: number): { status: number | null; error?: unknown } {
+  const result = spawnSync(cmd, args, { stdio: "ignore", timeout, killSignal: "SIGKILL" });
   return { status: result.status, error: result.error };
 }
 
@@ -109,6 +111,22 @@ WantedBy=default.target
 `;
 }
 
+/** Where the login registration lies, also when there is none yet. Null where it is not supported. */
+export function runPhantomStartupFile(platform: NodeJS.Platform, homeDir: string): string | null {
+  if (platform === "darwin") return path.join(homeDir, "Library", "LaunchAgents", `${LABEL}.plist`);
+  return platform === "linux" ? path.join(homeDir, ".config", "systemd", "user", SERVICE) : null;
+}
+
+/** Only asks. A service can still be loaded after its file was deleted by hand. No answer in 5 s counts as not loaded, so that an uninstall goes on. */
+export function runPhantomStartupLoaded(opts: RunPhantomStartupStopOptions = {}): boolean {
+  const platform = opts.platform ?? process.platform;
+  const runCommand = opts.runCommand ?? ((cmd: string, args: string[]) => defaultRunCommand(cmd, args, 5_000));
+  if (platform === "darwin") return runCommand("launchctl", ["print", `gui/${opts.userId ?? os.userInfo().uid}/${LABEL}`]).status === 0;
+  return platform === "linux" && runCommand("systemctl", ["--user", "is-active", "--quiet", SERVICE]).status === 0;
+}
+
+export const NO_STARTUP = "no Run Phantom startup registration to remove";
+
 export function enableRunPhantomStartup(opts: RunPhantomStartupOptions): RunPhantomStartupResult {
   const platform = opts.platform ?? process.platform;
   const homeDir = opts.homeDir ?? os.homedir();
@@ -173,29 +191,30 @@ export function disableRunPhantomStartup(opts: RunPhantomStartupDisableOptions =
   const platform = opts.platform ?? process.platform;
   const homeDir = opts.homeDir ?? os.homedir();
   const runCommand = opts.runCommand ?? defaultRunCommand;
+  const file = runPhantomStartupFile(platform, homeDir);
+  if (!file) return { ok: false, skipped: true, message: `startup registration is not supported on ${platform}.` };
+  const registered = fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+  const loaded = () => runPhantomStartupLoaded({ platform, runCommand: opts.runCommand });
+  // On Linux, `disable --now` refuses a service without its file and leaves it running.
+  const stopped = (platform === "darwin" || !registered && loaded()) && !stopRunPhantomStartup({ platform, runCommand }).skipped;
+  const done = (): RunPhantomStartupResult => registered ? { ok: true, message: "Run Phantom startup registration removed.", file }
+    : stopped || opts.wasLoaded && !loaded() ? { ok: true, message: "Run Phantom startup service stopped." } : { ok: true, skipped: true, message: NO_STARTUP };
 
   if (platform === "darwin") {
-    const file = path.join(homeDir, "Library", "LaunchAgents", `${LABEL}.plist`);
-    stopRunPhantomStartup({ platform, runCommand });
     fs.rmSync(file, { force: true });
-    return { ok: true, message: "Run Phantom startup registration removed.", file };
+    return done();
   }
 
-  if (platform === "linux") {
-    const file = path.join(homeDir, ".config", "systemd", "user", SERVICE);
-    const systemctl = runCommand("systemctl", ["--user", "--version"]);
-    if (systemctl.status === 0) {
-      runCommand("systemctl", ["--user", "disable", "--now", SERVICE]);
-    }
-    fs.rmSync(file, { force: true });
-    if (systemctl.status === 0) {
-      const reload = runCommand("systemctl", ["--user", "daemon-reload"]);
-      if (reload.status !== 0) {
-        return { ok: false, message: "failed to reload systemd user services.", file };
-      }
-    }
-    return { ok: true, message: "Run Phantom startup registration removed.", file };
+  const systemctl = runCommand("systemctl", ["--user", "--version"]);
+  if (systemctl.status === 0) {
+    runCommand("systemctl", ["--user", "disable", "--now", SERVICE]);
   }
-
-  return { ok: false, skipped: true, message: `startup registration is not supported on ${platform}.` };
+  fs.rmSync(file, { force: true });
+  if (systemctl.status === 0) {
+    const reload = runCommand("systemctl", ["--user", "daemon-reload"]);
+    if (reload.status !== 0) {
+      return { ok: false, message: "failed to reload systemd user services.", file };
+    }
+  }
+  return done();
 }

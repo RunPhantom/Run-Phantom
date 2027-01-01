@@ -2,6 +2,31 @@
 
 Notable changes to Run Phantom. Entries link to the pull request that made them.
 
+## 0.1.2
+
+### Fixed
+
+- **Fewer passwords reach a model.** A run review, a model judge, a run summary and an
+  agent that is asked about a run now hide passwords, keys and tokens by the same rule. It
+  also finds them in YAML, in code, in JSON inside JSON and in text that was cut. No rule
+  finds every secret, so look at what you send.
+- A model judge also reads a run whose text gives a limit of tokens, such as "Set
+  max_tokens: 4096." Such a run could not be judged before.
+- `runphantom uninstall` and its `--dry-run` name a start at login only when there was one,
+  also when its file is gone and the service still runs.
+- `runphantom uninstall` no longer warns when `runphantom setup` was never used. It says
+  that only the home folder and the current folder were checked. To remove a setup inside
+  another project, run uninstall in that project's folder.
+- `runphantom eval prove --case` also takes the key of the case in the dataset file, and
+  says what to use when no case matches.
+- `runphantom eval run` and `runphantom eval play` name the policy file when it is missing
+  or switched off. When it is missing, they also link to the guide.
+- **Review run** shows one problem instead of two when the only failed call of a tool also
+  reports how many items failed. The problem then holds the number and both texts. Two lines
+  stay when one of them is a note, and when the texts together are too long to show or may
+  hold a credential.
+- OpenCode is told the real version of Run Phantom.
+
 ## 0.1.1
 
 ### Changed

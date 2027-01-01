@@ -545,7 +545,7 @@ await run({
   },
 
   async prove() {
-    const revision = await dataset(), caseId = revision.cases[0].id;
+    const key = "asks-first", revision = await request<DatasetRevision>("/api/evaluations/datasets/import", 201, { format: "runphantom-evaluations/v2", key: "refunds", name: "Refunds", cases: [{ key, name: "Asks before a refund", input: INPUT, rules: [ASKS] }] }), caseId = revision.cases[0].id;
     const passed = await experiment(revision, await captured(passing), "Good"), failed = await experiment(revision, await captured(), "Bad");
     const brief = `/api/evaluations/experiments/${failed.id}/cases/${caseId}/fix-brief`, { text } = await request<{ text: string }>(brief);
     assert.match(text, /Check 1 of 1 failed/);
@@ -568,6 +568,12 @@ await run({
     behave(passing);
     const done = await command([...args, "--allow-side-effects"]);
     assert.deepEqual([done.code, done.out.split("\n")[0]], [0, "Fixed 1 of 1"], done.err);
+    // The key in the dataset file names the same case, and the record keeps its ID.
+    const keyed = await command(["--experiment", failed.id, "--case", key, "--runs", "1", "--allow-side-effects"]);
+    assert.deepEqual([keyed.code, keyed.out.split("\n")[0]], [0, "Fixed 1 of 1"], keyed.err);
+    assert.deepEqual((await overview(failed.results[0].runId)).checks[0].source, { kind: "experiment", experimentId: failed.id, caseId });
+    const nobody = await command(["--experiment", failed.id, "--case", "nobody", "--allow-side-effects"]);
+    assert.equal(nobody.code, 2); assert.match(nobody.err, /No case nobody has a result in this experiment\. .*Check my fix/);
     behave({ trace: false, status: 500 });
     assert.equal((await command([...args, "--allow-side-effects"])).code, 2);
     for (const wrong of [[], ["--experiment", failed.id], [...args, "--runs", "2"], ["--experiment", failed.id, "--case", caseId, "--runs", "0"], [...args, "--force"]]) assert.equal((await command(wrong)).code, 2, wrong.join(" "));

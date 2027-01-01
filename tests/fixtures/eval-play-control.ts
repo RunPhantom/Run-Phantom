@@ -145,6 +145,6 @@ await play({
     await expectCode(2, [save("first.json", script("First", ["Hi", "ok"])), save("other.json", script("Other", ["Hi", "ok"])), ...GO], /Other was deleted while this command ran/);
     assert.equal(calls.length, sent + 1);
     policy(["local"], false);
-    await expectCode(2, [file, ...GO], /local is not ready/);
+    await expectCode(2, [file, ...GO], /local is not ready\. Dataset execution is switched off in/);
   },
 });

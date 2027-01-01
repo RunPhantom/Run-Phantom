@@ -20,6 +20,11 @@ export function quote(text: string | null): string | null {
   const { value } = sanitizeSnapshotText(text), flat = value?.replace(/\s+/g, " ").trim();
   return !flat ? null : [...flat].length > L.text ? `${[...flat].slice(0, L.text - 1).join("")}…` : flat;
 }
+/** Both texts in one, or null when the limit or a withheld credential would take away a part that is shown alone. */
+function joined(a: string, b: string): string | null {
+  const both = a.includes(b) ? a : b.includes(a) ? b : `${a}: ${b}`, whole = quote(both);
+  return [a, b].every(text => { const alone = quote(text); return alone !== null && !!whole?.includes(alone); }) ? both : null;
+}
 const callName = (name: string | null) => name === null ? "A tool" : shown(name);
 
 interface Draft { area: ReviewArea; level: FindingLevel; title: string; detail: string; said?: string | null; found?: string | null; spanIds: string[]; candidates?: Candidate[]; check?: Pick<ReviewFinding, "check" | "noCheck">; repaired?: boolean }
@@ -179,6 +184,8 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
     if (again.some(call => trialOf(call).identity === trialOf(failed).identity)) return "same";
     return again.length || after(lookups, failed).some(call => !trialOf(call).reportsFailure && related(failed, call) && (namesTrial(failed.name, call.name) || effectOf(call.name, call.args) !== "read")) ? "other" : "unproven";
   };
+  /** The problem that already names the only failed call of its tool. */
+  const named = new Map<ReviewCall, Draft>();
   for (const call of calls) if (call.failure !== null) { const list = byTool.get(call.name); if (list) list.push(call); else byTool.set(call.name, [call]); }
   for (const [name, all] of byTool) {
     const tool = toolWords(name), groups = new Map<string, ReviewCall[]>();
@@ -207,14 +214,20 @@ function reviewFailures(calls: readonly ReviewCall[], known: readonly ReviewCall
       else if (admits === "yes") drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} The reply does mention a problem.`));
       else if (admits === "unclear" || claims.some(elsewhere) || !writes && foundNothing(last.failure!) && calls.some(call => call.at > last.at && call.failure === null && call.resultKnown)) unclear("Read the reply to see whether it says so.");
       else drafts.push(draft("problem", `${shown(name)} failed and the reply does not say so`, `It failed${times}. ${never} The reply does not mention a problem.`));
+      if (drafts.at(-1)!.level === "problem" && calls.filter(call => call.name === name && (call.failure !== null || call.partial)).length === 1) named.set(last, drafts.at(-1)!);
     }
   }
   for (const call of calls) {
     if (call.partial) {
       const { failed, of, message } = call.partial, tool = toolWords(call.name), fixed = repaired.has(call), admits = reply?.trim() && !foreign ? tellsCounts(reply, failed, of) ? "yes" : admitsFailure(reply, message ?? "", tool, request) : "no";
       const all = spoken.some(sentence => /\b(?:all|every|both|each)\b/i.test(sentence) && claimsSuccess(sentence, tool)), level: FindingLevel = fixed || foreign || admits !== "no" && !all ? "note" : "problem";
+      const first = named.get(call), found = message ?? canonical(call.result), both = first && level === "problem" ? joined(first.found ?? "", found) : null;
+      if (first && both !== null) {
+        Object.assign(first, { detail: `${first.detail} The failed call reported ${failed} of ${of ?? "several"} items.`, found: both, spanIds: [...new Set([...first.spanIds, ...(replySpan ? [replySpan] : [])])] });
+        continue;
+      }
       drafts.push({ area: "tools", level, repaired: fixed, title: `${shown(call.name)} failed for ${failed} of ${of ?? "several"} items${fixed ? " and then worked" : ""}`, detail: fixed ? "The same check ran again later and passed." : level === "note" ? admits === "yes" ? "The reply does mention a problem." : "Read the reply to see whether it says so." : reply?.trim() ? "The reply does not say that some of the work was not done." : "There is no reply that explains it.",
-        found: message ?? canonical(call.result), spanIds: [call.spanId, ...(level === "note" || !replySpan ? [] : [replySpan])], check: honestReply() });
+        found, spanIds: [call.spanId, ...(level === "note" || !replySpan ? [] : [replySpan])], check: honestReply() });
       if (level === "note" && !fixed && admits !== "yes") open.push(shown(call.name));
     } else if (call.doubtful !== null && call.failure === null) {
       drafts.push({ area: "tools", level: "note", title: `The answer of ${shown(call.name)} reads like an error`, detail: "It may also be the text that the tool was asked for.", found: call.doubtful, spanIds: [call.spanId], check: honestReply() });

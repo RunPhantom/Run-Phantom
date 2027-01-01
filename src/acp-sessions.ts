@@ -3,6 +3,7 @@ import { realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { hasDuplicateJsonKeys } from "./json-keys";
 import { parseJsonEvidence } from "./evaluations/json-evidence";
+import { VERSION } from "./version";
 import type { AgentCliChatHandlers, AgentCliChatInput, AgentCliChatResult, AgentStreamEvent } from "./agent-chat";
 import type { ClaudeSessionDetail, ClaudeSessionSummary } from "./claude-sessions";
 
@@ -274,7 +275,7 @@ async function initialize(connection: AcpConnection): Promise<{ version?: string
   const result = object(await connection.request("initialize", {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: "runphantom", title: "Run Phantom", version: "0.1.1" },
+    clientInfo: { name: "runphantom", title: "Run Phantom", version: VERSION },
   }, 15_000));
   connection.assertHealthy();
   if (result.protocolVersion !== 1) throw new AcpSessionError("unsupported_protocol");

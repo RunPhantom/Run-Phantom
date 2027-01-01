@@ -1,13 +1,13 @@
 import { ADAPTIVE_THINKING, comparisonModelSettings } from "../prompts/comparison-types";
-import { readForJudge } from "./card-records";
+import { isCardRecord, readForJudge } from "./card-records";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
 import { endingFact, saidBeforeEnd } from "./ending-words";
 import { isMasked } from "./tool-response";
-import { scrubLogins } from "../verification/redaction";
+import { REDACTED_VALUE, scrubLogins } from "../verification/redaction";
 import { redactNestedText } from "../verification/serialization";
-import { WITHHELD } from "./run-review/private";
+import { mask, WITHHELD } from "./run-review/private";
 import { doubtReason, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 
@@ -53,15 +53,28 @@ export function judgePrompt(rule: Pick<RubricRule, "rubric">, referenceInput: st
 export const earlierMessages = ({ earlierText }: Snapshot): string[] => earlierText?.items.flatMap(({ text, unsure }) => unsure ? [] : [text]) ?? [];
 
 /** Checks on this computer may read a login inside a text. A provider gets a mask, and the judge is told what a mask means. */
-export function withoutLogins<T>(value: T): T {
+function withoutLogins<T>(value: T, scrub = scrubLogins): T {
   // A run review has put its own note where it hid a value, and the note says more than a mask.
-  if (typeof value === "string") return value.split(WITHHELD).map(scrubLogins).join(WITHHELD) as T;
-  if (Array.isArray(value)) return value.map(withoutLogins) as T;
-  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item)])) as T : value;
+  if (typeof value === "string") return value.split(WITHHELD).map(scrub).join(WITHHELD) as T;
+  if (Array.isArray(value)) return value.map(item => withoutLogins(item, scrub)) as T;
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutLogins(item, scrub)])) as T : value;
 }
 
-const holdsCredential = (value: unknown): boolean => typeof value === "string" ? redactNestedText(value) !== value
-  : !!value && typeof value === "object" && Object.values(value).some(holdsCredential);
+const namesSecret = (value: unknown): boolean => typeof value === "string" ? redactNestedText(value) !== value
+  : !!value && typeof value === "object" && Object.values(value).some(namesSecret);
+/**
+ * A variable in a call, a dictionary or behind `x["name"] =`, also one from the environment: `OpenAI(api_key=key)`, `{"input_tokens": inp}`. Words
+ * with digits or quotes may be values, and so may a word behind `"name":` that no comma or bracket follows, as in YAML.
+ */
+const VARIABLE = /([(`][A-Za-z_][\w.-]{0,63}=|(\\{0,31}["'])[A-Za-z_][\w .-]{0,63}\2(?:\]\s{0,4}=|\s{0,4}:(?=\s{0,4}[\w.]{1,300}(?:[[(][^\n)\]]{0,70}[)\]])?\s{0,40}[,)}\]]))\s{0,4})(?:[A-Za-z_]{1,64}\.){0,4}[A-Za-z_]{1,64}(?:[[(](?:\\{0,31}["'][A-Z][A-Z_]{0,63}\\{0,31}["'])?[\])])?(?=\s{0,4}(?:[;,)}\]`]|\\{1,31}[nr]|$))/gm;
+/** Only a judge may read a harmless record about a card. A run review hides it, so mask does not know this exception. */
+const withoutCards = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutCards)
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key, item]) => !isCardRecord(key, item)).map(([key, item]) => [key, withoutCards(item)])) : value;
+/** What withoutLogins replaced is safe already. Anything else that a review would hide stops the request, and so does a name whose value nobody can make out. */
+function holdsCredential(value: unknown): boolean {
+  const sent = withoutLogins(withoutCards(value ?? null), text => scrubLogins(text).replace(VARIABLE, "$1null"));
+  return namesSecret(value) || JSON.stringify(mask(sent, REDACTED_VALUE)) !== JSON.stringify(sent);
+}
 export const NOT_SENT = "This run may hold a password or another credential, and other parts of it may repeat the value, so nothing was sent";
 /** Why a record is not sent although the snapshot saw nothing hidden in it. Asked only before sending, so that saved results stay as they are. */
 export function credentialGap(record: Record<string, unknown>): string | null {

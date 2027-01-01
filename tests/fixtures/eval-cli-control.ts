@@ -50,6 +50,11 @@ await play({
     await expectCode(2, ["run", target], /--agent/);
     await expectCode(2, [...GO, "--agent", "old"], /twice/);
     await expectCode(2, ["run", target, "--agent", "missing", "--allow-side-effects"], /missing is not ready/);
+    policy(["local"], false);
+    const off = await expectCode(2, GO, /local is not ready\. Dataset execution is switched off in ~\/\.runphantom\/dataset-execution-policy\.json\./); assert.doesNotMatch(off.err, /does not exist/);
+    rmSync(path.join(os.homedir(), ".runphantom", "dataset-execution-policy.json"));
+    await expectCode(2, GO, /local is not ready\. .*~\/\.runphantom\/dataset-execution-policy\.json does not exist\. .*https:\/\/github\.com\/RunPhantom\/Run-Phantom\/blob\/main\/docs\/dataset-execution\.md[^]*runphantom eval exec/);
+    policy();
     await expectCode(2, ["run", path.join(directory, "none.json"), "--agent", "local"], /Cannot read/);
     for (const [args, text] of [[["--runs", "11"], /--runs/], [["--needs", "2"], /--needs/], [["--runs", "3", "--needs", "4"], /--needs/], [["--trace-wait", "1"], /twice/], [["--min-pass-rate", "1.5"], /--min-pass-rate/], [["--allow-judges"], /all three/],
       [["--format", "xml"], /--format/], [["--baseline", "x", "--baseline-agent", "old"], /not both/], [["--baseline-agent", "local"], /another agent/], [["--baseline", "x"], /does not exist/], [["--baseline", "approved"], /no approved baseline/], [["--unknown"], /Unknown option/]] as const) await expectCode(2, [...GO, ...args], text);
