@@ -428,7 +428,7 @@ Then [connect your agent](#connect-your-agent) and do the same with a real run.
 | Repeat a conversation with several turns | [**Conversations**](./docs/evaluation-conversations.md) |
 
 Repeating a run calls your real agent. It can cost money and change data, so Run Phantom
-asks first. The fold under [Install](#install) shows how to get the `runphantom` command.
+asks first. [Install](#install) shows how to get the `runphantom` command.
 
 ### Decide a release
 
