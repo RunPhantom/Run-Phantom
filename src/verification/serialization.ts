@@ -3,7 +3,7 @@
  * Applies redaction, enforces transport limits and discloses truncation
  * explicitly, so a consumer can tell a small value from a clipped one.
  */
-import { REDACTED_VALUE, isSensitiveKey, scrubKnownSecrets, redactUrl } from "./redaction";
+import { REDACTED_VALUE, isSensitiveField, isSensitiveKey, scrubKnownSecrets, redactUrl } from "./redaction";
 import { VERIFICATION_LIMITS } from "./protocol";
 const TRANSPORT_LIMITS = {
   MAX_MESSAGE_BYTES: VERIFICATION_LIMITS.MAX_EVENT_BYTES,
@@ -89,7 +89,7 @@ function boundedString(value: string, state: SanitizeState, max: number): string
 }
 
 function sanitize(value: unknown, state: SanitizeState, depth: number, key?: string): unknown {
-  if (key !== undefined && (isSensitiveKey(key) || key === "urlRaw") && !state.isHarmless?.(key, value)) {
+  if (key !== undefined && (isSensitiveField(key, value) || key === "urlRaw") && !state.isHarmless?.(key, value)) {
     state.redacted = true;
     return REDACTED_VALUE;
   }
@@ -432,11 +432,11 @@ function redactUnnamed(text: string, isSensitive: (key: string) => boolean): str
 }
 
 /** Secret scrubbing runs before truncation, so cutting a token never defeats its recognizer. */
-export function redactText(text: string, isSensitive: (key: string) => boolean = isSensitiveKey): string {
+export function redactText(text: string, isSensitive: (key: string, value?: string) => boolean = isSensitiveField): string {
   return redactUnnamed(text, isSensitive)
     .replace(/(^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g,
-      (match, prefix: string, key: string, separator: string) =>
-        isSensitive(key) ? `${prefix}${key}${separator}${REDACTED_VALUE}` : match);
+      (match, prefix: string, key: string, separator: string, value: string) =>
+        isSensitive(key, value) ? `${prefix}${key}${separator}${REDACTED_VALUE}` : match);
 }
 
 const NAMED_VALUE = /(?:^|[\s?&#,;{"'])([A-Za-z][A-Za-z0-9_.-]{0,127})(\s*[=:]\s*["']?)([^&\s,;"'}]+)/g;
@@ -459,7 +459,7 @@ function isNoField(outer: string, separator: string, value: string): boolean {
  * what stands in the place of a value is read once more as a field. Never use it to check what is already saved or exported:
  * that was only cleaned with redactText, and rows, bundles and digests that hold such text have to stay readable.
  */
-export function redactNestedText(raw: string, isSensitive: (key: string) => boolean = isSensitiveKey): string {
+export function redactNestedText(raw: string, isSensitive: (key: string, value?: string) => boolean = isSensitiveField): string {
   const text = redactUnnamed(raw, isSensitive);
   let out = "", position = 0;
   const mask = (start: number, value: string) => {
@@ -469,11 +469,11 @@ export function redactNestedText(raw: string, isSensitive: (key: string) => bool
   NAMED_VALUE.lastIndex = 0;
   for (let field = NAMED_VALUE.exec(text); field !== null; field = NAMED_VALUE.exec(text)) {
     const [, key, separator, value] = field, end = NAMED_VALUE.lastIndex, start = end - value.length;
-    if (isSensitive(key)) mask(start, value);
+    if (isSensitive(key, value)) mask(start, value);
     if (!/[\s"']$/.test(separator)) continue;
     NESTED_VALUE.lastIndex = start;
     const nested = NESTED_VALUE.exec(text);
-    if (nested && isSensitive(nested[1]) && !isNoField(separator, nested[2], nested[3])) mask(NESTED_VALUE.lastIndex - nested[3].length, nested[3]);
+    if (nested && isSensitive(nested[1], nested[3]) && !isNoField(separator, nested[2], nested[3])) mask(NESTED_VALUE.lastIndex - nested[3].length, nested[3]);
   }
   return out + text.slice(position);
 }
