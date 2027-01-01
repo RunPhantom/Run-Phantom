@@ -14,6 +14,10 @@ import { useCoarsePointer } from "../hooks/use-mobile";
 const LABEL_EDGE_GUARD_PX = 30;
 /** One 11px Geist Mono character, the padding and border around a label, and the warning sign before it. Half a duration such as "720m" reads as another unit. */
 const BAR_CHAR_PX = 6.6, BAR_LABEL_PAD = 8, BAR_WARNING_W = 13;
+/** Width of the fade that covers a side the chart can still be scrolled to. */
+const EDGE_FADE_PX = 24;
+/** Under 1, because a label at a fraction of a pixel never counts as wholly visible. */
+const WHOLE_LABEL = 0.97;
 const EMPTY_AGENTS: SubAgent[] = [];
 
 function timingLabel(span: Span): string {
@@ -274,6 +278,19 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
     measureOverflow();
   }, [containerW, compact, firstErrorId, layout, measureOverflow]);
 
+  // Scrolled partly out, "720ms" reads as "0ms". Not in the scroll handler: that would draw up to 10,000 bars again at every step.
+  useEffect(() => {
+    const axis = axisRef.current;
+    if (!axis) return;
+    const inset = (covered: boolean) => `${covered ? -EDGE_FADE_PX : 0}px`;
+    // The height is left out of it: a scrollbar may cover the bottom of the time marks.
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, intersectionRatio } of entries) (target as HTMLElement).style.visibility = intersectionRatio < WHOLE_LABEL ? "hidden" : "";
+    }, { root: axis, rootMargin: `100px ${inset(overflow.after)} 100px ${inset(overflow.before)}`, threshold: WHOLE_LABEL });
+    for (const label of axis.querySelectorAll("[data-time-label]")) observer.observe(label);
+    return () => observer.disconnect();
+  }, [containerW, compact, layout, overflow]);
+
   useEffect(() => {
     if (!containerRef.current) return;
     const ro = new ResizeObserver(([entry]) => setContainerW(entry.contentRect.width));
@@ -482,8 +499,8 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
 
         {/* Chart area — explicit width + horizontal scroll for long runs */}
         <div className="relative isolate min-w-0 flex-1">
-        {overflow.before && <div aria-hidden="true" data-timeline-overflow="before" className="pointer-events-none absolute inset-y-0 left-0 z-[100000] w-6" style={{ background: "linear-gradient(to right, var(--rp-surface), transparent)" }} />}
-        {overflow.after && <div aria-hidden="true" data-timeline-overflow="after" className="pointer-events-none absolute inset-y-0 right-0 z-[100000] w-6" style={{ background: "linear-gradient(to left, var(--rp-surface), transparent)" }} />}
+        {overflow.before && <div aria-hidden="true" data-timeline-overflow="before" className="pointer-events-none absolute inset-y-0 left-0 z-[100000]" style={{ width: EDGE_FADE_PX, background: "linear-gradient(to right, var(--rp-surface), transparent)" }} />}
+        {overflow.after && <div aria-hidden="true" data-timeline-overflow="after" className="pointer-events-none absolute inset-y-0 right-0 z-[100000]" style={{ width: EDGE_FADE_PX, background: "linear-gradient(to left, var(--rp-surface), transparent)" }} />}
         <div
           ref={axisRef}
           onScroll={measureOverflow}
@@ -511,6 +528,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
                   // line sits at the chart's width, so half of a centred label
                   // fell outside it and rendered as "1." instead of "1.0s".
                   <div
+                    data-time-label
                     style={{
                       position: "absolute",
                       left: x,
@@ -537,6 +555,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
             const isErr = span.status === "ERROR";
             const isLLM = span.span_type?.includes("LLM");
             const duration = timingLabel(span), durationFits = w >= duration.length * BAR_CHAR_PX + BAR_LABEL_PAD + (isErr ? BAR_WARNING_W : 0);
+            const followsScroll = (overflow.before || overflow.after) && w > scrollViewportW / 2;
             const bar = isErr ? BAR_STYLE.error : isLLM ? BAR_STYLE.llm : BAR_STYLE.action;
             const focusBarTool = () => {
               setSelected({ key: entry.key, id: span.id });
@@ -596,14 +615,14 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
                 }}
               >
                 {w >= 40 && (
-                  <span style={{ fontSize: 11, fontWeight: 500, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: bar.color, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", padding: "0 3px", display: "flex", alignItems: "center", gap: 3 }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: bar.color, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", padding: "0 3px", display: "flex", alignItems: "center", gap: 3, ...(followsScroll && { position: "sticky", left: overflow.before ? EDGE_FADE_PX : 0, right: overflow.after ? EDGE_FADE_PX : 0 }) }}>
                     {isErr && (
                       <svg width="10" height="10" viewBox="0 0 14 13" style={{ flexShrink: 0 }}>
                         <polygon points="7,0 14,13 0,13" fill="var(--rp-canvas)" />
                         <text x="7" y="11" textAnchor="middle" fill="var(--rp-danger)" fontSize="9" fontWeight="900" fontFamily="ui-sans-serif, system-ui, sans-serif">!</text>
                       </svg>
                     )}
-                    {durationFits && duration}
+                    {durationFits && <span data-time-label>{duration}</span>}
                   </span>
                 )}
               </button>
